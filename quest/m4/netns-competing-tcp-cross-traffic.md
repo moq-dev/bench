@@ -123,6 +123,6 @@ Implementation steps:
 
 ## Related
 
-- [Unify duplicated A/V and Voice netns supervision and evidence plumbing](/quest/m4/unify-av-voice-supervision.md) - parallel cleanup of shared counter and sampling helpers
+- Shared A/V and Voice counter and sampling helpers are landed in the parallel supervision cleanup.
 - [Add A/V Epoch 2 competing-TCP bufferbloat scenario (tcp-bloat)](/quest/m4/av-epoch-2-tcp-bloat.md) - A/V Epoch 2 consumer
 - [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md) - Voice Epoch 5 consumer

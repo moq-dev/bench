@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
 from evidence import FRAME, RATE, playout, receipt_lag  # noqa: E402
+from adapters.control import await_file, publish, record_event  # noqa: E402
 from grader.audio import write_wav  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
 from adapters.moq_relay import Relay  # noqa: E402
@@ -32,29 +33,6 @@ TOPOLOGY = {"moq-js-direct": "direct-browser-server", "moq-js-relay": "relay"}
 BITRATE = 32_000
 # Holds the pinned 8 s replies, which are synthesized faster than they play.
 LOOKAHEAD_MS = 10_000
-
-
-def publish(path, value):
-    """Write JSON whole, so a concurrent reader never sees half of it."""
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value))
-    temporary.replace(path)
-
-
-def await_file(path, process=None, deadline_s=20):
-    deadline = time.monotonic() + deadline_s
-    while not path.exists():
-        if process and process.poll() is not None:
-            raise RuntimeError(f"endpoint exited with {process.returncode}")
-        if time.monotonic() >= deadline:
-            raise TimeoutError(path)
-        time.sleep(0.005)
-    return json.loads(path.read_text())
-
-
-def record_event(path, name, stamp):
-    with path.open("a") as events:
-        print(json.dumps({"event": name, "monotonic_ms": stamp["monotonic_ms"]}), file=events, flush=True)
 
 
 def encode(path):
@@ -107,7 +85,7 @@ def agent(args, work):
             endpoint.kill()
             endpoint.wait()
     observed = json.loads(result.read_text())
-    spoken = await_file(args.control_dir / "utterance_started")["monotonic_ms"]
+    spoken = await_file(args.control_dir / "utterance_started", deadline_s=20)["monotonic_ms"]
     write_wav(args.output_dir / "audio.wav", np.frombuffer(pcm.read_bytes(), "<i2"))
     clock = {"origin_ms": spoken,
              "received": [{"sample": i * FRAME, "received_ms": at} for i, at in enumerate(observed["arrivals"])]}
@@ -148,7 +126,7 @@ def echo(args):
 
 
 def caller(args, work):
-    server = await_file(args.control_dir / "server")
+    server = await_file(args.control_dir / "server", deadline_s=20)
     call = {"url": f"https://{args.impairment_endpoint}/", "pin": server["pin"], "near": encode(args.input_audio),
             "bitrate": BITRATE, "lookahead_ms": LOOKAHEAD_MS, "cold": args.call_mode == "cold-connect"}
     metadata = {}
@@ -162,19 +140,19 @@ def caller(args, work):
     with subprocess.Popen(["node", HERE / "caller.mjs", config], stdout=sys.stderr) as browser:
         try:
             record_event(args.events_out, "utterance_started",
-                         await_file(args.control_dir / "utterance_started", browser))
+                         await_file(args.control_dir / "utterance_started", browser, deadline_s=20))
             if browser.wait() != 0:
                 raise subprocess.CalledProcessError(browser.returncode, "caller.mjs")
         finally:
             browser.kill()
     # The render tap dates when the reply became audible, which only the caller knows.
-    record_event(args.events_out, "first_playout", await_file(args.control_dir / "first_playout"))
+    record_event(args.events_out, "first_playout", await_file(args.control_dir / "first_playout", deadline_s=20))
     observed = json.loads(result.read_text())
     transport, = observed["transports"]
     # A slow dial is hedged with a second one, and either may win.
     if not any(observed["dials"]):
         raise ValueError("Chromium never established WebTransport")
-    burst = await_file(args.control_dir / "reply")["monotonic_ms"]
+    burst = await_file(args.control_dir / "reply", deadline_s=20)["monotonic_ms"]
     speaker = observed["speaker"]
     captured = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(speaker["rate"]), "-ac", "1",
                                "-i", pcm, "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE)
@@ -185,7 +163,7 @@ def caller(args, work):
             for mark in speaker["marks"]]}))
     # The agent is the source of truth for the budget it subscribed with.
     publish(args.control_dir / "done", {})
-    heard = await_file(args.control_dir / "budget")
+    heard = await_file(args.control_dir / "budget", deadline_s=20)
     rendition = observed["rendition"]
     manifest = {
         "mode": "sender", "transport": transport, "hop": {"remote": observed["remote"]},

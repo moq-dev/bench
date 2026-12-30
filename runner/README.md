@@ -74,8 +74,10 @@ With `--keep-failed`, inspect `<output>.failed/work/` for raw captures,
 timestamps, and manifests, and `work/evidence/` for the profile, host log, and
 supervisor/adapter stderr. A/V keeps each role's manifest and scratch outputs
 in `work/impaired/` or `work/peer/`. On a successful capture the runner moves
-the receiver's media and timestamps to `work/` for grading. If validation
-fails after grading, completed grades remain under `graded/`. Each failure
+the receiver's media and timestamps to `work/` for grading. If verification
+fails after grading, look in `graded/` for the grades, profile, host log,
+merged adapter manifest, presentation, impairment report and wire series.
+Voice also moves `backend.json` there. Stderr stays in `work/evidence/`. Each failure
 gets its own suffix. These directories may hold large raw media files.
 
 ### Fast MoQ inner loop

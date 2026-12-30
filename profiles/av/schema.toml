@@ -1,0 +1,588 @@
+# Declaration order is the public catalog order. The table and report orders preserve
+# the published layout and seed summaries. New metrics append unless given an order.
+# Use since_schema for additions so retained epochs never acquire a new score.
+tables = [
+    { id = "video", label = "Video" },
+    { id = "audio", label = "Audio" },
+    { id = "sync", label = "Lip sync and cold start" },
+    { id = "resources", label = "Resources" },
+]
+
+[metrics."video.freeze_pct"]
+label = "Picture frozen"
+unit = "%"
+better = "lower"
+about = "Share of scored playout frozen. For gaps of at least 183⅓ ms between new pictures, including missing starts and tails, count the time beyond 33⅓ ms inside the window. Buffering trades delay for fewer freezes."
+with = ["video.latency_ms.p95", "video.frames_received_pct"]
+short = "frozen"
+table = "video"
+order = 1
+report_order = 5
+type = "number"
+min = 0
+max = 100
+column = { label = "Frozen %", order = 5, chart = ["quality", "delivery"] }
+quick = { label = "freeze", order = 3 }
+
+[metrics."video.max_freeze_ms"]
+label = "Longest freeze"
+unit = "ms"
+better = "lower"
+about = "Longest scored excess beyond 33⅓ ms in a gap of at least 183⅓ ms."
+short = "longest"
+table = "video"
+order = 2
+report_order = 6
+type = "number"
+min = 0
+
+[metrics."video.cadence_jitter_ms"]
+label = "Cadence jitter, 95th percentile"
+unit = "ms"
+better = "lower"
+about = "95th percentile of the absolute difference between consecutive new picture intervals and 33⅓ ms. This includes skips and stalls."
+short = "jitter"
+table = "video"
+order = 3
+report_order = 7
+type = "number"
+min = 0
+nullable = true
+
+[metrics."video.unreadable_frames"]
+label = "Unreadable frame IDs"
+unit = ""
+better = "lower"
+about = "Scored displayed pictures whose barcode failed validation. They cannot earn frame credit even if the picture arrived."
+short = "unreadable"
+table = "video"
+order = 4
+report_order = 8
+type = "integer"
+min = 0
+
+[metrics."video.frames_received_pct"]
+label = "Frames received"
+unit = "%"
+better = "higher"
+objective = true
+about = "Source frames that reached the screen in order."
+scale = [0, 100]
+short = "received"
+table = "video"
+order = 5
+report_order = 4
+type = "number"
+min = 0
+max = 100
+column = { label = "Frames received %", order = 6, chart = ["quality", "delivery"] }
+quick = { label = "frames", order = 2 }
+
+[metrics."video.effective_fps"]
+label = "Frame rate"
+unit = "fps"
+better = "higher"
+about = "New pictures divided by the longer of scored playout and source duration. Draining a queue cannot raise the result above 30 fps."
+scale = [0, 30]
+short = ""
+table = "video"
+order = 6
+report_order = 9
+type = "number"
+min = 0
+
+[metrics."video.latency_ms.p50"]
+label = "Video delay, median"
+unit = "ms"
+better = "lower"
+about = "Camera to screen, over the frames that arrived."
+with = ["video.frames_received_pct", "video.freeze_pct"]
+short = "median"
+table = "video"
+order = 11
+report_order = 10
+type = "number"
+nullable = true
+
+[metrics."video.latency_ms.p95"]
+label = "Video delay, 95th percentile"
+unit = "ms"
+better = "lower"
+about = "Camera to screen, over the frames that arrived. Read beside freezes and frames received."
+with = ["video.frames_received_pct", "video.freeze_pct"]
+short = "p95"
+table = "video"
+order = 12
+report_order = 11
+type = "number"
+nullable = true
+column = { label = "Video p95 ms", order = 4, chart = ["quality", "delivery"] }
+quick = { label = "p95 delay (ms)", order = 4 }
+
+[metrics."video.latency_ms.p99"]
+label = "Video delay, 99th percentile"
+unit = "ms"
+better = "lower"
+about = "Camera to screen, over the frames that arrived. Read beside freezes and frames received."
+with = ["video.frames_received_pct", "video.freeze_pct"]
+short = "p99"
+table = "video"
+order = 13
+report_order = 12
+type = "number"
+nullable = true
+
+[metrics."video.recovery.time_to_720p_ms"]
+label = "Time back to 720p"
+unit = "ms"
+better = "lower"
+dynamic = true
+about = "From capacity returning to the first full second with at least 15 new pictures and every picture at 1280×720. Zero means uninterrupted 720p across the step. Every dynamic profile ends 10 seconds after step-up and recovery requires a full 1 second window, so recovery slower than about 9 seconds appears as null. Null also covers the case with no pre-drop baseline."
+with = ["video.frames_received_pct", "video.freeze_pct"]
+table = "video"
+order = 14
+report_order = 13
+type = "number"
+min = 0
+nullable = true
+
+[metrics."video.recovery.time_to_latency_ms"]
+label = "Time back to baseline delay"
+unit = "ms"
+better = "lower"
+dynamic = true
+about = "From capacity returning to the first full second with at least 15 new pictures, each within 50 ms above this seed’s pre-drop 95th percentile delay or lower. Zero means delay stayed within that limit across the step. Every dynamic profile ends 10 seconds after step-up and recovery requires a full 1 second window, so recovery slower than about 9 seconds appears as null. Null also covers a missing pre-drop baseline."
+with = ["video.frames_received_pct", "video.freeze_pct", "video.latency_ms.p95"]
+table = "video"
+order = 15
+report_order = 14
+type = "number"
+min = 0
+nullable = true
+quick = { label = "recovery (ms)", order = 5 }
+
+[metrics."video.vmaf.mean"]
+label = "Picture quality (VMAF)"
+unit = ""
+better = "higher"
+scale = [0, 100]
+about = "Netflix VMAF of the frames that arrived. It says nothing about missing ones, or how many bits the picture took."
+with = ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps", "link.offered_bitrate_bps"]
+table = "video"
+order = 7
+report_order = 15
+type = "number"
+nullable = true
+column = { label = "VMAF", order = 2, chart = ["quality"] }
+quick = { label = "vmaf", order = 1 }
+
+[metrics."video.vmaf.p05"]
+label = "VMAF, worst 5%"
+unit = ""
+better = "higher"
+scale = [0, 100]
+about = "The 5th percentile frame of those that arrived."
+with = ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps", "link.offered_bitrate_bps"]
+table = "video"
+order = 8
+report_order = 16
+type = "number"
+nullable = true
+
+[metrics."link.bitrate_bps"]
+label = "Bitrate delivered"
+unit = "bps"
+better = "none"
+about = "All bytes delivered across the impaired link in the media's direction after netem drops, averaged over the scored seconds: video, sound, headers, resends and every size sent. The kernel counts it, the same way for every stack, with queue backlog adjustment."
+short = "delivered"
+table = "video"
+order = 9
+derived = true
+column = { label = "Delivered kb/s", order = 1, scale = 0.001, chart = ["quality"] }
+
+[metrics."link.offered_bitrate_bps"]
+label = "Bitrate offered"
+unit = "bps"
+better = "none"
+about = "All bytes offered to the impaired link in the media's direction, including packets dropped by netem, averaged over the scored seconds."
+short = "offered"
+table = "video"
+order = 10
+derived = true
+column = { label = "Offered kb/s", order = 3, scale = 0.001, chart = ["quality"] }
+
+[metrics."audio.audio_coverage_pct"]
+label = "Sound received"
+unit = "%"
+better = "higher"
+objective = true
+about = "Source audio matched in the output."
+scale = [0, 100]
+short = "heard"
+table = "audio"
+order = 16
+report_order = 17
+type = "number"
+min = 0
+max = 100
+column = { label = "Audio received %", order = 8 }
+
+[metrics."audio.silence_pct"]
+label = "Silence"
+unit = "%"
+better = "lower"
+objective = true
+about = "Share of playback with no sound."
+short = "silent"
+table = "audio"
+order = 17
+report_order = 18
+type = "number"
+min = 0
+max = 100
+column = { label = "Silence %", order = 9 }
+
+[metrics."audio.underruns"]
+label = "Audio gaps"
+unit = ""
+better = "lower"
+about = "Separate quiet stretches."
+table = "audio"
+order = 18
+report_order = 19
+type = "integer"
+min = 0
+
+[metrics."audio.latency_ms.p50"]
+label = "Audio delay, median"
+unit = "ms"
+better = "lower"
+about = "Microphone to speaker, over the audio that arrived."
+with = ["audio.audio_coverage_pct", "audio.silence_pct"]
+short = "median"
+table = "audio"
+order = 28
+report_order = 20
+type = "number"
+nullable = true
+
+[metrics."audio.latency_ms.p95"]
+label = "Audio delay, 95th percentile"
+unit = "ms"
+better = "lower"
+about = "Microphone to speaker, over the audio that arrived."
+with = ["audio.audio_coverage_pct", "audio.silence_pct"]
+short = "p95"
+table = "audio"
+order = 29
+report_order = 21
+type = "number"
+nullable = true
+column = { label = "Audio p95 ms", order = 7 }
+
+[metrics."audio.latency_ms.p99"]
+label = "Audio delay, 99th percentile"
+unit = "ms"
+better = "lower"
+about = "Microphone to speaker, over the audio that arrived."
+with = ["audio.audio_coverage_pct", "audio.silence_pct"]
+short = "p99"
+table = "audio"
+order = 30
+report_order = 22
+type = "number"
+nullable = true
+
+[metrics."audio.visqol_mos"]
+label = "Voice quality (ViSQOL)"
+unit = "MOS"
+better = "higher"
+scale = [1, 5]
+about = "Google ViSQOL of the audio that arrived. It says nothing about missing audio or differing shipped Opus bitrates."
+with = ["audio.audio_coverage_pct", "audio.silence_pct"]
+table = "audio"
+order = 19
+report_order = 23
+type = "number"
+nullable = true
+column = { label = "ViSQOL", order = 10 }
+
+[metrics."audio.clicks"]
+label = "Clicks"
+unit = ""
+better = "lower"
+about = "Isolated jumps in the waveform. Spikes within one millisecond count as one click."
+short = "clicks"
+table = "audio"
+order = 20
+report_order = 24
+type = "integer"
+min = 0
+
+[metrics."audio.buzz_ms"]
+label = "Buzz"
+unit = "ms"
+better = "lower"
+about = "Time with a repeating dip in noise energy every 128 samples, one Web Audio render quantum."
+short = "buzz"
+table = "audio"
+order = 21
+report_order = 25
+type = "number"
+min = 0
+
+[metrics."audio.true_peak_dbtp"]
+label = "True peak"
+unit = "dBTP"
+better = "none"
+about = "Highest level after 4× oversampling the raw recording. Peaks between samples can exceed digital full scale (0 dBTP)."
+short = "peak"
+table = "audio"
+order = 22
+report_order = 26
+type = "number"
+nullable = true
+
+[metrics."audio.clipped_samples"]
+label = "Clipped samples"
+unit = ""
+better = "lower"
+about = "Raw 16-bit samples at either digital limit, including −32767."
+short = "clipped"
+table = "audio"
+order = 23
+report_order = 27
+type = "integer"
+min = 0
+
+[metrics."audio.loudness_lufs"]
+label = "Integrated loudness"
+unit = "LUFS"
+better = "none"
+about = "Loudness over the recording after quiet passages are gated out (ITU-R BS.1770-4)."
+short = "loudness"
+table = "audio"
+order = 24
+report_order = 28
+type = "number"
+nullable = true
+
+[metrics."audio.dnsmos_sig"]
+label = "Speech quality (DNSMOS SIG)"
+unit = "MOS"
+better = "higher"
+about = "Speech clarity and distortion, estimated from received audio by Microsoft DNSMOS P.835 (CC BY 4.0). Requires half a second of active audio."
+short = "speech quality"
+scale = [1, 5]
+with = ["audio.audio_coverage_pct", "audio.silence_pct"]
+table = "audio"
+order = 25
+report_order = 29
+type = "number"
+nullable = true
+
+[metrics."audio.dnsmos_bak"]
+label = "Background quality (DNSMOS BAK)"
+unit = "MOS"
+better = "higher"
+about = "How unobtrusive the background noise sounds, estimated from received audio by Microsoft DNSMOS P.835 (CC BY 4.0). Requires half a second of active audio."
+short = "background quality"
+scale = [1, 5]
+with = ["audio.audio_coverage_pct", "audio.silence_pct"]
+table = "audio"
+order = 26
+report_order = 30
+type = "number"
+nullable = true
+
+[metrics."audio.dnsmos_ovr"]
+label = "Overall quality (DNSMOS OVR)"
+unit = "MOS"
+better = "higher"
+about = "Overall listening quality, estimated from received audio by Microsoft DNSMOS P.835 (CC BY 4.0). Requires half a second of active audio."
+short = "overall quality"
+scale = [1, 5]
+with = ["audio.audio_coverage_pct", "audio.silence_pct"]
+table = "audio"
+order = 27
+report_order = 31
+type = "number"
+nullable = true
+
+[metrics."av_sync.lip_sync_ms.p05"]
+label = "Lip sync offset, 5th percentile"
+unit = "ms"
+better = "zero"
+about = "Signed 5th percentile of audio delay minus video delay. Negative means late video."
+short = "p05"
+table = "sync"
+order = 31
+report_order = 32
+type = "number"
+nullable = true
+
+[metrics."av_sync.lip_sync_ms.p50"]
+label = "Lip sync offset"
+unit = "ms"
+better = "zero"
+about = "Median audio delay minus video delay. Positive means late audio. Human tolerance is asymmetric, so read as a raw offset rather than a verdict."
+table = "sync"
+order = 32
+report_order = 33
+type = "number"
+nullable = true
+
+[metrics."av_sync.lip_sync_ms.p95"]
+label = "Lip sync offset, 95th percentile"
+unit = "ms"
+better = "zero"
+about = "Signed 95th percentile. Positive means late audio."
+short = "p95"
+table = "sync"
+order = 33
+report_order = 34
+type = "number"
+nullable = true
+
+[metrics."av_sync.lip_sync_ms.p99"]
+label = "Lip sync offset, 99th percentile"
+unit = "ms"
+better = "zero"
+about = "Signed 99th percentile. Positive means late audio."
+with = ["video.frames_received_pct", "video.freeze_pct", "audio.audio_coverage_pct", "audio.silence_pct"]
+table = "sync"
+order = 35
+report_order = 35
+type = "number"
+nullable = true
+
+[metrics."av_sync.lip_sync_ms.abs_p95"]
+label = "Absolute lip sync offset, 95th percentile"
+unit = "ms"
+better = "lower"
+about = "95th percentile of the offset magnitude across paired frames, whichever track is late."
+short = "absolute p95"
+table = "sync"
+order = 34
+report_order = 36
+type = "number"
+min = 0
+nullable = true
+
+[metrics."av_sync.within_10ms_pct"]
+label = "In sync within ±10 ms"
+unit = "%"
+better = "higher"
+about = "Share of frames with sound within 10 ms."
+scale = [0, 100]
+table = "sync"
+order = 36
+report_order = 37
+type = "number"
+min = 0
+max = 100
+nullable = true
+
+[metrics."av_sync.within_45ms_pct"]
+label = "In sync within ±45 ms"
+unit = "%"
+better = "higher"
+about = "Share of frames with sound within ±45 ms (ITU-R BT.1359 early-audio threshold; late audio is tolerated further)."
+scale = [0, 100]
+short = "within 45 ms"
+table = "sync"
+order = 37
+report_order = 38
+type = "number"
+min = 0
+max = 100
+nullable = true
+
+[metrics."startup.time_to_first_frame_ms"]
+label = "First picture"
+unit = "ms"
+better = "lower"
+about = "From the start of the clip."
+short = "picture"
+table = "sync"
+order = 38
+report_order = 1
+type = "number"
+min = 0
+nullable = true
+column = { label = "First frame ms", order = 11 }
+
+[metrics."startup.time_to_720p_ms"]
+label = "First 720p picture"
+unit = "ms"
+better = "lower"
+about = "From the start of the clip, under the same impairment."
+table = "sync"
+order = 39
+report_order = 2
+type = "number"
+min = 0
+nullable = true
+column = { label = "First 720p ms", order = 12 }
+
+[metrics."startup.time_to_first_audio_ms"]
+label = "First sound"
+unit = "ms"
+better = "lower"
+about = "From the start of the clip."
+short = "sound"
+table = "sync"
+order = 40
+report_order = 3
+type = "number"
+min = 0
+nullable = true
+column = { label = "First audio ms", order = 13 }
+
+[metrics."resources.sender.cpu_per_s"]
+label = "Sender CPU"
+unit = "cores"
+better = "none"
+about = "Average CPU cores used by the sender and its children, excluding any relay or SFU, over the scored seconds."
+table = "resources"
+derived = true
+
+[metrics."resources.sender.peak_rss_mb"]
+label = "Sender peak RSS"
+unit = "MB"
+better = "none"
+about = "Largest sampled sum of resident memory for the sender and its children, excluding any relay or SFU, over the scored seconds. Shared pages count in each process."
+table = "resources"
+derived = true
+
+[metrics."resources.receiver.cpu_per_s"]
+label = "Receiver CPU"
+unit = "cores"
+better = "none"
+about = "Average CPU cores used by the receiver and its children, excluding any relay or SFU, over the scored seconds."
+table = "resources"
+derived = true
+
+[metrics."resources.receiver.peak_rss_mb"]
+label = "Receiver peak RSS"
+unit = "MB"
+better = "none"
+about = "Largest sampled sum of resident memory for the receiver and its children, excluding any relay or SFU, over the scored seconds. Shared pages count in each process."
+table = "resources"
+derived = true
+
+[metrics."resources.server.cpu_per_s"]
+label = "Server CPU"
+unit = "cores"
+better = "none"
+about = "Average CPU cores used by the relay or SFU and its children, over the scored seconds."
+table = "resources"
+derived = true
+
+[metrics."resources.server.peak_rss_mb"]
+label = "Server peak RSS"
+unit = "MB"
+better = "none"
+about = "Largest sampled sum of resident memory for the relay or SFU and its children, over the scored seconds. Shared pages count in each process."
+table = "resources"
+derived = true

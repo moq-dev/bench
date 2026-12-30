@@ -44,7 +44,6 @@ Implementation steps:
     cannot publish or lock an incomplete `runs/2/...` run before the new
     playback arms land).
   - Use the `--epoch 2` staged selector from
-    [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md)
     for unit tests, live adapter tests, and local rehearsals until
     [Verify Epoch 2 HLS, QMux WebSocket, and JS bundle-size reports](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md)
     flips `active = 2` in `profiles/av/epochs.toml`.
@@ -114,10 +113,6 @@ Implementation steps:
     transport fallback rejections), and presentation checks.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - provides `profiles/av/epochs.toml` and the `--epoch` staged Epoch 2 selector
-
 ## Hosts
 
 - linux - two-netns netem runner and TCP anti-bypass tests run on Linux
@@ -125,6 +120,6 @@ Implementation steps:
 ## Related
 
 - [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228) - parent issue tracking Epoch 2 HLS, QMux WebSocket, and JS bundle-size additions
-- [Unify duplicated A/V and Voice netns supervision and evidence plumbing](/quest/m4/unify-av-voice-supervision.md) - parallel `runner/netns.py` supervision deduplication split off the Epoch 2 critical path
+- Shared A/V and Voice `runner/netns.py` supervision helpers are landed in the parallel cleanup that was split off the Epoch 2 critical path.
 - [Add MoQ JS QMux WebSocket playback arm](/quest/m4/moq-js-qmux-websocket-arm.md) - downstream consumer of `websocket-tcp` and receiver-only playback plumbing
 - [Add LL-HLS and classic HLS playback arms](/quest/m4/hls-and-ll-hls-arms.md) - downstream consumer of `hls-tcp` / `ll-hls-tcp` and receiver-only playback plumbing
