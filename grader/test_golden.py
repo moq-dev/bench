@@ -518,6 +518,16 @@ class Golden(unittest.TestCase):
                 for count, step in enumerate(steps, 1):
                     self.assertAlmostEqual(latency[step + 1], 70 + count * ms, delta=0.2)
 
+    def test_epoch_one_keeps_raw_wait_comparison(self):
+        # At a 21 ms start, the exact 2 ms wait rounds down in the raw subtraction.
+        pcm = self.speech[:audio.BLOCK]
+        clock = 21 + np.arange(len(pcm)) / 48
+        clock[240:] = 28 + np.arange(len(pcm) - 240) / 48
+        _, legacy = audio.align(pcm, pcm, clock)
+        _, rounded = audio.align(pcm, pcm, clock, round_wait=True)
+        self.assertEqual(legacy, [21] + [23] * 9)
+        self.assertEqual(rounded, [None] + [23] * 9)
+
     def test_stall_loses_the_step_it_interrupts(self):
         # Waits add up within a step.
         cases = [*({60 * 480 + 200: ms} for ms in (2.1, 10, 500)), {60 * 480 + 100: 1.2, 60 * 480 + 300: 1.2}]

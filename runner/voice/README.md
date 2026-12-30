@@ -92,9 +92,15 @@ passed to each role. The roles still share the host filesystem.
      or SFU.
    - Caller reports `encoded_bytes.up`, `hop` (or `ice_pair`), `media_interface`
      (`veth-c`), `aec_mode`, and playout settings.
+   - The runner checks each selected tuple against the observed veth flows.
+     For MoQ JS, Chromium reports the dial target and the supervisor supplies
+     the local socket, interface and both histories, including on Clean. TCP
+     media must also be established at both ends. WebRTC signaling carries
+     no weight toward the media byte floor.
    - WebRTC-UDP roles report a non-empty `signaling` list of
      `{local, remote, monotonic_ms}` live-socket observations (both roles for
-     P2P; including a post-rebind entry at or after `rebound_ms` on `nat-rebind`).
+     P2P). Only Epoch 3 requires a post-rebind entry at or after `rebound_ms`
+     on `nat-rebind`. An Epoch 4 stack may never reconnect.
      Both roles report matching `sdp_features`. Each tuned Chrome endpoint
      provides `red_media` showing redundancy on at least half the media packets,
      excluding padding.
@@ -102,9 +108,11 @@ passed to each role. The roles still share the host filesystem.
      `first_audio` for every row) carry host `CLOCK_MONOTONIC` timestamps in ms
      (convert browser `performance.now()` first) and must fall within the run.
 5. **NAT rebind.** On `nat-rebind`, the supervisor rotates the caller's veth IP
-   mid-turn. Transports with connection migration rebind their live session;
-   others reconnect from the new address. The caller finishes its turn (after
-   recovering) before the agent replies.
+   mid-turn. It reads back the assigned address and counts migration only
+   when a bidirectional media flow moves to the new caller IP. Epoch 3
+   requires migration. Epoch 4 can record zero transitions and still preserve
+   the time the caller noticed the loss, in milliseconds after utterance start,
+   or `null` when it did not notice.
 
 ## Synthesis and blackouts
 
@@ -183,6 +191,8 @@ because they have no skip ceiling to set. The runner refuses duplicate
   is `0` for an unbroken reply, and `null` when no speech arrives and on `aec`.
   A stack that skips late speech adds little and loses more, so it is never
   shown without reply coverage and gaps, and it gates nothing.
+- Voice schema 22 (staged epoch 4) rounds each step’s total wait to nanoseconds
+  so an exact 2 ms wait always breaks that step during alignment.
 
 Clean gates apply to the `clean` scenario in Epochs 2 and 3. From Epoch 4 they also
 apply to `clean-max-*`, and every Clean cell of a run passes before an impaired one starts.

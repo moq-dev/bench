@@ -55,23 +55,6 @@ class Clock(unittest.TestCase):
             adapter.monotonic(1500, [(1000, 10), (2000, 990)])
 
 
-class Hop(unittest.TestCase):
-    def test_listener_selects_the_dial(self):
-        with tempfile.TemporaryDirectory() as directory:
-            args = SimpleNamespace(control_dir=Path(directory), local_ip="10.231.0.1")
-            local, remote = "10.231.0.1:40000", "10.231.0.2:4443"
-            adapter.publish(args.control_dir / "accepted.json", dict(remote=local, local=remote))
-            other = "UNCONN 0 0 10.231.0.1:40001 0.0.0.0:*\n"
-            own = f"UNCONN 0 0 {local} 0.0.0.0:*\n"
-            with (patch.object(adapter, "session", return_value=dict(address=remote)),
-                  patch.object(subprocess, "check_output", return_value=other + own) as sockets):
-                self.assertEqual(adapter.hop(args, None), dict(local=local, remote=remote))
-                for table in (other, own + own):
-                    sockets.return_value = table
-                    with self.assertRaisesRegex(ValueError, "listener saw"):
-                        adapter.hop(args, None)
-
-
 class Ladder(unittest.TestCase):
     def test_report_subscription(self):
         # Drive the two clocks independently of the real exporter pipes. A
@@ -169,6 +152,26 @@ class Metrics(unittest.TestCase):
         for records in ([], self.LEGACY[:1], self.versioned()[:-1], [envelope("summary", "play", status="error")]):
             with self.assertRaisesRegex(ValueError, "do not end"):
                 self.playback(records)
+
+    def test_null_optional_summary_fields_are_not_converted(self):
+        record = dict(type="summary", status="ok", schema=dict(version=1, media=dict(start=1.0, clock=None, audio=None),
+                                                               transport=None))
+        manifest = adapter.metric(json.dumps(record))
+        self.assertIsNone(manifest["clock"])
+        self.assertIsNone(manifest["audio"])
+
+    def test_failed_summary_is_not_a_manifest(self):
+        record = envelope("summary", "play", dict(start=1.0), status="error")
+        self.assertEqual(adapter.metric(json.dumps(record))["type"], "summary")
+
+    def test_aborted_summary_is_a_complete_manifest(self):
+        record = envelope("summary", "play", dict(start=1.0), status="aborted")
+        self.assertEqual(adapter.metric(json.dumps(record))["type"], "manifest")
+
+    def test_relay_alpn_must_match_client_transport(self):
+        adapter.verify_relay_transport("quic", "quic")
+        with self.assertRaisesRegex(ValueError, "accepted quic.*negotiated webtransport"):
+            adapter.verify_relay_transport("quic", "webtransport")
 
 
 class PlaybackStart(unittest.TestCase):
@@ -278,7 +281,8 @@ class Live(unittest.TestCase):
         # Nothing here is graded, so it needs no benchmark lock, idle host or warmup.
         cls.enterClassContext(patch.dict(POLICY, warmup_s=0, min_idle_pct=0))
         cls.enterClassContext(patch.object(host, "MAX_WAIT_MS", math.inf))
-        # Without the host monitor, supervisor scheduling delays can exceed the wire gap limit.
+        # These smoke captures intentionally run without a scored wire series.
+        # A descheduled sampler must not invalidate a real measurement contract.
         cls.enterClassContext(patch.object(transport, "WIRE_GAP_MS", math.inf))
         cls.root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         for name, seconds in (("source", 2), ("long", 6)):

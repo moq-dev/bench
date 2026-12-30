@@ -1,9 +1,8 @@
 // Run one LiveKit endpoint. The agent also owns the SFU.
-import { once } from 'node:events';
 import { statSync, writeFileSync } from 'node:fs';
-import http from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { controlPost, controlServer } from '../control.mjs';
 import { driveVoice, interfaceOf, monotonic } from '../chromium/driver.mjs';
 import { HOST, PORT, mintToken, startLiveKit } from '../chromium/livekit.mjs';
 import { peerHistory } from '../chromium/webrtc-stats.mjs';
@@ -82,32 +81,17 @@ async function agent(page) {
 			});
 		},
 	};
-	const control = http.createServer(async (request, response) => {
-		try {
-			const body = Buffer.concat(await request.toArray()).toString();
-			response.end(JSON.stringify((await routes[request.url](JSON.parse(body))) ?? null));
-			if (request.url === '/finish') response.on('close', finished.resolve);
-		} catch (error) {
-			fail(error);
-			response.writeHead(500).end();
-		}
-	});
-	resources.defer(() => control.close());
-	control.listen('control.sock');
-	await once(control, 'listening');
+	await controlServer('control.sock', Object.fromEntries(Object.entries(routes).map(([path, route]) => [path, async (body) => {
+		const value = await route(body);
+		if (path === '/finish') finished.resolve();
+		return value;
+	}])), resources, fail);
 	process.stdout.write(JSON.stringify({ ready: `${config.bind_ip}:${server.udp}` }) + '\n');
 	await finished.promise;
 	return timestamps;
 }
 
-async function post(path, value = null) {
-	const request = http.request({ socketPath: 'control.sock', path, method: 'POST' });
-	request.end(JSON.stringify(value));
-	const [response] = await once(request, 'response');
-	const body = Buffer.concat(await response.toArray()).toString();
-	if (response.statusCode !== 200) throw Error(path + ' failed');
-	return JSON.parse(body);
-}
+const post = (path, value = null) => controlPost('control.sock', path, value);
 
 async function caller(page) {
 	const { config, room, emit } = page;

@@ -3,14 +3,15 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { appendFileSync, createReadStream, createWriteStream, existsSync, readFileSync, renameSync, watch, writeFileSync } from 'node:fs';
+import { appendFileSync, createReadStream, createWriteStream, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { networkInterfaces } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { publish, published } from '../control.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.BENCH_PLAYWRIGHT);
 const HERE = import.meta.dirname;
@@ -35,25 +36,7 @@ const ISOLATED = {
 export const monotonic = () => Number(process.hrtime.bigint()) / 1e6;
 
 // Write JSON whole, so the other role never reads half of it.
-export function publish(path, value = {}) {
-	const partial = `${path}.${process.pid}.tmp`;
-	writeFileSync(partial, JSON.stringify(value));
-	renameSync(partial, path);
-}
-
-// Wait for the other role to publish this file. The runner owns every deadline.
-export async function published(path, stop) {
-	const watcher = watch(dirname(path));
-	try {
-		while (!existsSync(path)) {
-			if (stop && existsSync(stop)) return null;
-			await once(watcher, 'change');
-		}
-	} finally {
-		watcher.close();
-	}
-	return JSON.parse(readFileSync(path, 'utf8'));
-}
+export { publish, published };
 
 // Write mono 48 kHz PCM16.
 export function writeWav(path, pcm) {
@@ -71,23 +54,6 @@ export function writeWav(path, pcm) {
 	header.write('data', 36);
 	header.writeUInt32LE(pcm.length, 40);
 	writeFileSync(path, Buffer.concat([header, pcm]));
-}
-
-// The local end of Chromium's QUIC socket, as the kernel lists it in this network namespace.
-export function localHop(endpoint, accepted, table = readFileSync('/proc/net/udp', 'utf8')) {
-	const [host, port] = endpoint.split(':');
-	const hex = (number, width) => number.toString(16).toUpperCase().padStart(width, '0');
-	const remote = `${host.split('.').reverse().map((byte) => hex(Number(byte), 2)).join('')}:${hex(Number(port), 4)}`;
-	const found = [];
-	for (const line of table.split('\n').slice(1)) {
-		const [, from, to] = line.trim().split(/\s+/);
-		if (to !== remote) continue;
-		const [ip, bound] = from.split(':');
-		const local = `${ip.match(/../g).reverse().map((byte) => parseInt(byte, 16)).join('.')}:${parseInt(bound, 16)}`;
-		if (accepted.includes(local)) found.push(local);
-	}
-	if (found.length !== 1) throw Error(`expected one socket to ${endpoint} accepted from ${accepted}, got ${found}`);
-	return found[0];
 }
 
 // Start the echo room of a Voice config (room.py), whose sound card replaces the synthetic microphone.
@@ -147,7 +113,7 @@ export async function open({ role, page: script, sdk, files = {}, uploads = {}, 
 			response.destroy();
 		}
 	});
-	server.listen(0, '127.0.0.1');
+	server.listen(Number(process.env.BENCH_PAGE_PORT ?? 0), '127.0.0.1');
 	await once(server, 'listening');
 	let browser;
 	const close = async () => {

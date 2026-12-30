@@ -27,8 +27,8 @@ Decided 2026-12-27 (maintainer, `/quest-import` for
 
 Decided 2026-12-28 (maintainer, `/quest-plan`):
 
-- ✅ Reuse `/quest/m4/runner-owned-netns-anti-bypass.md` for kernel-verified
-  TCP socket/hop anti-bypass inside `runner/netns.py` instead of adding
+- ✅ Reuse `PhaseSupervisor.observer()` and `media_flows()` in `runner/netns.py`
+  for kernel-verified TCP tuples instead of adding
   adapter-side `/proc/net/tcp` parsing to `adapters/chromium/driver.mjs`,
   keeping only CDP `watchDials` transport-fallback checks in the browser driver
   (rejected: keep `/proc/net/tcp` parsing inside `driver.mjs`).
@@ -55,8 +55,7 @@ Implementation steps:
     window adjustment must apply uniformly across all Epoch 2 rows, never as an
     HLS-only exception.
   - Wire `round_wait = epoch >= 2` into `grader/grade.py:104` when invoking
-    `grader/audio.py:align()` (consuming
-    [Fix exact 2 ms wait rounding in grader/audio.py:unbroken() for new epochs](/quest/m3/fix-audio-unbroken-rounding.md))
+    `grader/audio.py:align()`
     so staged A/V Epoch 2 adopts nanosecond-rounded `unbroken()` while active
     immutable A/V Epoch 1 stays on the fail-safe `round_wait=False` default.
   - Update `site/src/lib/data.ts` (`KNOWN.av`) to accept both retained Epoch 1
@@ -93,8 +92,7 @@ Implementation steps:
   - In `runner/transport.py` (`verify()`), require runner-observed TCP tuples
     (`hop.local` on `10.231.0.1:<port>` → `hop.remote` on `10.231.0.2:<port>`)
     from `runner/netns.py` for all TCP transports (`websocket-tcp`, `hls-tcp`,
-    `ll-hls-tcp`), rejecting missing local ports (unlike the `webtransport`
-    exception) and enforcing the existing `2 * crossed >= encoded_bytes.down`
+    `ll-hls-tcp`), rejecting missing local ports on every transport and enforcing the existing `2 * crossed >= encoded_bytes.down`
     byte floor and bidirectional veth traffic checks.
   - Extend `adapters/chromium/driver.mjs` with transport-aware CDP network
     watching (`watchDials`)—without adding adapter-side `/proc/net/tcp`
@@ -115,11 +113,6 @@ Implementation steps:
     transport fallback rejections), and presentation checks.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - provides runner-owned TCP/UDP namespace socket anti-bypass so `driver.mjs` needs no `/proc/net/tcp` parser
-- [Fix exact 2 ms wait rounding in grader/audio.py:unbroken() for new epochs](/quest/m3/fix-audio-unbroken-rounding.md) - introduces the `round_wait` option enabled here on `audio.align()` for staged A/V Epoch 2
-
 ## Hosts
 
 - linux - two-netns netem runner and TCP anti-bypass tests run on Linux
@@ -127,6 +120,6 @@ Implementation steps:
 ## Related
 
 - [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228) - parent issue tracking Epoch 2 HLS, QMux WebSocket, and JS bundle-size additions
-- [Unify duplicated A/V and Voice netns supervision and evidence plumbing](/quest/m4/unify-av-voice-supervision.md) - parallel `runner/netns.py` supervision deduplication split off the Epoch 2 critical path
+- Shared A/V and Voice `runner/netns.py` supervision helpers are landed in the parallel cleanup that was split off the Epoch 2 critical path.
 - [Add MoQ JS QMux WebSocket playback arm](/quest/m4/moq-js-qmux-websocket-arm.md) - downstream consumer of `websocket-tcp` and receiver-only playback plumbing
 - [Add LL-HLS and classic HLS playback arms](/quest/m4/hls-and-ll-hls-arms.md) - downstream consumer of `hls-tcp` / `ll-hls-tcp` and receiver-only playback plumbing

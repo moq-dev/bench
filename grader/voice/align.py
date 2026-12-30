@@ -218,7 +218,7 @@ def _candidates(reference, captured, full_scan_blocks):
     return found
 
 
-def _nodes(reference, captured, clock, full_scan_blocks):
+def _nodes(reference, captured, clock, full_scan_blocks, *, round_wait: bool = False):
     """Return (step, position, score) for every step heard whole near a candidate offset."""
     ref, cap = _band(reference.astype(float)), _band(captured.astype(float))
     loud = np.cumsum(np.r_[0, captured.astype(float) ** 2])
@@ -239,7 +239,7 @@ def _nodes(reference, captured, clock, full_scan_blocks):
             position = first + peak
             if scores[peak] < 0.5 or loud[position + audio.STEP] - loud[position] < audio.STEP * 32**2:
                 continue
-            if audio.unbroken(clock, position):
+            if audio.unbroken(clock, position, round_wait=round_wait):
                 best[position] = float(scores[peak])
         nodes += [(step, position, score) for position, score in best.items()]
     return nodes
@@ -268,14 +268,15 @@ def _spliced(speech, matches):
     return found
 
 
-def locate(reference, speech, captured, clock, full_scan_blocks: int | None = None):
+def locate(reference, speech, captured, clock, full_scan_blocks: int | None = None, *, round_wait: bool = False):
     """Map 10 ms steps of the stamped reference to strictly advancing playout positions.
 
     Each step needs its own playout, except where the unstamped speech shows that a jitter
     buffer removed a pitch period. A capture of at most `full_scan_blocks` correlation blocks
     (default: FULL_SCAN_BLOCKS) is searched whole at every step.
     """
-    nodes = _nodes(reference, captured, clock, FULL_SCAN_BLOCKS if full_scan_blocks is None else full_scan_blocks)
+    blocks = FULL_SCAN_BLOCKS if full_scan_blocks is None else full_scan_blocks
+    nodes = _nodes(reference, captured, clock, blocks, round_wait=round_wait)
     if not nodes:
         return {}
     steps, positions, scores = (np.array(column) for column in zip(*nodes))

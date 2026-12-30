@@ -33,11 +33,11 @@ def main():
                 publish(server, address)
                 if args.mode == "sender":
                     exporters = demand(stack, relay.port)
-                observed, decoded = browse(args, "127.0.0.1", address | {"metrics": relay.metrics}, work, ladder=True)
+                observed, decoded = browse(args, "127.0.0.1", address, work, ladder=True)
                 if args.mode == "sender":
                     verify_demand(exporters)
                     publish(args.control_dir / "received", {})
-                    # Keep the relay up through the publisher's final stats and socket read.
+                    # Keep the relay up through the publisher's final stats.
                     await_file(args.control_dir / "left")
                 versions["moq-relay"] = (RELAY / "revision").read_text()
                 if args.mode == "receiver":
