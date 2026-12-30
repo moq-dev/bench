@@ -12,11 +12,11 @@ schemas (`AGENTS.md` Rule 6).
 ## Plan
 
 Decided 2026-12-28 (maintainer, `/quest-plan` in PR `#258`; split from
-`/quest/m4/runner-owned-netns-anti-bypass.md` during `/quest-plan`
+PR `#320` during `/quest-plan`
 parallel-unblocking audit):
 
 - ✅ Split the A/V + Voice supervision unification out of
-  [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md)
+  the socket verification in `runner/netns.py`
   so Epoch 2 TCP playback plumbing (`/quest/m4/epoch-2-tcp-playback-plumbing.md`)
   waits only on the narrow runner-owned TCP/UDP socket anti-bypass contract,
   while supervision deduplication runs independently in parallel after the A/V
@@ -47,5 +47,4 @@ Implementation steps:
 
 ## Related
 
-- [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - sibling `runner/netns.py` anti-bypass quest on the Epoch 2 critical path
 - [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - downstream Epoch 2 consumer of `runner/netns.py`

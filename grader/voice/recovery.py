@@ -24,5 +24,5 @@ def unrecovered(backend: dict, adapter: dict, epoch: int = registry.SELECTED.num
     silent = isinstance(agent, dict) and agent.get("tts_handoff_ms") == []
     if not silent and backend.get("rebinds") == 0:
         # The old address was gone before the turn ended, so the turn took a path that nothing measured.
-        raise ValueError("the agent answered a caller that it never saw at the new address")
+        raise ValueError("rebinds=0: the agent answered a caller that it never saw at the new address")
     return silent

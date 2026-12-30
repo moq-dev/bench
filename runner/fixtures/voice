@@ -118,12 +118,13 @@ def held(host):
         return True
 
 
-def stream(host, target, tcp, seconds, events, stuck):
+def stream(host, target, tcp, seconds, events, stuck, detect):
     """Send paced payloads, reconnecting once the runner rotates the address unless `stuck` on the old one."""
     sock = connect(host, target, tcp)
     if stuck and tcp:
         # After rotation the old connection can fill its send buffer and never drain.
         sock.setblocking(False)
+    connections = [dict(local=address(sock.getsockname()))]
     began, noticed = emit(events, "utterance_started"), None
     sent = received = position = 0
     tick = time.monotonic()
@@ -134,6 +135,8 @@ def stream(host, target, tcp, seconds, events, stuck):
         if stuck and end == full and held(ROTATED):
             # Most of what was sent still has to have crossed the link.
             end = min(end, tick + 0.2)
+            if detect:
+                noticed = now()
         if host != ROTATED and not stuck:
             try:
                 rotated = connect(ROTATED, target, tcp)
@@ -143,6 +146,7 @@ def stream(host, target, tcp, seconds, events, stuck):
                 sock.close()
                 noticed = now()
                 sock, position, host = rotated, 0, ROTATED
+                connections.append(dict(local=address(sock.getsockname())))
         try:
             if stuck and tcp:
                 try:
@@ -165,11 +169,11 @@ def stream(host, target, tcp, seconds, events, stuck):
             # The old source address disappears just before its replacement binds.
             if host == ROTATED:
                 raise
-            if stuck:
+            if stuck and detect:
                 noticed = noticed or now()
         tick += 0.02
         time.sleep(max(0, tick - time.monotonic()))
-    return sock, sent, received, began, noticed
+    return sock, sent, received, began, noticed, connections
 
 
 def main():
@@ -217,7 +221,7 @@ def main():
               "encoder_backend": "fixture-encoder", "decoder_backend": "fixture-decoder"}
     metadata = {}
     # A stack that never leaves its old address, so the agent never replies.
-    stuck = fixture.get("stuck", False)
+    stuck = fixture.get("stay", False)
     (args.output_dir / args.role).write_text(os.readlink("/proc/self/ns/net"))
     if args.role == "agent":
         with socket.socket(type=socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as sock:
@@ -236,8 +240,11 @@ def main():
                     "tts_handoff_ms": handoffs}
         if stuck:
             manifest["encoder_backend"] = None
+        if tcp:
+            manifest["tcp"] = dict(local=local, remote=peers[-1])
     else:
-        sock, sent, received, began, noticed = stream(args.bind_ip, target, tcp, fixture.get("seconds", 1), args.events_out, stuck)
+        sock, sent, received, began, noticed, connections = stream(
+            args.bind_ip, target, tcp, fixture.get("seconds", 1), args.events_out, stuck, fixture.get("detect", False))
         with sock:
             hop = {"local": address(sock.getsockname()), "remote": address(sock.getpeername())}
             if tcp and not stuck:
@@ -254,6 +261,8 @@ def main():
         interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
         manifest = {**common, "mode": "sender", "hop": hop, "aec_mode": "fixture", "media_interface": interface,
                     "encoded_bytes": {"up": sent, "down": received}}
+        if tcp:
+            manifest.update(tcp=hop, connections=connections)
         if stuck:
             manifest["decoder_backend"] = None
         if args.epoch >= 4:

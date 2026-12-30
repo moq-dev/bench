@@ -16,7 +16,7 @@ from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_erro
 from grader.voice.recovery import graded_outages
 from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
 from runner.matrix import MOQ_REV
-from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration
+from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration, protocol
 from runner.voice.bundle import index
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
@@ -172,6 +172,11 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
             value["agent"]["red_media"] = red.copy()
     if transport == "webtransport":
         value["playout"] = dict(speaker_withdrawn_ms=0)
+    if transport == "websocket":
+        remote = value["hop"]["remote"]
+        value["hop"]["local"] = peers[-1]
+        value.update(tcp=value["hop"], connections=[dict(local=peer) for peer in peers])
+        value["agent"]["tcp"] = dict(local=remote, remote=peers[-1])
     return value | ({"synthetic": NOTE} if marked else {})
 
 
@@ -192,10 +197,14 @@ def backend(cell: VoiceCell, seed: int) -> dict:
         if step.get("loss") is not None:
             phase["loss_by_direction"] = {"up": step["loss"], "down": step["loss"]}
         if step.get("rebind"):
-            phase.update(rebind=True, rebound_ms=phase["timestamp_ms"] + 1)
-            if graded_outages(cell.profile):
-                value.update(anchor_ms=0, rebind_verified=True, rebind_ms=phase["rebound_ms"],
-                             rebind_detected_ms=noticed(cell))
+            phase.update(rebind=True, addresses=[REBOUND_IP], rebound_ms=phase["timestamp_ms"] + 1)
+            value.update(anchor_ms=0, rebind_ms=phase["rebound_ms"], rebind_mode="veth-address-rotation")
+            if EPOCH >= 4:
+                value.update(rebind_verified=True, rebind_detected_ms=noticed(cell))
+    proto = protocol(VOICE_ROWS[cell.adapter].transport)
+    value["flows"] = [dict(local=ip + ":40000", remote=value["endpoint"], interface="veth-c", protocol=proto,
+                           up=ENCODED, down=ENCODED, **({"established": True} if proto == "tcp" else {}))
+                      for ip in ([IMPAIRED_IP, REBOUND_IP] if value["rebinds"] else [IMPAIRED_IP])]
     policy = scenario_policy(cell.profile)
     if "start_offsets_ms" in policy:
         lost, restored = value["phase_evidence"]
@@ -283,8 +292,8 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             path.mkdir(parents=True)
             scores = report(cell, seed, salt, dead=cell == outage and seed == voice.SEEDS[0])
             write(path / "adapter.json", cell, lambda: manifest(cell, marked))
-            write(path / "backend.json", (profile, seed, stuck(cell)), lambda: backend(cell, seed))
-            write(path / "impairment.report.json", (profile, seed, stuck(cell)), lambda: verify_impairment(
+            write(path / "backend.json", (profile, seed, row.transport), lambda: backend(cell, seed))
+            write(path / "impairment.report.json", (profile, seed, row.transport), lambda: verify_impairment(
                 path / "backend.json", direction=policy["direction"], encoded_bytes=ENCODED, profile=profile, seed=seed,
                 require_rebind=policy["kind"] == "nat-rebind", require_live_reply=policy["kind"] == "downlink-blackout").as_dict())
             write(path / "presentation.json", source, lambda: dict(
