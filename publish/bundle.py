@@ -20,7 +20,7 @@ PACKAGES = ("@moq/net", "@moq/watch", "@moq/publish", "hls.js", "livekit-client"
 ENTRYPOINTS = {
     "@moq/net": 'import { Connection } from "@moq/net"; export const connect = (url) => new Connection({ url: new URL(url) });\n',
     "@moq/watch": 'import { Player } from "@moq/watch"; export const player = (canvas, origin, name) => new Player({ origin, name, video: { canvas, visible: "always" }, audio: { volume: 1 } });\n',
-    "@moq/publish": 'import * as Publish from "@moq/publish"; export const broadcast = (origin, name, source) => new Publish.Broadcast({ origin, name, display: source.display });\n',
+    "@moq/publish": 'import * as Publish from "@moq/publish"; export const broadcast = (origin, name, source, sound) => { const capture = new Publish.Video.Capture({ source }); const broadcast = new Publish.Broadcast({ origin, name, display: capture.out.display }); const video = new Publish.Video.Encoder("video", { broadcast, capture, config: { codec: "avc1.4D401F" } }); const audioCapture = new Publish.Audio.Capture({ source: sound, channelCount: 1 }); const audio = new Publish.Audio.Encoder("audio", { broadcast, capture: audioCapture, config: { codec: "opus" } }); return { broadcast, video, audio }; };\n',
     "hls.js": 'import Hls from "hls.js"; export const player = (video, source) => { const hls = new Hls(); hls.loadSource(source); hls.attachMedia(video); return hls; };\n',
     "livekit-client": 'import { Room } from "livekit-client"; export const room = (url, token) => new Room().connect(url, token);\n',
 }
@@ -126,15 +126,20 @@ def measure(output: Path) -> dict:
         for path in sorted(libav.iterdir()):
             if path.is_file() and (path.suffix in (".mjs", ".wasm") or ".wasm." in path.name):
                 assets.append(dict(name=f"@moq/libav/{path.name}", sizes=compressed(path.read_bytes())))
-        worklets = [
-            source / "js/watch/src/audio/render-worklet.ts",
-            source / "js/publish/src/audio/capture-worklet.ts",
-            source / "js/publish/src/video/capture-worker.ts",
-        ]
-        for path in worklets:
+        worklets = {
+            "render-worklet": root / "node_modules/@moq/watch/src/audio/render-worklet.ts",
+            "capture-worklet": root / "node_modules/@moq/publish/src/audio/capture-worklet.ts",
+            "capture-worker": root / "node_modules/@moq/publish/src/video/capture-worker.ts",
+        }
+        for name, path in worklets.items():
             if not path.is_file():
                 raise RuntimeError(f"missing pinned worklet {path}")
-            assets.append(dict(name=f"worklet/{path.name}", sizes=compressed(path.read_bytes())))
+            bundled = root / "out" / f"{name}.js"
+            subprocess.run([
+                esbuild, str(path), "--bundle", "--minify", "--format=esm", "--platform=browser",
+                f"--outfile={bundled}", "--log-level=warning",
+            ], check=True, cwd=root)
+            assets.append(dict(name=f"worklet/{name}.js", sizes=compressed(bundled.read_bytes())))
         if not assets:
             raise RuntimeError("pinned @moq/libav has no JS/WASM assets to disclose")
     report = {
