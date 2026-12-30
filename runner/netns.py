@@ -484,9 +484,24 @@ def verify_cross_traffic_evidence(evidence: dict, config: dict, direction: str |
 
 _CROSS_TRAFFIC_SENDER = r'''
 import json, select, socket, struct, sys, time
-source, target, ports, flows, start_ms, stop_ms = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), float(sys.argv[5]), float(sys.argv[6])
-while time.monotonic_ns() / 1e6 < start_ms:
-    select.select([], [], [], min(.05, max(0, (start_ms - time.monotonic_ns() / 1e6) / 1000)))
+source, target, ports, flows, start_ms = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), float(sys.argv[5])
+initial_stop_ms = None if sys.argv[6] == "" else float(sys.argv[6])
+stop_ms = initial_stop_ms
+def read_stop():
+    global stop_ms
+    if select.select([sys.stdin], [], [], 0)[0]:
+        line = sys.stdin.readline()
+        if line.startswith("stop "):
+            stop_ms = float(line.split()[1])
+while stop_ms is None or time.monotonic_ns() / 1e6 < stop_ms:
+    read_stop()
+    now = time.monotonic_ns() / 1e6
+    if now >= start_ms:
+        break
+    select.select([sys.stdin], [], [], min(.05, max(0, (start_ms - now) / 1000)))
+read_stop()
+if stop_ms is not None and time.monotonic_ns() / 1e6 >= stop_ms:
+    raise RuntimeError('cross-traffic sender missed its start edge')
 sockets, offered = [], 0
 try:
     for index in range(flows):
@@ -499,13 +514,14 @@ try:
         sockets.append(sock)
     actual_start = time.monotonic_ns() / 1e6
     payload = bytes(65536)
-    while time.monotonic_ns() / 1e6 < stop_ms:
+    while stop_ms is None or time.monotonic_ns() / 1e6 < stop_ms:
+        read_stop()
         for sock in sockets:
             try:
                 count = sock.send(payload)
                 offered += count
             except (BlockingIOError, InterruptedError):
-                select.select([], [sock], [], .01)
+                select.select([sys.stdin], [sock], [], .01)
 except Exception as error:
     print(json.dumps({'error': repr(error)}), flush=True)
     raise
@@ -518,8 +534,9 @@ print(json.dumps({'actual_start_ms': actual_start, 'actual_stop_ms': time.monoto
 '''
 
 _CROSS_TRAFFIC_SINK = r'''
-import json, selectors, socket, sys, time
-bind_ip, source_ip, ports, flows, stop_ms = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), float(sys.argv[5])
+import json, select, selectors, socket, sys, time
+bind_ip, source_ip, ports, flows = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+stop_ms = None if sys.argv[5] == "" else float(sys.argv[5])
 server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 server.bind((bind_ip, 19231))
@@ -530,7 +547,12 @@ selector = selectors.DefaultSelector()
 selector.register(server, selectors.EVENT_READ)
 sockets = set()
 try:
-    while time.monotonic_ns() / 1e6 < stop_ms:
+    while stop_ms is None or time.monotonic_ns() / 1e6 < stop_ms:
+        if select.select([sys.stdin], [], [], 0)[0]:
+            line = sys.stdin.readline()
+            if line.startswith("stop "):
+                stop_ms = float(line.split()[1])
+                continue
         for key, _ in selector.select(.05):
             if key.fileobj is server:
                 sock, address = server.accept()
@@ -546,6 +568,8 @@ try:
                         selector.unregister(key.fileobj); sockets.discard(key.fileobj); key.fileobj.close()
                 except BlockingIOError:
                     pass
+                except ConnectionResetError:
+                    selector.unregister(key.fileobj); sockets.discard(key.fileobj); key.fileobj.close()
 finally:
     for sock in sockets: sock.close()
     server.close()
@@ -575,15 +599,15 @@ class CrossTraffic:
         self.start_backlog_bytes = None
         self._sender_report = None
 
-    def bind(self, scheduled_stop_ms: float):
+    def bind(self, scheduled_stop_ms: float | None = None):
         """Bind the receiver before an anchor or adapter launch."""
         if self.sink is not None:
             return
         sink_args = [sys.executable, "-c", _CROSS_TRAFFIC_SINK, self.target, self.source, str(self.ports),
-                     str(self.flows), str(scheduled_stop_ms + STEP_LATE_MS)]
+                     str(self.flows), "" if scheduled_stop_ms is None else str(scheduled_stop_ms + STEP_LATE_MS)]
         sink_namespace = self.namespace if self.direction == "up" else None
         sink_command = ["ip", "netns", "exec", sink_namespace, *ROLE, *sink_args] if sink_namespace else [*ROLE, *sink_args]
-        self.sink = subprocess.Popen(sink_command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        self.sink = subprocess.Popen(sink_command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, text=True)
         if self.sink.stdout is None or not select.select([self.sink.stdout], [], [], STEP_LATE_MS / 1000)[0]:
             self.sink.kill()
@@ -594,16 +618,17 @@ class CrossTraffic:
             raise RuntimeError("cross-traffic sink did not announce readiness")
         self.scheduled_stop_ms = scheduled_stop_ms
 
-    def start_sender(self, scheduled_start_ms: float, scheduled_stop_ms: float):
+    def start_sender(self, scheduled_start_ms: float, scheduled_stop_ms: float | None = None):
         if self.sender is not None:
             raise RuntimeError("cross traffic already started")
         if self.sink is None:
             self.bind(scheduled_stop_ms)
         sender_args = [sys.executable, "-c", _CROSS_TRAFFIC_SENDER, self.source, self.target,
-                       str(self.ports), str(self.flows), str(scheduled_start_ms), str(scheduled_stop_ms)]
+                       str(self.ports), str(self.flows), str(scheduled_start_ms),
+                       "" if scheduled_stop_ms is None else str(scheduled_stop_ms)]
         sender_namespace = self.namespace if self.direction == "down" else None
         sender_command = ["ip", "netns", "exec", sender_namespace, *ROLE, *sender_args] if sender_namespace else [*ROLE, *sender_args]
-        self.sender = subprocess.Popen(sender_command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        self.sender = subprocess.Popen(sender_command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE, text=True)
         self.scheduled_start_ms, self.scheduled_stop_ms = scheduled_start_ms, scheduled_stop_ms
 
@@ -613,7 +638,7 @@ class CrossTraffic:
         self.bind(scheduled_stop_ms)
         self.start_sender(scheduled_start_ms, scheduled_stop_ms)
 
-    def prefill(self, scheduled_stop_ms: float):
+    def prefill(self, scheduled_stop_ms: float | None = None):
         """Start a deterministic fill before an anchor is observed."""
         self.bind(scheduled_stop_ms)
         self.start_sender(now(), scheduled_stop_ms)
@@ -626,6 +651,21 @@ class CrossTraffic:
             raise ValueError("invalid cross-traffic anchor backlog")
         self.start_backlog_bytes = value
         self.anchor_ms = anchor_ms
+        if self.scheduled_stop_ms is None:
+            self.schedule_stop(anchor_ms + self.config["stop"] * 1000)
+
+    def schedule_stop(self, scheduled_stop_ms: float):
+        """Send an anchor-relative stop edge to a pre-filled flow."""
+        if self.sender is None or self.sink is None:
+            raise RuntimeError("cross traffic is not running")
+        if self.scheduled_stop_ms is not None and scheduled_stop_ms != self.scheduled_stop_ms:
+            raise RuntimeError("cross-traffic stop edge is already scheduled")
+        self.scheduled_stop_ms = scheduled_stop_ms
+        for process in (self.sender, self.sink):
+            if process.stdin is None:
+                raise RuntimeError("cross-traffic control pipe is unavailable")
+            process.stdin.write(f"stop {scheduled_stop_ms + (STEP_LATE_MS if process is self.sink else 0)}\n")
+            process.stdin.flush()
 
     def sample(self, reading: dict, *, at_ms: float | None = None):
         """Record queue fill from a raw link reading while the flow is active."""
@@ -647,6 +687,8 @@ class CrossTraffic:
     def stop(self):
         if self.sender is None:
             return
+        if self.scheduled_stop_ms is None:
+            self.schedule_stop(now())
         try:
             stdout, stderr = self.sender.communicate(timeout=max(1, STEP_LATE_MS / 1000))
         except subprocess.TimeoutExpired:
@@ -663,12 +705,13 @@ class CrossTraffic:
             raise ValueError(f"cross-traffic sender failed: {self._sender_report['error']}")
         self.stopped_ms = self._sender_report["actual_stop_ms"]
         if self.sink is not None:
-            try:
-                drain = duration(self.profile["rate"]["queue"])
-                drain += duration(self.profile.get("delay", "0s"))
-                self.sink.wait(timeout=drain + STEP_LATE_MS / 1000)
-            except subprocess.TimeoutExpired:
-                self.sink.kill()
+            # The sink receives its own stop edge and exits without blocking the
+            # supervisor's wire sampler while the bottleneck drains.
+            sink_status = self.sink.poll()
+            if sink_status not in (None, 0):
+                stderr = self.sink.stderr.read() if self.sink.stderr else ""
+                raise RuntimeError(f"cross-traffic sink failed: {stderr}")
+            if sink_status is not None:
                 self.sink.wait()
         self.sender = None
 

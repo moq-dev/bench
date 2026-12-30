@@ -91,6 +91,11 @@ traffic.start(start, stop)
 while netns.now() < stop:
     traffic.sample({"up": up.counters(), "down": down.counters()})
     select.select([], [], [], .05)
+# Keep the observer live across the sender stop edge.  The sink's RST handling
+# must not turn a normal stop into a rejected-peer failure.
+while netns.now() < stop + 1000:
+    traffic.sample({"up": up.counters(), "down": down.counters()})
+    select.select([], [], [], .05)
 traffic.stop()
 traffic.sample({"up": up.counters(), "down": down.counters()})
 snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
@@ -113,21 +118,29 @@ up, down = netns.Link("veth-a"), netns.Link("veth-b", "peer")
 links = {"up": up, "down": down}
 netns.setup("peer", "veth-a", "veth-b")
 profile = {"delay": "0ms", "rate": {"bits_per_second": 1_000_000, "burst": 1500, "queue": "1.5s"},
-           "cross_traffic": {"start": "0s", "stop": "10s", "pre_fill": True, "min_start_backlog_ratio": 0.1}}
+           "cross_traffic": {"start": "0s", "stop": "10s", "pre_fill": True, "min_start_backlog_ratio": 0.4}}
 netns.impair(up, {}, 1)
 netns.impair(down, profile, 1)
 up.count_egress(cross_traffic=True)
 down.count_egress(cross_traffic=True)
 traffic = netns.CrossTraffic("peer", "down", profile, links)
-start, stop = netns.now() + 100, netns.now() + 10100
-traffic.prefill(stop)
-anchor = netns.now() + 2000
+traffic.prefill()
+anchor = netns.now() + 5000
+queue = netns.cross_traffic_queue_bytes(profile)
+ramp_ms, trough = None, queue
 while netns.now() < anchor:
-    traffic.sample({"up": up.counters(), "down": down.counters()})
+    reading = {"up": up.counters(), "down": down.counters()}
+    traffic.sample(reading)
+    backlog = netns.bottleneck_qdisc(reading["down"]["qdiscs"])["backlog"]
+    if ramp_ms is None and backlog >= .4 * queue:
+        ramp_ms = netns.now() - traffic.scheduled_start_ms
     select.select([], [], [], .05)
 traffic.mark_anchor({"up": up.counters(), "down": down.counters()}, anchor)
-while netns.now() < stop:
-    traffic.sample({"up": up.counters(), "down": down.counters()})
+while netns.now() < traffic.scheduled_stop_ms:
+    reading = {"up": up.counters(), "down": down.counters()}
+    traffic.sample(reading)
+    if netns.now() >= anchor:
+        trough = min(trough, netns.bottleneck_qdisc(reading["down"]["qdiscs"])["backlog"])
     select.select([], [], [], .05)
 traffic.stop()
 snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
@@ -135,10 +148,80 @@ offered = traffic._sender_report["offered_bytes"]
 sent = netns.cross_traffic_counter(snapshot["down"]["egress_filters"])["bytes"]
 delivered = netns.cross_traffic_counter(snapshot["up"]["ingress_filters"])["bytes"]
 traffic.evidence(sent, delivered)
-print(traffic.peak_backlog_bytes, offered, sent, delivered)
+print(traffic.peak_backlog_bytes, traffic.start_backlog_bytes, trough, int(ramp_ms or -1), offered, sent, delivered)
 '''
-        peak, offered, sent, delivered = map(int, in_netns("-c", script).strip().split())
+        peak, start_backlog, trough, ramp_ms, offered, sent, delivered = map(int, in_netns("-c", script).strip().split())
         self.assertGreaterEqual(peak, 150_000)
+        self.assertGreaterEqual(start_backlog, 75_000)
+        self.assertGreaterEqual(trough, 75_000)
+        self.assertGreaterEqual(ramp_ms, 0)
+        self.assertLess(ramp_ms, 10_000)
         self.assertGreater(offered, 0)
         self.assertGreater(sent, 0)
         self.assertGreater(delivered, 0)
+
+    def test_media_clsact_counters_isolate_zero_media(self):
+        script = r'''
+import select, socket, subprocess, sys, time
+from runner import netns
+netns.check_support()
+up, down = netns.Link("veth-a"), netns.Link("veth-b", "peer")
+links = {"up": up, "down": down}
+netns.setup("peer", "veth-a", "veth-b")
+profile = {"delay": "0ms", "rate": {"bits_per_second": 4_000_000, "burst": 1500, "queue": "1s"},
+           "cross_traffic": {"start": "0s", "stop": "12s"}}
+netns.impair(up, profile, 1)
+netns.impair(down, {}, 1)
+up.count_egress(cross_traffic=True)
+down.count_egress(cross_traffic=True)
+sink_script = r"""import socket, sys
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sock.bind((sys.argv[1], int(sys.argv[2])))
+print("ready", flush=True)
+while sock.recv(65536): pass
+"""
+sink = subprocess.Popen(["ip", "netns", "exec", "peer", *netns.ROLE, sys.executable, "-c", sink_script,
+                         netns.PEER_IP, "50000"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+if sink.stdout is None or not select.select([sink.stdout], [], [], 1)[0] or sink.stdout.readline().strip() != "ready":
+    raise RuntimeError("media sink failed to bind")
+traffic = netns.CrossTraffic("peer", "up", profile, links)
+start, stop = netns.now() + 100, netns.now() + 12100
+traffic.start(start, stop)
+anchor = netns.now() + 500
+while netns.now() < anchor:
+    traffic.sample({"up": up.counters(), "down": down.counters()})
+    select.select([], [], [], .05)
+media = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+media.bind((netns.IMPAIRED_IP, 50001))
+payload = bytes(1200)
+for _ in range(20):
+    media.sendto(payload, (netns.PEER_IP, 50000))
+time.sleep(.2)
+with_media = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
+with_counts = netns.cross_traffic_counters(with_media, "up")
+for _ in range(20):
+    traffic.sample({"up": up.counters(), "down": down.counters()})
+    select.select([], [], [], .05)
+without_media = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
+without_counts = netns.cross_traffic_counters(without_media, "up")
+while netns.now() < stop:
+    traffic.sample({"up": up.counters(), "down": down.counters()})
+    select.select([], [], [], .05)
+traffic.stop()
+final = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
+final_counts = netns.cross_traffic_counters(final, "up")
+traffic.evidence(final_counts["cross_traffic_offered"]["bytes"], final_counts["cross_traffic_delivered"]["bytes"])
+media.close()
+sink.terminate(); sink.wait()
+print(with_counts["media_offered"]["bytes"], with_counts["media_delivered"]["bytes"],
+      without_counts["media_offered"]["bytes"] - with_counts["media_offered"]["bytes"],
+      without_counts["media_delivered"]["bytes"] - with_counts["media_delivered"]["bytes"],
+      final_counts["cross_traffic_offered"]["bytes"])
+'''
+        offered, delivered, idle_offered, idle_delivered, cross = map(int, in_netns("-c", script).strip().split())
+        expected = (1200 + 20 + 8 + netns.ETHERNET) * 20
+        self.assertLessEqual(abs(offered - expected), netns.FRAME)
+        self.assertLessEqual(abs(delivered - expected), netns.FRAME)
+        self.assertLessEqual(idle_offered, netns.FRAME)
+        self.assertLessEqual(idle_delivered, netns.FRAME)
+        self.assertGreater(cross, 0)
