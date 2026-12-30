@@ -80,10 +80,6 @@ Parked: parked/m3/simplify-host-monitor @ 39e4d324692b183a70329c18e30b295137d83b
   - Let a one-off job on main open it - no one handles the key, but it needs its own PR that gives the publish environment's key to a new job
   - Keep the 400 Hz profiler - nothing to calibrate, but this simplification is dropped
 
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - freezes `runner/host.py` through A/V Epoch 1 launch and produces post-vCPU-pinning `nixos` calibration data
-
 ## Hosts
 
 - linux - host contention and netns runner tests run on Linux

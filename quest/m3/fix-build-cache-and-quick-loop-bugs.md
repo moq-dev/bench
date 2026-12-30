@@ -87,10 +87,6 @@ audit:
     `runner/test_batch.py`, and `site/test/` covering every fix above.
   - Run `just check` and `just ci` on Linux.
 
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - freezes A/V adapter/runner/build paths until Epoch 1 launches
-
 ## Hosts
 
 - linux - build cache, `moq-js-build`, stamped cache, live slots, and site tests run on Linux

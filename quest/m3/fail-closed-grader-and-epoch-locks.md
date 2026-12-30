@@ -131,10 +131,6 @@ Implementation steps:
     verifying mutating a locked historical epoch file fails the lock test.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - freezes A/V stamper/policy edits until launch and lets `profiles/LOCK.json` lock `profiles/epoch-1/` in the same PR
-
 ## Hosts
 
 - linux - Voice/A/V grader, stamper, and profile-lock tests run on Linux

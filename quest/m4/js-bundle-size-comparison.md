@@ -69,10 +69,6 @@ Implementation steps:
   - Register new paths/tests in `quest.toml` (`test_cache.py`) and run
     `just check` and `just ci`.
 
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - respects the pre-launch site freeze until first public publication
-
 ## Related
 
 - [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228) - parent issue tracking Epoch 2 HLS, QMux WebSocket, and JS bundle-size additions

@@ -78,10 +78,6 @@ Implementation steps:
     with zero adapter sniffer code.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - respects the A/V Epoch 1 pre-launch freeze
-
 ## Hosts
 
 - linux - two-netns netem supervision, veth flow / `SOCK_DIAG` observation, and TCP/UDP anti-bypass tests run on Linux

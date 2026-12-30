@@ -41,10 +41,6 @@ Implementation steps:
     suites.
   - Run `just check` and `just ci` on Linux.
 
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - respects the A/V Epoch 1 pre-launch freeze
-
 ## Hosts
 
 - linux - two-netns netem A/V and Voice supervision tests run on Linux

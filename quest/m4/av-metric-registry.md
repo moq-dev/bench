@@ -50,10 +50,6 @@ Implementation steps:
     validation, `publish`, and `site` without editing consumer table arrays.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - respects the A/V Epoch 1 pre-launch freeze
-
 ## Hosts
 
 - linux - A/V grader, runner, publish, and site tests run on Linux

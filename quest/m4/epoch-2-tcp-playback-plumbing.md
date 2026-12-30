@@ -113,7 +113,6 @@ Implementation steps:
 
 ## Required
 
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - Epoch 1 profiles, schemas, and site stay frozen until first public publication
 - [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - provides `profiles/av/epochs.toml` and the `--epoch` staged Epoch 2 selector
 - [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - provides runner-owned TCP/UDP namespace socket anti-bypass so `driver.mjs` needs no `/proc/net/tcp` parser
 

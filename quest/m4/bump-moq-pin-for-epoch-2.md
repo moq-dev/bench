@@ -46,10 +46,6 @@ Implementation steps:
   fast-forward `release/bench` before the next scheduled cron so `action ==
   'publish'` recovery on `main` never mismatches a sealed run's `moq` pin.
 
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - keeps the `moq` flake pin frozen until Epoch 1 A/V publishes
-
 ## Hosts
 
 - linux - live MoQ native and JS adapter tests and Nix flake builds run on Linux

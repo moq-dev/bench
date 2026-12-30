@@ -156,10 +156,6 @@ Implementation steps:
     drift all fail across capture, `--resume`, and `publish`.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - freezes A/V verification and runner changes until Epoch 1 launches
-
 ## Hosts
 
 - linux - A/V and Voice runner, grader, and publish test suites run on Linux
