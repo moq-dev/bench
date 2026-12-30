@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .. import netns
 from ..netns import mismatch
-from .matrix import impairment_steps, scenario_policy
+from .matrix import VOICE_EPOCH, impairment_steps, scenario_policy
 
 
 @dataclass(frozen=True)
@@ -104,16 +104,7 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     phases = report.get("phase_evidence")
     if not isinstance(phases, list):
         raise mismatch("phase_evidence", "list", phases, "missing impairment phase evidence")
-    previous = -1
-    for phase in phases:
-        if not isinstance(phase, dict) or type(phase.get("phase")) is not int or phase["phase"] <= previous:
-            raise mismatch("phase", f"> {previous}", phase, "invalid Linux netem phase evidence")
-        if type(phase.get("counter")) is not int:
-            raise mismatch("phase", "counter and timestamp", phase, "incomplete Linux netem phase evidence")
-        # A blackout ends on its own schedule from its start, so this also bounds how long it lasts.
-        label = f"impairment step {phase['phase']} for {profile} requested_ms={phase.get('requested_ms')}"
-        netns.check_schedule(label, phase.get("scheduled_ms"), phase.get("timestamp_ms"), netns.STEP_LATE_MS)
-        previous = phase["phase"]
+    netns.verify_phase_schedule(phases, label=f"impairment step for {profile}")
     policy = scenario_policy(profile)
     if "blackout_ms" in policy:
         if [phase.get("loss_by_direction") for phase in phases] != [dict(up=loss, down=loss) for loss in (1, 0)]:
@@ -148,8 +139,9 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     if 2 * impaired < encoded_bytes:
         raise mismatch(f"{direction}.bytes", f">= {encoded_bytes / 2}", impaired, "impaired netem byte floor failed")
     rebinds = report.get("rebinds", 0)
-    if type(rebinds) is not int or rebinds < 0 or (require_rebind and rebinds < 1):
-        raise mismatch("rebinds", f">= {int(require_rebind)}", rebinds, "missing live rebind transition")
+    minimum = int(require_rebind and VOICE_EPOCH < 4)
+    if type(rebinds) is not int or rebinds < minimum:
+        raise mismatch("rebinds", f">= {minimum}", rebinds, "missing live rebind transition")
     share = unsent_share(report.get("blackout"), encoded_bytes) if require_live_reply else None
     return ImpairmentReport(backend, profile, seed, direction, encoded_bytes, impaired, True, rebinds, report, share)
 

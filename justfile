@@ -27,7 +27,7 @@ quick *args:
 # Run the complete A/V matrix. Set BENCH_OUTPUT to choose the output directory.
 [positional-arguments]
 av *args:
-	python3 -m runner "${BENCH_OUTPUT:-runs/1/new-run}" "$@"
+	python3 -m runner ${BENCH_OUTPUT:+"$BENCH_OUTPUT"} "$@"
 
 # Run the complete Voice matrix. Set BENCH_OUTPUT to choose the output directory, or pass --epoch to rehearse a staged epoch.
 [positional-arguments]

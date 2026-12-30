@@ -17,10 +17,10 @@ from .supervisor import clean_env, launch
 
 ROLES = {"impaired": (netns.IMPAIRED_IP, netns.PEER_IP), "peer": (netns.PEER_IP, netns.IMPAIRED_IP)}
 LINKS = {"up": netns.Link("veth-a"), "down": netns.Link("veth-b", "peer")}
-WIRE_MS = 100
+WIRE_MS = netns.WIRE_MS
 # A single missed sample is invalid. Keep this tied to the sampling cadence,
 # rather than the much wider impairment-step lateness allowance.
-WIRE_GAP_MS = 150
+WIRE_GAP_MS = netns.WIRE_GAP_MS
 
 
 def endpoint(address, ip):
@@ -52,12 +52,24 @@ RECEIVER_FIELDS = {"receiver", "decoder", "audio_decoder", "decoded_sizes", "lat
 SIMULCAST_FIELDS = {"encodings", "sdp_rids", "sdp_video_codecs", "layers"}
 
 
+def route_key(row):
+    return "ice_pair" if row.transport == "webrtc-udp" else "hop"
+
+
+def check_ice_pair(row, near, peer):
+    if row.topology == "p2p":
+        far = peer.get("ice_pair")
+        expected = {"local": far.get("remote"), "remote": far.get("local")} if isinstance(far, dict) else None
+        if not near or not far or near != expected:
+            raise mismatch("ice_pair", expected, near, "roles selected different ICE pairs")
+
+
 def merge(cell: Cell, impaired: dict, peer: dict):
     """Check ownership before joining evidence, even when duplicate values agree."""
     row = ROWS[cell.adapter]
     shared = dict(adapter=cell.adapter, mode=cell.mode, topology=row.topology, transport=row.transport)
     bytes_role = "impaired" if cell.mode == "sender" else row.receiver_bytes_role
-    path = "ice_pair" if row.transport == "webrtc-udp" else "hop"
+    path = route_key(row)
     for role, observed, components in (("impaired", impaired, row.impaired_components), ("peer", peer, row.peer_components)):
         if not isinstance(observed, dict):
             raise ValueError(f"invalid {role} manifest")
@@ -110,21 +122,19 @@ def merge(cell: Cell, impaired: dict, peer: dict):
             merged[key] = far | near
         elif near != far:
             raise mismatch(key, far, near, "roles disagree")
-    if row.topology == "p2p":
-        near, far = impaired.get("ice_pair"), peer.get("ice_pair")
-        expected = {"local": far.get("remote"), "remote": far.get("local")} if isinstance(far, dict) else None
-        if not near or not far or near != expected:
-            raise mismatch("ice_pair", expected, near, "roles selected different ICE pairs")
+    check_ice_pair(row, impaired[path], peer)
     return {**merged, "peer": peer}
+
+
+def media_flow(cell, report):
+    """Select the flow carrying the clip, not a parallel hedged QUIC dial."""
+    paths = netns.media_flows(report.get("flows"), ROWS[cell.adapter].transport, LINKS["up"].interface)
+    return netns.primary_flow(paths, cell.direction)
 
 
 def wire_sample(reading, origin):
     """Cumulative bytes and drops, instantaneous queued bytes, from the same tc reads."""
-    sample = dict(time_ms=reading["time_ms"] - origin)
-    for direction in LINKS:
-        queue = reading[direction]["qdiscs"][0]
-        sample[direction] = dict(bytes=queue.get("bytes", 0), backlog=queue.get("backlog", 0), drops=queue.get("drops", 0))
-    return sample
+    return netns.qdisc_sample(reading, origin, LINKS)
 
 
 def verify_wire(cell, report, path):
@@ -133,31 +143,7 @@ def verify_wire(cell, report, path):
     end = begin + round(1000 * POLICY["duration_s"][cell.scenario])
     boundaries = {due: wire_sample(reading, report["origin_ms"])
                   for due, reading in zip((begin, end), report["scored"])}
-    previous = None
-    samples = [json.loads(line) for line in path.read_text().splitlines()]
-    if not samples:
-        raise ValueError("wire series is empty")
-    for sample in samples:
-        at = sample.get("time_ms")
-        if type(at) not in (int, float) or (previous and at <= previous["time_ms"]):
-            raise ValueError("wire series is not monotonic")
-        if previous and at - previous["time_ms"] > WIRE_GAP_MS:
-            raise ValueError("wire series has an excessive gap")
-        for direction in LINKS:
-            counters = sample.get(direction, {})
-            for key in ("bytes", "backlog", "drops"):
-                value = counters.get(key)
-                if type(value) is not int or value < 0:
-                    raise ValueError(f"invalid wire {direction} {key}")
-                if previous and key != "backlog" and value < previous[direction][key]:
-                    raise ValueError(f"decreasing wire {direction} {key}")
-        previous = sample
-    for due, boundary in boundaries.items():
-        match = next((sample for sample in samples if sample["time_ms"] >= due), None)
-        if match is None or match["time_ms"] > due + netns.STEP_LATE_MS:
-            raise ValueError(f"wire series has no scored sample near {due} ms")
-        if match != boundary:
-            raise ValueError("wire series disagrees with scored counters")
+    netns.verify_wire_series(path, boundaries, LINKS, gap_ms=WIRE_GAP_MS)
 
 
 def _expected_moq_revision(diagnostic: bool) -> str:
@@ -215,12 +201,14 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
             raise mismatch("cpu_limited_pct", "<= 2", cpu, "CPU limitation exceeds 2%")
     netns.verify_server(row.topology, manifest.get("peer", {}))
 
-    hop = manifest.get("ice_pair" if row.transport == "webrtc-udp" else "hop")
+    hop = manifest.get(route_key(row))
     if not isinstance(hop, dict):
         raise mismatch("hop", "selected address pair", hop, "missing selected media hop")
     endpoint(hop.get("remote"), netns.PEER_IP)
-    if row.transport != "webtransport" or "local" in hop:
-        endpoint(hop.get("local"), netns.IMPAIRED_IP)
+    endpoint(hop.get("local"), netns.IMPAIRED_IP)
+    flow = media_flow(cell, report)
+    netns.check_pair(hop, netns.flow_pair(flow))
+    check_ice_pair(row, hop, manifest.get("peer", {}))
 
     min_req, max_req = cell.latency_budget
     budget = manifest.get("latency_budget")
@@ -259,12 +247,13 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     observed = [(step["direction"], step["at_ms"], step["bits_per_second"]) for step in report["steps"]]
     if observed != schedule:
         raise mismatch("steps", schedule, observed, "missing impairment steps")
-    for i, step in enumerate(report["steps"]):
-        netns.check_schedule(f"impairment step {i}", step.get("scheduled_ms"), step.get("applied_ms"), netns.STEP_LATE_MS)
+    netns.verify_phase_schedule(report["steps"], timestamp_key="applied_ms", counter_key=None, phase_key=None)
     encoded = manifest.get("encoded_bytes", {}).get(cell.direction)
     crossed = report[cell.direction]["bytes"]
     if type(encoded) is not int or encoded <= 0 or 2 * crossed < encoded:
         raise mismatch(f"encoded_bytes.{cell.direction}", f"0 < bytes <= {2 * crossed}", encoded, "invalid or bypassed media")
+    if 2 * flow[cell.direction] < encoded:
+        raise mismatch("flow bytes", f">= {encoded / 2}", flow, "media bypassed the selected flow")
     counts = scored(cell, report)
     if wire is not None:
         verify_wire(cell, report, wire)
@@ -316,7 +305,7 @@ def capture(cell: Cell, seed: int, source: Path, work: Path, *, references=None,
             for role in ROLES:
                 (work / role).mkdir()
                 environments[role] = stack.enter_context(clean_env(Path(tmp) / role))
-            config = dict(executable=str(ROOT / "adapters" / cell.adapter / "run"), mode=cell.mode,
+            config = dict(adapter=cell.adapter, executable=str(ROOT / "adapters" / cell.adapter / "run"), mode=cell.mode,
                           warmup_s=POLICY["warmup_s"], scored_s=POLICY["duration_s"][cell.scenario],
                           source=str(source), work=str(work), control=str(control), environments=environments,
                           min_latency_ms=min_ms, max_latency_ms=max_ms)
@@ -347,10 +336,14 @@ def capture(cell: Cell, seed: int, source: Path, work: Path, *, references=None,
             path = work / role / "manifest.json"
             manifests.append(read_json_regular(path, f"{role} manifest.json"))
         manifest = merge(cell, *manifests)
+        report = read_json_regular(evidence / "impairment.json", "impairment report")
+        if ROWS[cell.adapter].transport != "webrtc-udp":
+            pair = netns.flow_pair(media_flow(cell, report))
+            netns.check_pair(manifest["hop"], pair)
+            manifest["hop"] = pair
     except ValueError as error:
         raise ValueError(f"cell={cell.path} seed={seed} {error}") from error
     (evidence / "adapter.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    report = json.loads((evidence / "impairment.json").read_text())
     report["verdict"] = verify(cell, seed, manifest, report, json.loads((work / "timestamps.json").read_text()),
                                evidence / "wire_series.jsonl", diagnostic=diagnostic)
     shown = presentation.present(cell, seed, manifest, work)
@@ -367,14 +360,7 @@ def transitions(profile):
 
 def read_origin(control: Path, started: float):
     """Return when the sending role began frame 0, once it has."""
-    try:
-        text = (control / "origin.json").read_text()
-    except FileNotFoundError:
-        return None
-    origin = json.loads(text)["origin_ms"]
-    if not netns.on_clock(origin, started):
-        raise ValueError(f"origin.json is not on the capture's monotonic clock: {origin}")
-    return origin
+    return netns.read_origin(control, started)
 
 
 def reading(start: bool):
@@ -396,7 +382,7 @@ def reading(start: bool):
 
 
 def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, source: Path, work: Path, control: Path,
-              runner_dir: Path, profile_toml: str, environments: dict,
+              runner_dir: Path, profile_toml: str, environments: dict, adapter: str,
               min_latency_ms: int | None = None, max_latency_ms: int | None = None):
     """Impair the veth and run both roles across it, inside the new namespaces."""
     supervisor = netns.PhaseSupervisor(LINKS)
@@ -468,10 +454,15 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                 readings.append(sample)
             sample_ms = (int(row["time_ms"] // WIRE_MS) + 1) * WIRE_MS
 
-    with (supervisor.peer(command("peer"), env=environments["peer"]) as peer,
+    row = ROWS[adapter]
+    observer = supervisor.observer(row.transport, browser="chromium" in row.impaired_components,
+                                   report=row.transport == "quic" and mode == "sender",
+                                   proxy=adapter == "webrtc-livekit-sfu")
+    with (observer.observe(), supervisor.peer(command("peer"), env=environments["peer"]) as peer,
           (runner_dir / "wire_series.jsonl").open("w") as wire):
         origin, completed, impaired_pid = supervisor.run(
-            peer, command("impaired"), env=environments["impaired"], read_anchor=lambda started: read_origin(control, started),
+            peer, command("impaired"), env=environments["impaired"] | observer.environment,
+            read_anchor=lambda started: read_origin(control, started),
             phases=len(events), scheduled=lambda i, start: start + begin + events[i][0],
             apply=apply, sample=sample_wire)
     if origin is None:
@@ -485,7 +476,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
             raise ValueError(f"no traffic after the last impairment step on {direction}")
     totals = {direction: dict(bytes=sent(snapshots[0], snapshots[-1], direction)) for direction in LINKS}
     report = dict(backend="linux-netem", profile=profile["name"], seed=profile["seed"], warmup_s=warmup_s,
-                  pids=dict(impaired=impaired_pid, peer=peer.pid),
+                  pids=dict(impaired=impaired_pid, peer=peer.pid), flows=observer.evidence(),
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
     (runner_dir / "impairment.json").write_text(json.dumps(report))
 

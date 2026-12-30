@@ -156,6 +156,8 @@ def impairment(cell: Cell, seed: int, observed: dict, wire: Path) -> dict:
     crossed = dict(bytes=int(per_ms * whole))
     value = dict(backend="linux-netem", profile=profile["name"], seed=seed, warmup_s=POLICY["warmup_s"], origin_ms=5000,
                  pids=dict(impaired=2, peer=3),
+                 flows=[dict(observed.get("ice_pair") or observed["hop"], interface="veth-a",
+                             protocol=netns.protocol(observed["transport"]), up=crossed["bytes"], down=crossed["bytes"])],
                  up=crossed, down=crossed, snapshots=[reading(whole)], scored=[reading(warmup), reading(whole)],
                  steps=[dict(direction=way, at_ms=round(at), bits_per_second=rate, scheduled_ms=scheduled + at,
                              applied_ms=scheduled + at + 1) for at, way, rate in transitions(profile)])

@@ -1,0 +1,12 @@
+active = 1
+staged = 2
+
+[epochs.1]
+first_schema = 1
+schema_version = 14
+policy = "profiles/epoch-1/policy.toml"
+
+[epochs.2]
+first_schema = 15
+schema_version = 15
+policy = "profiles/epoch-2/policy.toml"

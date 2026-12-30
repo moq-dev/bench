@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { calibrate, driveVoice, localHop, monotonic, open, publish, published, writeWav } from './driver.mjs';
+import { calibrate, driveVoice, monotonic, open, publish, published, writeWav } from './driver.mjs';
 import { mintToken, startLiveKit } from './livekit.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'driver-'));
@@ -72,20 +72,6 @@ test('a role reads what the other publishes, before or after it asks', async () 
 	assert.deepEqual(await published(path), { sdp: 'x' });
 	publish(join(work, 'sent'));
 	assert.deepEqual(await published(join(work, 'sent')), {});
-});
-
-test('the QUIC socket is read from this namespace', () => {
-	const row = (local, remote) => `  1: ${local} ${remote} 01 00000000:00000000`;
-	const table = (...rows) => ['  sl  local_address rem_address   st', ...rows].join('\n');
-	const own = row('0100E70A:9C40', '0200E70A:1F90');
-	const other = row('0100E70A:9C41', '0200E70A:1F90');
-	const endpoint = '10.231.0.2:8080';
-	const accepted = ['10.231.0.1:40000'];
-	assert.equal(localHop(endpoint, accepted, table(other, own, row('0100007F:0035', '00000000:0000'))), accepted[0]);
-	assert.throws(() => localHop(endpoint, accepted, table()), /expected one socket/);
-	assert.throws(() => localHop(endpoint, accepted, table(other)), /expected one socket/);
-	assert.throws(() => localHop(endpoint, [...accepted, '10.231.0.1:40001'], table(own, other)), /expected one socket/);
-	assert.throws(() => localHop(endpoint, accepted, table(own, own)), /expected one socket/);
 });
 
 test('a capture is mono 48 kHz PCM16', () => {

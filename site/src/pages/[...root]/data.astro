@@ -16,7 +16,7 @@ export const getStaticPaths = roots;
 const { suite } = Astro.props;
 const run = latest(suite);
 const voice = suite === "voice";
-const tables = "tables" in run ? run.tables : tablesFor(run);
+const tables = run.tables ?? tablesFor(run);
 ---
 
 <Page
