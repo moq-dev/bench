@@ -20,14 +20,10 @@ public Epoch 1 launch with:
 
 ## Plan
 
-Per `VISION.md` (Epoch 2+) and `AGENTS.md` Rule 6, Epoch 1 profiles, schemas,
-and the pre-launch site remain frozen until
-[Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md)
-completes. Because milestone folders do not gate their children, every root
-quest in `m4` declares `## Required` on `/quest/m1/site-and-schedule.md`
-directly (or transitively through `m4` plumbing quests) so nothing in `m4` is
-ready before first publication. All A/V Epoch 2 additions cut over together in
-one unified rehearsal and `active = 2` flip via
+Per `VISION.md` (Epoch 2+) and `AGENTS.md` Rule 6, published A/V Epoch 1
+profiles and schemas remain immutable while all A/V Epoch 2 additions stage in
+`profiles/epoch-2/` and cut over together in one unified rehearsal and
+`active = 2` flip via
 [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md).
 
 Every quest in `m4` preserves `AGENTS.md` Rules 1–8: H.264 + Opus parity with

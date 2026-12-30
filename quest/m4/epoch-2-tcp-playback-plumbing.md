@@ -15,8 +15,8 @@ steady-state/drain windows.
 Decided 2026-12-27 (maintainer, `/quest-import` for
 [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228)):
 
-- ✅ Plan `#228` now as blocked Epoch 2 quests under `quest/m4/` gated on
-  `/quest/m1/site-and-schedule.md` so Epoch 1 profiles, schemas, and the
+- ✅ Plan `#228` now as Epoch 2 quests under `quest/m4/` gated on the A/V
+  Epoch 1 launch (now published) so Epoch 1 profiles, schemas, and the
   pre-launch site remain frozen until first publication (rejected: leave
   unplanned until post-launch; brainstorm Epoch 2 first; drop `#228`).
 - ✅ Split `#228` into independently landable `[S]`/`[M]` quests under
@@ -113,7 +113,6 @@ Implementation steps:
 
 ## Required
 
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - Epoch 1 profiles, schemas, and site stay frozen until first public publication
 - [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - provides `profiles/av/epochs.toml` and the `--epoch` staged Epoch 2 selector
 - [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - provides runner-owned TCP/UDP namespace socket anti-bypass so `driver.mjs` needs no `/proc/net/tcp` parser
 

@@ -61,10 +61,6 @@ audit:
     mismatch rejection, and `moq-js-direct` `receiver` mode.
   - Run `just check` and `just ci` on Linux.
 
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - freezes A/V adapter and runner paths until Epoch 1 launches
-
 ## Hosts
 
 - linux - A/V and Voice runner isolation and MoQ adapter tests run on Linux
