@@ -133,6 +133,7 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0, threa
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    registry.choose(parser)
     parser.add_argument("reference", type=Path)
     parser.add_argument("capture", type=Path)
     parser.add_argument("output", type=Path)
@@ -140,7 +141,6 @@ def main():
     parser.add_argument("--drop-ms", type=float, help="observed step-down time from source start")
     parser.add_argument("--recovery-ms", type=float, help="observed step-up time from source start")
     parser.add_argument("--threads", type=int, help="threads per VMAF filter and video encoder")
-    parser.add_argument("--epoch", type=int, help="A/V epoch of the capture being graded")
     args = parser.parse_args()
     grade(args.reference, args.capture, args.output, args.warmup, args.threads,
           drop_ms=args.drop_ms, recovery_ms=args.recovery_ms, epoch=args.epoch)
