@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from . import __main__ as av
+from . import host
 from .build import build
 from .matrix import ROWS
 from .testing import Folder
@@ -134,8 +135,13 @@ class Build(Folder):
 
     def test_av(self):
         script(self.root / "grader/stamp", f"echo stamp >> {self.root}/log; exit 1")
-        with patch.object(av, "ROOT", self.root), patch.object(av, "default_cache", return_value=self.root / "cache"):
+        with (
+            patch.object(av, "ROOT", self.root),
+            patch.object(av, "default_cache", return_value=self.root / "cache"),
+            patch.object(host, "LOCK", self.root / "lock"),
+        ):
             self.check([self.root / "adapters" / name / "run" for name in ROWS], av.run)
+        self.assertTrue((self.root / "lock").is_file())
 
     def test_a_short_build_fails_a_capture(self):
         # This compiler ends far sooner than the host log's next sample.
