@@ -121,7 +121,7 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int,
         observed = report.get("rebind_ms")
         if type(observed) not in (int, float) or observed < 0:
             raise mismatch("rebind_ms", "non-negative timestamp", observed, "missing observed NAT rebind timing")
-        metadata.update(rebind_ms=observed, ip_rebind_ms=observed, rebind_window_ms=500)
+        metadata.update(rebind_ms=observed, rebind_window_ms=500)
     (work / "metadata.json").write_text(json.dumps(metadata))
     manifest, verified = verify_call(work, cell, seed, floor, latency, diagnostic=diagnostic)
     # The publisher also reads marked preview bundles. Live calls and resumes cannot be previews.

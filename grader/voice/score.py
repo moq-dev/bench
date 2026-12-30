@@ -253,25 +253,21 @@ def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0):
 
 def _word_times(corpus, count, duration_ms):
     values = corpus.get("word_timestamps_ms") if isinstance(corpus, dict) else None
-    if values is not None:
-        if not isinstance(values, list):
-            raise ValueError("word_timestamps_ms must match normalized or raw transcript words")
-        result = []
-        for value in values:
-            if isinstance(value, dict):
-                value = value.get("start_ms", value.get("start"))
-            if type(value) not in (int, float) or not math.isfinite(value):
-                raise ValueError("invalid corpus word timestamp")
-            result.append(float(value))
-        if len(result) == count:
-            return result
-        groups = normalize_aligned(str(corpus.get("transcript", corpus.get("text", ""))).split())
-        if len(result) != len(groups) or sum(map(len, groups)) != count:
-            raise ValueError("word_timestamps_ms must match normalized or raw transcript words")
-        return [stamp for stamp, group in zip(result, groups) for _ in group]
-    if not count:
-        return []
-    return [(index + 0.5) * duration_ms / count for index in range(count)]
+    if not isinstance(values, list):
+        raise ValueError("word_timestamps_ms must match normalized or raw transcript words")
+    result = []
+    for value in values:
+        if isinstance(value, dict):
+            value = value.get("start_ms", value.get("start"))
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError("invalid corpus word timestamp")
+        result.append(float(value))
+    if len(result) == count:
+        return result
+    groups = normalize_aligned(str(corpus.get("transcript", corpus.get("text", ""))).split())
+    if len(result) != len(groups) or sum(map(len, groups)) != count:
+        raise ValueError("word_timestamps_ms must match normalized or raw transcript words")
+    return [stamp for stamp, group in zip(result, groups) for _ in group]
 
 
 def _rebind_scores(expected, latency, reference, rebind_ms, metadata, corpus, transcript):
@@ -365,7 +361,7 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     scores["speech_arrived_ms"] = _speech_arrived(latency[last], position, agent) if ended else None
     caller_clock = to_caller_ms(clock, matches)
     details = metadata or {}
-    rebind = details.get("ip_rebind_ms", details.get("rebind_ms")) if isinstance(details, dict) else None
+    rebind = details.get("rebind_ms") if isinstance(details, dict) else None
     words, token_ticks = [], set()
     if rebind is not None or details.get("scenario") == "aec":
         words, token_ticks = _transcript_words(result, caller_clock)
@@ -534,15 +530,44 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
     reference_dir, capture_dir, output = map(Path, (reference_dir, capture_dir, output))
     output.parent.mkdir(parents=True, exist_ok=True)
     corpus = json.loads((reference_dir / "corpus.json").read_text())
-    if corpus.get("manifest_sha256") != VOICE_MANIFEST[1]:
+    if not isinstance(corpus, dict) or corpus.get("manifest_sha256") != VOICE_MANIFEST[1]:
         raise ValueError("voice fixture was not stamped from the pinned corpus manifest, so stamp it again")
+    for key in audio.VOICE_PILOT:
+        if key not in corpus:
+            raise ValueError(f"missing or invalid {key} in corpus.json")
+    for key in ("pilot_seed", "pilot_amplitude"):
+        if corpus[key] != audio.VOICE_PILOT[key]:
+            raise ValueError(f"missing or invalid {key} in corpus.json")
     expected_pilot = registry.policy().get("pilot_chip_samples", 8)
-    if corpus.get("pilot_chip_samples", 8) != expected_pilot:
-        raise ValueError("voice fixture uses a different pilot chip length than the selected epoch")
+    if corpus.get("pilot_chip_samples") != expected_pilot:
+        raise ValueError("missing or invalid pilot_chip_samples in corpus.json")
+    audio.pilot(0, corpus)
+    for stamped in corpus.get("assets", ()):
+        if not isinstance(stamped, dict) or stamped.get("role") not in {"caller_prompt", "downlink_reply", "barge_in"}:
+            continue
+        for key in ("pilot_seed", "pilot_amplitude", "pilot_chip_samples"):
+            if stamped.get(key) != corpus[key]:
+                raise ValueError(f"asset {stamped.get('id')} has conflicting {key}")
     metadata_path = capture_dir / "metadata.json"
-    metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
+    if not metadata_path.is_file():
+        raise ValueError(f"missing Voice input {metadata_path}")
+    metadata = json.loads(metadata_path.read_text())
     if not isinstance(metadata, dict):
         raise ValueError("capture metadata must be an object")
+    scenario = metadata.get("scenario")
+    if not isinstance(scenario, str) or not scenario.strip():
+        raise ValueError("missing or invalid scenario")
+    required = []
+    if scenario == "aec":
+        if metadata.get("render_tap") is not True:
+            raise ValueError("AEC captures must declare a live render tap (render_tap)")
+        required.extend(("far_lead_ms", "acoustic_delay_ms", "enr_db"))
+    rebind = scenario.partition("-max-")[0] == "nat-rebind"
+    if rebind or metadata.get("scenario_kind") == "nat-rebind":
+        required.append("rebind_ms")
+    for key in required:
+        if type(metadata.get(key)) not in (int, float) or not math.isfinite(metadata[key]):
+            raise ValueError(f"missing or invalid {key}")
     uplink_asset = _select_asset(corpus, metadata, "caller_prompt", "uplink_asset_id")
     uplink_corpus = dict(corpus)
     uplink_corpus.update(uplink_asset)
@@ -571,7 +596,6 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
             metadata=metadata,
             cache=cache,
         )
-        scenario = metadata.get("scenario", "clean")
         down = None
         downlink_path = capture_dir / "downlink.wav"
         if scenario in ("aec", "barge-in") and not downlink_path.exists():
@@ -584,6 +608,9 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
             if not down_path.exists():
                 raise ValueError("downlink capture requires downlink_timestamps.json")
             speaker = audio.read_wav(downlink_path)
+            if len(speaker) and (type(metadata.get("burst_origin_ms")) not in (int, float)
+                                 or not math.isfinite(metadata["burst_origin_ms"])):
+                raise ValueError("missing or invalid burst_origin_ms")
             down_clock, down_origin = _clock(down_path, len(speaker))
             leaks = set()
             down = partial(empty_downlink, down_ref) if not len(speaker) and _never_answered(capture_dir) else partial(
@@ -658,12 +685,11 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
                 # The room still carries what the speaker played before the caller spoke.
                 lead = max(0, math.ceil(-speaker_clock[0] * 48 / audio.STEP) * audio.STEP)
                 render = _project_caller_grid(clean, speaker_clock + lead / 48, lead + count)
-                if "far_lead_ms" in metadata:
-                    _check_far_lead(render, -lead / 48, metadata["far_lead_ms"])
+                _check_far_lead(render, -lead / 48, metadata["far_lead_ms"])
                 near = np.pad(_unstamp(reference, uplink_corpus), (0, count - len(reference)))
                 mic = _project_caller_grid(details["clean"], details["clock"], count)
-                echo = synthesize_echo(render, rir, metadata.get("acoustic_delay_ms", 0),
-                                       np.pad(near, (lead, 0)), metadata.get("enr_db", 0))[lead:]
+                echo = synthesize_echo(render, rir, metadata["acoustic_delay_ms"],
+                                       np.pad(near, (lead, 0)), metadata["enr_db"])[lead:]
                 active, far, talk = derive_masks(near, echo)
                 _check_capture_span(details["clock"], active | far)
                 aec, residual = score_aec(echo, mic, far, talk, details["token_ticks"])
