@@ -1,6 +1,7 @@
 """SYNTHETIC Voice data. Like synthetic.py, every number is drawn from a hash and says nothing about any transport."""
 
 import array
+import hashlib
 import io
 import json
 import math
@@ -15,7 +16,7 @@ from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_erro
 from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
 from runner.matrix import MOQ_REV
 from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration
-from runner.voice.bundle import CALLER_TICKS, fingerprint, index, metric_keys
+from runner.voice.bundle import CALLER_TICKS, index, metric_keys
 from runner.voice.impairment import verify_impairment
 from runner.voice.presentation import SPEAKER
 from runner.voice.matrix import (
@@ -238,11 +239,15 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
     completed, shared = {}, {}
 
     def write(path: Path, key, make):
-        """Generate each distinct body once, giving each seed its own regular file."""
+        """Generate and hash each distinct body once, giving each seed its own regular file."""
         if (path.name, key) not in shared:
             body = make()
-            shared[path.name, key] = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode()
-        path.write_bytes(shared[path.name, key])
+            body = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
+            shared[path.name, key] = body, hashlib.sha256(body).hexdigest()
+        body, digest = shared[path.name, key]
+        path.write_bytes(body)
+        # index() rereads each file and rejects any mismatch.
+        completed.setdefault((cell, seed), {})[path.name] = digest
 
     # Exercise a completely lost turn on one seed, even as the scenario list changes.
     # Draw the row by hash and keep it separate from the missing, void and failed cells.
@@ -290,7 +295,6 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             write(path / "wire_bytes_series.jsonl", None, lambda: "".join(
                 json.dumps(dict(timestamp_ms=at, up_bytes=2 * ENCODED * at // end_ms,
                                 down_bytes=2 * ENCODED * at // end_ms)) + "\n" for at in range(0, end_ms + 1, 10)))
-            completed[cell, seed] = fingerprint(path)
     (root / "index.json").write_text(json.dumps(index(root, completed)))
 
 
