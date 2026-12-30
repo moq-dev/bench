@@ -18,8 +18,7 @@ Decided 2026-12-28 (maintainer, `/quest-plan` in PR `#258`; narrowed during
   update `/quest/m4/epoch-2-tcp-playback-plumbing.md` to reuse it for TCP
   instead of adding `/proc/net/tcp` parsing to `adapters/chromium/driver.mjs`
   (rejected: keep adapter-side `/proc/net/{udp,tcp}` and `AF_PACKET` sniffers).
-- ✅ Split A/V + Voice supervision deduplication into parallel
-  [Unify duplicated A/V and Voice netns supervision and evidence plumbing](/quest/m4/unify-av-voice-supervision.md)
+- ✅ Split A/V + Voice supervision deduplication into a parallel cleanup
   so `/quest/m4/epoch-2-tcp-playback-plumbing.md` waits only on the narrow
   runner-owned TCP/UDP socket anti-bypass contract (rejected: keep unrelated
   supervision refactoring on the Epoch 2 critical path).
@@ -86,7 +85,7 @@ Implementation steps:
 ## Related
 
 - [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - downstream consumer of runner-owned TCP hop anti-bypass
-- [Unify duplicated A/V and Voice netns supervision and evidence plumbing](/quest/m4/unify-av-voice-supervision.md) - parallel `runner/netns.py` supervision deduplication split off the Epoch 2 critical path
+- Shared A/V and Voice `runner/netns.py` supervision helpers are landed in the parallel cleanup split off the Epoch 2 critical path.
 - [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - sibling Epoch 2 A/V foundation
 - [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m4/retire-moq-rust-log-scraping.md) - downstream consumer of runner-owned direct-row hop verification
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m4/retire-voice-moq-native-crate.md) - downstream consumer of runner-owned direct-row `nat-rebind` source-IP transition tracking

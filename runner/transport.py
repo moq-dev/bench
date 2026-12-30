@@ -17,10 +17,10 @@ from .supervisor import clean_env, launch
 
 ROLES = {"impaired": (netns.IMPAIRED_IP, netns.PEER_IP), "peer": (netns.PEER_IP, netns.IMPAIRED_IP)}
 LINKS = {"up": netns.Link("veth-a"), "down": netns.Link("veth-b", "peer")}
-WIRE_MS = 100
+WIRE_MS = netns.WIRE_MS
 # A single missed sample is invalid. Keep this tied to the sampling cadence,
 # rather than the much wider impairment-step lateness allowance.
-WIRE_GAP_MS = 150
+WIRE_GAP_MS = netns.WIRE_GAP_MS
 
 
 def endpoint(address, ip):
@@ -104,11 +104,7 @@ def merge(cell: Cell, impaired: dict, peer: dict):
 
 def wire_sample(reading, origin):
     """Cumulative bytes and drops, instantaneous queued bytes, from the same tc reads."""
-    sample = dict(time_ms=reading["time_ms"] - origin)
-    for direction in LINKS:
-        queue = reading[direction]["qdiscs"][0]
-        sample[direction] = dict(bytes=queue.get("bytes", 0), backlog=queue.get("backlog", 0), drops=queue.get("drops", 0))
-    return sample
+    return netns.qdisc_sample(reading, origin, LINKS)
 
 
 def verify_wire(cell, report, path):
@@ -117,31 +113,7 @@ def verify_wire(cell, report, path):
     end = begin + round(1000 * POLICY["duration_s"][cell.scenario])
     boundaries = {due: wire_sample(reading, report["origin_ms"])
                   for due, reading in zip((begin, end), report["scored"])}
-    previous = None
-    samples = [json.loads(line) for line in path.read_text().splitlines()]
-    if not samples:
-        raise ValueError("wire series is empty")
-    for sample in samples:
-        at = sample.get("time_ms")
-        if type(at) not in (int, float) or (previous and at <= previous["time_ms"]):
-            raise ValueError("wire series is not monotonic")
-        if previous and at - previous["time_ms"] > WIRE_GAP_MS:
-            raise ValueError("wire series has an excessive gap")
-        for direction in LINKS:
-            counters = sample.get(direction, {})
-            for key in ("bytes", "backlog", "drops"):
-                value = counters.get(key)
-                if type(value) is not int or value < 0:
-                    raise ValueError(f"invalid wire {direction} {key}")
-                if previous and key != "backlog" and value < previous[direction][key]:
-                    raise ValueError(f"decreasing wire {direction} {key}")
-        previous = sample
-    for due, boundary in boundaries.items():
-        match = next((sample for sample in samples if sample["time_ms"] >= due), None)
-        if match is None or match["time_ms"] > due + netns.STEP_LATE_MS:
-            raise ValueError(f"wire series has no scored sample near {due} ms")
-        if match != boundary:
-            raise ValueError("wire series disagrees with scored counters")
+    netns.verify_wire_series(path, boundaries, LINKS)
 
 
 def _expected_moq_revision(diagnostic: bool) -> str:
@@ -335,14 +307,7 @@ def transitions(profile):
 
 def read_origin(control: Path, started: float):
     """Return when the sending role began frame 0, once it has."""
-    try:
-        text = (control / "origin.json").read_text()
-    except FileNotFoundError:
-        return None
-    origin = json.loads(text)["origin_ms"]
-    if not netns.on_clock(origin, started):
-        raise ValueError(f"origin.json is not on the capture's monotonic clock: {origin}")
-    return origin
+    return netns.read_origin(control, started)
 
 
 def reading(start: bool):

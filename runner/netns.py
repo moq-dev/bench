@@ -3,7 +3,9 @@
 import json
 import platform
 import re
+import select
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -25,6 +27,10 @@ LINE_RATE = "100gbit"
 LINE_LIMIT = 100_000
 # Coarse, because the host monitor already voids a supervisor that waited for the CPU.
 STEP_LATE_MS = 1000
+# Wire-series readers run more frequently than impairment steps.  Keep the
+# cadence and the accepted gap in one place for every harness using the veth.
+WIRE_MS = 100
+WIRE_GAP_MS = 150
 
 
 def netem_seed(profile: dict, direction: str) -> int:
@@ -114,6 +120,19 @@ def offered(filters):
     """Read the single egress action's pre-drop counters."""
     action, = [action for item in filters for action in item.get("options", {}).get("actions", [])]
     return {key: action["stats"][key] for key in ("bytes", "packets")}
+
+
+def netem_qdisc(queues):
+    """Select the installed netem qdisc from a raw `tc -j` response."""
+    queue, = [item for item in queues if item.get("kind") == "netem"]
+    return queue
+
+
+def qdisc_counters(link: Link) -> dict:
+    """Return the shared raw interface and netem counters for one veth end."""
+    raw = link.counters()
+    return {"tx_bytes": raw["link"]["stats64"]["tx"]["bytes"],
+            "qdisc": netem_qdisc(raw["qdiscs"])}
 
 
 def check_support():
@@ -302,6 +321,184 @@ def now():
 def on_clock(stamp_ms, started_ms):
     """Whether a role read this stamp from `now`'s clock since the capture started."""
     return type(stamp_ms) in (int, float) and started_ms <= stamp_ms <= now()
+
+
+def read_origin(control: Path, started: float):
+    """Read an adapter's frame-zero announcement on the supervisor clock."""
+    try:
+        text = (Path(control) / "origin.json").read_text()
+    except FileNotFoundError:
+        return None
+    origin = json.loads(text)["origin_ms"]
+    if not on_clock(origin, started):
+        raise ValueError(f"origin.json is not on the capture's monotonic clock: {origin}")
+    return origin
+
+
+def read_event_anchor(work: Path, anchor_name: str | None, started: float, offsets: dict[str, int]):
+    """Read the first requested endpoint event from append-only JSONL logs."""
+    event_names = {
+        "utterance": {"utterance_started", "speech_started"},
+        "first-audio": {"first_audio", "tts_first_audio"},
+    }.get(anchor_name, {"utterance_started", "speech_started", "first_audio", "tts_first_audio"})
+    roles = ("agent",) if anchor_name == "first-audio" else ("caller", "agent")
+    for role in roles:
+        path = Path(work) / role / f"{role}.events.jsonl"
+        try:
+            events = path.open("rb")
+        except FileNotFoundError:
+            continue
+        with events:
+            events.seek(offsets.get(role, 0))
+            for line in events:
+                # An append may still be in progress, even inside a UTF-8 character.
+                if not line.endswith(b"\n"):
+                    break
+                offsets[role] = events.tell()
+                event = json.loads(line)
+                if event.get("event") not in event_names:
+                    continue
+                stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
+                if not on_clock(stamp, started):
+                    raise ValueError(f"{event['event']} is not on the capture's monotonic clock")
+                return stamp
+    return None
+
+
+def read_ready(child: subprocess.Popen, expected_ip: str, timeout_ms: float = 20_000) -> str:
+    """Read and validate a newline-delimited endpoint announcement once."""
+    if child.stdout is None:
+        raise ValueError("ready announcement requires a piped stdout")
+    deadline = now() + timeout_ms
+    limit = len('{"ready": "10.231.0.2:65535"}')
+    line = bytearray()
+    while len(line) <= limit:
+        if not select.select([child.stdout], [], [], max(0, deadline - now()) / 1000)[0]:
+            raise TimeoutError("Voice agent did not bind")
+        byte = child.stdout.read(1)
+        if byte == b"\n":
+            break
+        if not byte:
+            raise ValueError("agent exited before binding")
+        line.extend(byte)
+    else:
+        raise ValueError("oversized Voice agent announcement")
+    try:
+        target = json.loads(line)["ready"]
+    except (json.JSONDecodeError, KeyError, TypeError) as error:
+        raise ValueError("invalid ready announcement") from error
+    if not re.fullmatch(rf"{re.escape(expected_ip)}:[1-9][0-9]{{0,4}}", str(target)) or int(str(target).split(":")[1]) > 65535:
+        raise ValueError(f"agent failed to bind: {target}")
+    # Keep draining after the ready line so verbose adapters cannot block on
+    # their stdout pipe while the capture is running.
+    threading.Thread(target=child.stdout.read, daemon=True).start()
+    return target
+
+
+def qdisc_sample(reading: dict, origin: float, directions=("up", "down")) -> dict:
+    """Project cumulative qdisc counters into a relative wire-series row."""
+    sample = dict(time_ms=reading["time_ms"] - origin)
+    for direction in directions:
+        queue = reading[direction]["qdiscs"][0]
+        sample[direction] = dict(bytes=queue.get("bytes", 0), backlog=queue.get("backlog", 0),
+                                 drops=queue.get("drops", 0))
+    return sample
+
+
+def verify_wire_series(path: Path, boundaries: dict, directions=("up", "down"), gap_ms: int = WIRE_GAP_MS) -> None:
+    """Verify monotonic samples and exact readings at score boundaries."""
+    samples = [json.loads(line) for line in Path(path).read_text().splitlines()]
+    if not samples:
+        raise ValueError("wire series is empty")
+    previous = None
+    previous_at = None
+    for sample in samples:
+        at = sample.get("time_ms", sample.get("timestamp_ms"))
+        if type(at) not in (int, float) or (previous is not None and at <= previous_at):
+            raise ValueError("wire series is not monotonic")
+        if previous is not None and at - previous_at > gap_ms:
+            raise ValueError("wire series has an excessive gap")
+        for direction in directions:
+            counters = sample.get(direction, {})
+            for key in ("bytes", "backlog", "drops"):
+                value = counters.get(key)
+                if type(value) is not int or value < 0:
+                    raise ValueError(f"invalid wire {direction} {key}")
+                if previous and key != "backlog" and value < previous[direction][key]:
+                    raise ValueError(f"decreasing wire {direction} {key}")
+        previous, previous_at = sample, at
+    for due, boundary in boundaries.items():
+        match = next((sample for sample in samples if sample["time_ms"] >= due), None)
+        if match is None or match["time_ms"] > due + STEP_LATE_MS:
+            raise ValueError(f"wire series has no scored sample near {due} ms")
+        if match != boundary:
+            raise ValueError("wire series disagrees with scored counters")
+
+
+def verify_phase_schedule(phases: list[dict], *, timestamp_key: str = "timestamp_ms",
+                          schedule_key: str = "scheduled_ms", counter_key: str | None = "counter",
+                          label: str = "impairment step") -> None:
+    """Verify ordered phase evidence and its kernel-clock schedule."""
+    previous = -1
+    for phase in phases:
+        if not isinstance(phase, dict) or type(phase.get("phase")) is not int or phase["phase"] <= previous:
+            raise mismatch("phase", f"> {previous}", phase, "invalid Linux netem phase evidence")
+        if counter_key is not None and type(phase.get(counter_key)) is not int:
+            raise mismatch("phase", "counter and timestamp", phase, "incomplete Linux netem phase evidence")
+        check_schedule(f"{label} {phase['phase']}" if phase.get("phase") is not None else label,
+                       phase.get(schedule_key), phase.get(timestamp_key), STEP_LATE_MS)
+        previous = phase["phase"]
+
+
+def interface_wire(interface: str) -> dict:
+    """Return cumulative veth byte counters on the supervisor's clock."""
+    stats = Path("/sys/class/net") / interface / "statistics"
+    return {"timestamp_ms": now(),
+            "up_bytes": int((stats / "tx_bytes").read_text()),
+            "down_bytes": int((stats / "rx_bytes").read_text())}
+
+
+class WireSeries(threading.Thread):
+    """Record a cumulative wire reader at fixed absolute deadlines."""
+
+    PERIOD_S = 0.01
+
+    def __init__(self, path: Path, read=None):
+        super().__init__(daemon=True)
+        self._read = read or (lambda: interface_wire("veth-c"))
+        self.row = self._read()
+        self.error = None
+        self._path = Path(path)
+        self._done = threading.Event()
+
+    def run(self):
+        try:
+            with self._path.open("x") as stream:
+                print(json.dumps(self.row), file=stream)
+                deadline = time.monotonic()
+                while not self._done.is_set():
+                    deadline = max(deadline + self.PERIOD_S, time.monotonic())
+                    self._done.wait(deadline - time.monotonic())
+                    row = self._read()
+                    if (row["timestamp_ms"] <= self.row["timestamp_ms"]
+                            or any(row[key] < self.row[key] for key in row if key != "timestamp_ms")):
+                        raise ValueError("wire counters regressed")
+                    print(json.dumps(row), file=stream)
+                    self.row = row
+        except Exception as error:
+            self.error = error
+
+    def check(self):
+        if self.error is not None:
+            raise self.error
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, *_):
+        self._done.set()
+        self.join()
 
 
 def check_schedule(label, due_ms, actual_ms, limit_ms):
