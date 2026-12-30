@@ -20,9 +20,9 @@ import numpy as np
 
 from adapters.live_slots import live_slot, pool_size
 from grader import audio
-from grader.audio import RATE, read_wav, write_wav
+from grader.audio import RATE, VOICE_PILOT, read_wav, write_wav, pilot
 from grader import perceptual
-from grader.stamp import VOICE_MANIFEST, VOICE_ROLES, pilot
+from grader.stamp import VOICE_MANIFEST, VOICE_ROLES
 from grader.voice import score
 from grader.voice.recovery import graded_outages, unrecovered
 from grader.voice.clock import _alignment, _clock, agent_clock, playout_floor
@@ -35,6 +35,12 @@ from runner.voice.matrix import AEC, POLICY, VoiceCell, latency_budget, min_late
 # The utterance must outlast the 5 s address rotation.
 UTTERANCE_S = 6.5
 ROOM = VOICE_ROLES[AEC["rir_asset_id"]][1]
+
+
+def pilot_config():
+    """Build the complete stamped pilot configuration for the selected epoch."""
+    chip_samples = POLICY.get("pilot_chip_samples", VOICE_PILOT["pilot_chip_samples"])
+    return {**VOICE_PILOT, "pilot_chip_samples": chip_samples, "pilot_chip_rate_hz": RATE / chip_samples}
 
 
 def utterance_s(profile):
@@ -51,12 +57,16 @@ def synthetic_corpus(cache, source, profile, reply_s, speak_s=None):
     """Write syllable-like noise bursts under the pinned asset IDs."""
     source.mkdir()
     noise = np.random.default_rng(3)
+    config = pilot_config()
     for asset_id, seconds in ((POLICY["uplink_asset_id"], speak_s or utterance_s(profile)), (POLICY["downlink_asset_id"], reply_s)):
         count = int(seconds * RATE)
         syllables = np.abs(np.sin(np.arange(count) * np.pi * 3 / RATE))
         speech = np.convolve(noise.normal(0, 9000, count), np.hanning(24) / 12, "same") * syllables
         path = VOICE_ROLES[asset_id][1]
-        write_wav(source / path, np.clip(speech + pilot(count, POLICY), -32768, 32767))
+        write_wav(source / path, np.clip(speech + pilot(count, config), -32768, 32767))
+    assets = [dict(id=POLICY[key], role=role, path=VOICE_ROLES[POLICY[key]][1], transcript="hello")
+              for key, role in (("uplink_asset_id", "caller_prompt"), ("downlink_asset_id", "downlink_reply"))]
+    (source / "corpus.json").write_text(json.dumps(dict(manifest_sha256=VOICE_MANIFEST[1], assets=assets, **config)))
     # It ends on its last reflection, like the pinned rooms. A voice codec would not send silence after it.
     rir = np.zeros(2401)
     rir[[24, 900, 2400]] = 16000, 5000, 2000
@@ -67,7 +77,7 @@ def grade_capture(source, work, destination):
     """Grade for real, without the speech recognizer and the perceptual models. Keep the captures for assertions."""
     assets = [dict(id=POLICY[key], role=role, path=VOICE_ROLES[POLICY[key]][1], transcript="hello")
               for key, role in (("uplink_asset_id", "caller_prompt"), ("downlink_asset_id", "downlink_reply"))]
-    corpus = dict(manifest_sha256=VOICE_MANIFEST[1], assets=assets, pilot_chip_samples=POLICY["pilot_chip_samples"])
+    corpus = dict(manifest_sha256=VOICE_MANIFEST[1], assets=assets, **pilot_config())
     (source / "corpus.json").write_text(json.dumps(corpus))
     score.grade(source, work, destination)
 
@@ -161,7 +171,8 @@ class Live(Isolated):
         reference, captured = read_wav(folder / "source" / VOICE_ROLES[asset][1]), read_wav(folder / name)
         clock = (self.agent_clock(folder).heard if capture == "uplink"
                  else _clock(folder / "downlink_timestamps.json", len(captured))[0])
-        _, latency = _alignment(reference, captured, clock, POLICY)
+        corpus = json.loads((folder / "source/corpus.json").read_text())
+        _, latency = _alignment(reference, captured, clock, corpus)
         matched = [value for value in latency if value is not None]
         self.assertTrue(matched)
         # Shared clocks put every match after its source.
