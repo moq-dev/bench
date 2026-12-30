@@ -99,24 +99,32 @@ def connect(host, target, tcp):
     return sock
 
 
-def stream(host, target, tcp, seconds, events):
+def stream(host, target, tcp, seconds, events, fixture):
     """Send paced payloads, reconnecting once the runner rotates the address."""
     sock = connect(host, target, tcp)
+    connections = [dict(local=address(sock.getsockname()))]
     emit(events, "utterance_started")
     sent = received = position = 0
     tick = time.monotonic()
     heard = tick
     end = tick + seconds
     # A stalled host may restore the link late, so finish only on live traffic.
-    while tick < end or tick - heard > 0.5:
-        if host != ROTATED:
+    stay = fixture.get("stay")
+    detected = None
+    while tick < end or (not stay and tick - heard > 0.5):
+        if host != ROTATED and detected is None and (not stay or fixture.get("detect")):
             try:
                 rotated = connect(ROTATED, target, tcp)
             except OSError:
                 pass
             else:
-                sock.close()
-                sock, position, host = rotated, 0, ROTATED
+                detected = now()
+                if stay:
+                    rotated.close()  # Keep the original kernel socket, with no recovery logic.
+                else:
+                    sock.close()
+                    sock, position, host = rotated, 0, ROTATED
+                    connections.append(dict(local=address(sock.getsockname())))
         try:
             sock.sendall(PAYLOAD)
             sent += len(PAYLOAD)
@@ -134,7 +142,7 @@ def stream(host, target, tcp, seconds, events):
                 raise
         tick += 0.02
         time.sleep(max(0, tick - time.monotonic()))
-    return sock, sent, received
+    return sock, sent, received, detected, connections
 
 
 def main():
@@ -194,8 +202,11 @@ def main():
                received=[{"sample": 0, "received_ms": handoffs[0] + 7}])
         manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent},
                     "tts_handoff_ms": handoffs}
+        if tcp:
+            manifest["tcp"] = dict(local=local, remote=peers[-1])
     else:
-        sock, sent, received = stream(args.bind_ip, target, tcp, fixture.get("seconds", 1), args.events_out)
+        sock, sent, received, detected, connections = stream(
+            args.bind_ip, target, tcp, fixture.get("seconds", 1), args.events_out, fixture)
         with sock:
             hop = {"local": address(sock.getsockname()), "remote": address(sock.getpeername())}
             if tcp:
@@ -209,6 +220,10 @@ def main():
         interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
         manifest = {**common, "mode": "sender", "hop": hop, "aec_mode": "fixture", "media_interface": interface,
                     "encoded_bytes": {"up": sent, "down": received}}
+        if tcp:
+            manifest.update(tcp=hop, connections=connections)
+        if args.epoch >= 4:
+            manifest["rebind_detected_monotonic_ms"] = detected
         if transport == "webtransport":
             # What Chromium's fake speaker reports.
             manifest["presentation"] = {"audio_output_ms": 30}

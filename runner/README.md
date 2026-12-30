@@ -245,7 +245,10 @@ report under `peer`. A browser P2P example follows with that copy omitted.
   `audio_bitrate_bps` records the final encoder target. `opus_mode` is `"voip"`,
   `"audio"`, or `null` when unavailable (or PCM in Voice).
 - **Media hop:** P2P roles both report `ice_pair` and must mirror each other.
-  MoQ uses `hop` (`hop.local` may be omitted only for WebTransport).
+  MoQ reports its dial target in `hop.remote`. The runner fills in the complete
+  `hop` from the bidirectional veth flow carrying the most bytes in the media
+  direction. It requires the exact ports and addresses to match every selected
+  pair and requires the byte floor on that flow independently of link totals.
 - **Versions:** supply exact component versions or 40-char git SHAs for the
   registry's components; `moq` and `moq-relay` must match `flake.lock` (except
   in diagnostic local-override runs). Versions must stay constant across all
@@ -383,6 +386,15 @@ locks the exact `tc` commands of every profile in both suites.
 Profile steps modify the last stage in place at `origin_ms + warmup_s + at`
 without dropping queued packets. Both runners keep persistent `tc` (and `ip`)
 processes open so live steps never wait to spawn a process.
+
+The supervisor observes IPv4 transport headers throughout both roles' lifetimes
+and records `flows` with protocol, interface, both endpoints and directional
+wire bytes. TCP media also needs a matching established socket in each namespace
+via `ss`. Capture fails if the observer loses packets. Only the impaired
+namespace is checked for off-veth traffic. Its local services use reserved
+loopback ports for the Chromium page (TCP 8000), LiveKit signaling (TCP 7880)
+and native publisher reports (UDP 4444), each enabled only where used. The
+peer namespace can serve a local relay or SFU leg.
 
 `impairment.report.json` stores raw `ip -s link` and `tc -s qdisc` snapshots at
 start, every step, and end, plus byte counts and scheduled/applied step times.

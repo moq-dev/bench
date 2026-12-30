@@ -39,8 +39,7 @@ Implementation steps:
   - Because `cli-metrics-lifecycle-telemetry.md` intentionally omits peer
     remote IP addresses and dialed IP literals from `moq --metrics` for
     privacy, direct rows (`moq-native-direct`, `moq-js-direct`) rely on
-    [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md)'s
-    runner-owned veth flow observer for L3/L4 hop verification (`AGENTS.md`
+    the veth flow observer in `runner/netns.py` for L3/L4 hop verification (`AGENTS.md`
     Rules 2–3), allowing the remaining `accepted host=... ip=...` (`accept()`)
     and `failover: connected addr=` (`session()`) log greps to be deleted
     completely with zero exceptions.
@@ -55,10 +54,6 @@ Implementation steps:
   - Run live Linux tests for `moq-native`, `moq-js-direct`, `moq-js-relay`,
     and `voice-moq-js` (including its relay row).
   - Run `just check` and `just ci`.
-
-## Required
-
-- [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - supplies runner-owned L3/L4 hop observation for direct rows (`moq-native-direct`, `moq-js-direct`) since `moq --metrics` intentionally omits peer IP addresses
 
 ## Waiting
 
