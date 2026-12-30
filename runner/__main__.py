@@ -6,22 +6,23 @@ import inspect
 import os
 import sys
 from dataclasses import replace
+from functools import partial
 from itertools import product
 from pathlib import Path
 
 from grader import perceptual
+from grader.av import registry
 from grader.stamp import default_cache
 from grader.y4m import FPS, Video
-from . import host
 from .batch import measure
 from .build import build
-from .bundle import (TRANSPORT, clean, diagnostic_flags, diagnostic_source_identity, fingerprint, index,
-                     metrics, native_resolution, Diagnostic, selected_seeds, selectors, staged)
+from .bundle import (TRANSPORT, Diagnostic, diagnostic_flags, diagnostic_source_identity, index,
+                     metrics, selected_seeds, selectors, staged, verify_seed)
 from .host import exclusive, wait_for_quiet
 from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
-from .netns import check_support
+from .netns import check_support, mismatch
 from .stamped import av_inputs
-from .transport import capture, verify
+from .transport import capture
 
 
 def step_options(cell, work):
@@ -35,56 +36,40 @@ def step_options(cell, work):
     return "--drop-ms", str(steps[0]), "--recovery-ms", str(steps[1])
 
 
-def accept(cell, work: Path, destination: Path):
-    """Move a graded capture's evidence beside its scores, and gate them."""
-    values = manifest = None
-    try:
-        report = json.loads((destination / "report.json").read_text())
-        values = metrics(report, cell.dynamic)
-        manifest = json.loads((work / "evidence/adapter.json").read_text())
-        timestamps = json.loads((work / "timestamps.json").read_text())
-        native_resolution(timestamps, manifest.get("decoded_sizes"))
-        if cell.scenario == "clean":
-            clean(report, values)
-    except ValueError as error:
-        seed = destination.name
-        impairment = work / "evidence/impairment.report.json"
-        if impairment.is_file():
-            try:
-                seed = json.loads(impairment.read_text()).get("seed", seed)
-            except (OSError, ValueError):
-                pass
-        summary = (
-            {key: values.get(key) for key in (
-                "video.frames_received_pct", "video.vmaf.mean",
-                "audio.audio_coverage_pct", "audio.silence_pct", "audio.underruns", "audio.visqol_mos",
-            )}
-            if values is not None else {}
-        )
-        player = manifest.get("player") if isinstance(manifest, dict) else None
-        error.add_note(f"cell={cell.path} seed={seed} summary={summary} player={player}")
-        raise
+def rejection(cell, seed, path: Path) -> str:
+    """Summarize a rejected capture, even when its scores are what is broken."""
+    def read(name, extract):
+        try:
+            return extract(json.loads((path / name).read_text()))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+
+    values = read("report.json", lambda report: metrics(report, cell.dynamic)) or {}
+    summary = {key: values[key] for key in (
+        "video.frames_received_pct", "video.vmaf.mean",
+        "audio.audio_coverage_pct", "audio.silence_pct", "audio.underruns", "audio.visqol_mos",
+    ) if key in values}
+    player = read("adapter.json", lambda manifest: manifest.get("player"))
+    return f"cell={cell.path} seed={seed} summary={summary} player={player}"
+
+
+def accept(cell, seed, work: Path, destination: Path, *, diagnostic=False):
+    """Assemble the final seed before checking it, exactly as resume and publish will."""
     for name in TRANSPORT:
         (work / "evidence" / name).rename(destination / name)
-    return fingerprint(destination)
+    try:
+        return verify_seed(destination, cell, seed, diagnostic=diagnostic).hashes
+    except ValueError as error:
+        error.add_note(rejection(cell, seed, destination))
+        raise
 
 
 def recheck(path, cell, seed):
-    hashes = fingerprint(path)
-    host.verify_log(path / "host.jsonl", POLICY["min_idle_pct"])
-    if (path / "profile.toml").read_text() != cell.profile(seed):
-        raise ValueError("wrong diagnostic profile")
-    manifest = json.loads((path / "adapter.json").read_text())
-    impairment = json.loads((path / "impairment.report.json").read_text())
-    verdict = impairment.pop("verdict")
-    if verdict != verify(cell, seed, manifest, impairment, {"origin_ms": impairment["origin_ms"]},
-                         path / "wire_series.jsonl", diagnostic=True):
-        raise ValueError("wrong impairment verdict")
-    report = json.loads((path / "report.json").read_text())
-    values = metrics(report, cell.dynamic)
-    if cell.scenario == "clean":
-        clean(report, values)
-    return hashes
+    verified = verify_seed(path, cell, seed, diagnostic=True)
+    # The publisher also reads marked preview bundles. A resumed measurement cannot be one.
+    if "synthetic" in verified.manifest:
+        raise mismatch("synthetic", "absent", verified.manifest["synthetic"], "synthetic live observation")
+    return verified
 
 
 def select(adapter, suite, scenario, mode):
@@ -100,7 +85,9 @@ def select(adapter, suite, scenario, mode):
 
 
 def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=None, max_latency_ms=None,
-        *, suite=None, mode=None, seeds=None, keep_failed=False, resume=False, cache=None):
+        *, suite=None, mode=None, seeds=None, keep_failed=False, resume=False, cache=None, epoch=None):
+    if epoch is not None and epoch != registry.SELECTED.number:
+        raise ValueError(f"runner epoch {epoch} does not match selected A/V epoch {registry.SELECTED.number}")
     if preset is not None:
         bound = PRESETS[preset]
         if min_latency_ms is None:
@@ -173,8 +160,8 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
             if "per_capture" in inspect.signature(measure).parameters:
                 measure_kwargs["per_capture"] = step_options
             completed = measure(stage, jobs, lambda cell: cell.scenario == "clean", record,
-                                ROOT / "grader/grade", ("--warmup", str(POLICY["warmup_s"])), accept,
-                                **measure_kwargs)
+                                ROOT / "grader/grade", ("--warmup", str(POLICY["warmup_s"])),
+                                partial(accept, diagnostic=diagnostic is not None), **measure_kwargs)
         if not diagnostic:
             result = index(bundle, completed, contention_reruns)
             (bundle / "index.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")
@@ -188,7 +175,8 @@ def main():
         module = __import__(f"runner.{command}", fromlist=["main"])
         return module.main()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path)
+    registry.choose(parser)
+    parser.add_argument("output", type=Path, nargs="?", default=Path(f"runs/{registry.SELECTED.number}/new-run"))
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--adapter", action="append", choices=ROWS, help="diagnostic only, repeatable, omits index.json")
     parser.add_argument("--scenario", action="append", choices=sum(GROUPS.values(), ()),

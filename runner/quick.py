@@ -12,6 +12,7 @@ from typing import Iterable
 
 from grader.voice import registry
 from grader import perceptual
+from grader.av import registry as av_registry
 
 from . import __main__ as av_runner
 from .matrix import MOQ_REV, ROWS
@@ -26,8 +27,6 @@ AV_BASELINE = "webrtc-chrome-p2p"
 AV_SCENARIOS = ("clean", "cellular-step", "av-bloat")
 VOICE_DEFAULT = "moq-js-direct"
 VOICE_BASELINE = "webrtc-chrome-tuned"
-
-
 def _profile(policy, kind, placement="mid"):
     candidates = [(name, scenario) for name, scenario in policy["scenarios"].items()
                   if scenario.get("kind") == kind and (placement is None or scenario.get("placement") == placement)]
@@ -46,13 +45,7 @@ def voice_profiles():
 
 VOICE_PROFILES = voice_profiles()
 
-AV_METRICS = (
-    ("vmaf", "video.vmaf.mean"),
-    ("frames", "video.frames_received_pct"),
-    ("freeze", "video.freeze_pct"),
-    ("p95 delay (ms)", "video.latency_ms.p95"),
-    ("recovery (ms)", "video.recovery.time_to_latency_ms"),
-)
+AV_METRICS = av_registry.quick()
 VOICE_METRICS = registry.quick(registry.SELECTED.schema_version)
 
 
@@ -161,8 +154,6 @@ def collect_metrics(root: Path, plan: QuickPlan | None = None) -> dict[tuple[str
                        or (key[0] == "voice" and key[1] in plan.voice and key[2] in VOICE_PROFILES))
             if not allowed:
                 continue
-        if key[0] == "voice" and "epoch" in report and report["epoch"] != registry.SELECTED.number:
-            raise ValueError(f"Voice quick report {report_path} belongs to epoch {report['epoch']}, expected {registry.SELECTED.number}")
         if key in rows:
             raise ValueError(f"duplicate quick report for {key}")
         rows[key] = metrics
@@ -213,8 +204,7 @@ def render_summary(root: Path, compare: Path | None = None, plan: QuickPlan | No
 
 
 def run_quick(output: Path, *, suite: str = "all", adapters: Iterable[str] = (), baseline: bool = False,
-              resume: bool = False, keep_failed: bool = False, compare: Path | None = None,
-              cache: Path | None = None) -> str:
+              resume: bool = False, keep_failed: bool = False, compare: Path | None = None) -> str:
     """Run seed 1 for the selected cells, then return the terminal summary."""
     plan = select_plan(suite, adapters, baseline)
     _check_native_override(plan.voice)
@@ -222,15 +212,11 @@ def run_quick(output: Path, *, suite: str = "all", adapters: Iterable[str] = (),
     if compare is not None and not compare.is_dir():
         raise FileNotFoundError(compare)
     if plan.av:
-        options = dict(adapter=plan.av, scenario=AV_SCENARIOS, seeds=(1,), keep_failed=keep_failed, resume=resume)
-        if cache is not None:
-            options["cache"] = cache
-        av_runner.run(output / "av", **options)
+        av_runner.run(output / "av", adapter=plan.av, scenario=AV_SCENARIOS, seeds=(1,),
+                      keep_failed=keep_failed, resume=resume)
     if plan.voice:
-        options = dict(adapter=plan.voice, profile=voice_profiles(), seeds=(1,), keep_failed=keep_failed, resume=resume)
-        if cache is not None:
-            options["cache"] = cache
-        voice_runner.run_voice(output / "voice", **options)
+        voice_runner.run_voice(output / "voice", adapter=plan.voice, profile=VOICE_PROFILES, seeds=(1,),
+                               keep_failed=keep_failed, resume=resume)
     summary, result = _summary(output, compare, plan)
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as tmp:

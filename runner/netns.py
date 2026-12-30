@@ -473,12 +473,14 @@ class WireSeries(threading.Thread):
 
     PERIOD_S = 0.01
 
-    def __init__(self, path: Path, read=None):
+    def __init__(self, path: Path, read=None, *, drain_ms=0):
         super().__init__(daemon=True)
         self._read = read or (lambda: interface_wire("veth-c"))
         self.row = self._read()
         self.error = None
         self._path = Path(path)
+        self._drain_ms = drain_ms
+        self._end_ms = None
         self._done = threading.Event()
 
     def run(self):
@@ -495,6 +497,8 @@ class WireSeries(threading.Thread):
                         raise ValueError("wire counters regressed")
                     print(json.dumps(row), file=stream)
                     self.row = row
+                    if self._end_ms is not None and row["timestamp_ms"] >= self._end_ms:
+                        break
         except Exception as error:
             self.error = error
 
@@ -506,8 +510,11 @@ class WireSeries(threading.Thread):
         self.start()
         return self
 
-    def __exit__(self, *_):
-        self._done.set()
+    def __exit__(self, error, *_):
+        if error is None and self._drain_ms:
+            self._end_ms = now() + self._drain_ms
+        else:
+            self._done.set()
         self.join()
 
 

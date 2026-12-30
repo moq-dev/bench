@@ -14,18 +14,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from grader.report import EPOCH, SCHEMA_VERSION
-from runner import host
-from runner.bundle import METRICS, clean, fingerprint, index, metrics, regular, summarize
+from grader.av import registry
+from runner.bundle import METRICS, fingerprint, index, regular, summarize, verify_seed
 from runner.matrix import GROUPS, POLICY, ROWS, SCENARIO_PRESET, SEEDS, Cell, matrix, scenario_budget
 from runner.netns import duration
-from runner.transport import route_key, verify
+from runner.transport import route_key
 from . import resources
 
 FORMAT = 1
 SUITE, LATEST = "av", "latest.json"
 # The schema that each epoch's runs have.
-EPOCHS = {EPOCH: SCHEMA_VERSION}
+EPOCHS = {epoch.number: epoch.schema_version for epoch in registry.EPOCHS.values()}
 CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
+CATALOG["metrics"] = {key: registry.describe(metric) for key, metric in registry.METRICS.items()}
 BITRATE = "link.bitrate_bps"
 OFFERED = "link.offered_bitrate_bps"
 KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE, OFFERED,
@@ -91,44 +92,13 @@ def judging(cell, seed: int):
         raise ValueError(f"{cell.path}/{seed}: {error}") from error
 
 
-def evidence(root: Path, path: Path, fingerprint, profile: str, *names: str, preview=False) -> tuple[dict[str, str], list]:
-    """Hash exactly the evidence that ships, from a capture of this profile. Return the named files' JSON too."""
-    hashes = fingerprint(path, root=root)
-    extra = {file.name for file in path.iterdir()} - hashes.keys()
-    if preview:
-        extra.discard(".verified.json")
-    if extra:
-        raise ValueError(f"unexpected files: {sorted(extra)}")
-    if (path / "profile.toml").read_text() != profile:
-        raise ValueError("profile.toml is not this cell's profile")
-    return hashes, [json.loads((path / name).read_text()) for name in names]
-
-
 def capture(root: Path, cell: Cell, seed: int, *, preview=False) -> tuple[dict, dict]:
     """Check one seed's evidence again. Return its file hashes and what to say about it."""
     path = root / cell.path / str(seed)
     with judging(cell, seed):
-        hashes, (manifest, impairment, presentation, report) = evidence(
-            root, path, fingerprint, cell.profile(seed),
-            "adapter.json", "impairment.report.json", "presentation.json", "report.json", preview=preview)
-        host.verify_log(path / "host.jsonl", POLICY["min_idle_pct"])
-        verdict = impairment.pop("verdict", None)
-        # The runner compared origin_ms with timestamps.json, which is too large to publish.
-        try:
-            checked = verify(cell, seed, manifest, impairment, dict(origin_ms=impairment.get("origin_ms")), path / "wire_series.jsonl")
-        except ValueError as error:
-            if "wire series" in str(error):
-                raise ValueError("impairment.report.json does not support its verdict") from error
-            raise
-        if verdict != checked:
-            raise ValueError("impairment.report.json does not support its verdict")
-        if (presentation.get("plane"), presentation.get("source")) != ("user", cell.presentation):
-            raise ValueError("presentation.json names the wrong plane or source")
-        values = metrics(report, cell.dynamic)
-        if values["video.unreadable_frames"] > sum(report["video"]["resolution_histogram"].values()):
-            raise ValueError("more unreadable_frames than scored presentations")
-        if cell.scenario == "clean":
-            clean(report, values)
+        verified = verify_seed(path, cell, seed, root=root, preview=preview)
+        manifest, impairment = verified.manifest, verified.impairment
+        verdict, values = impairment["verdict"], verified.values
         # The kernel counts every row alike. Each stack's own encoded_bytes means something else (README.md, Bitrate).
         values[BITRATE] = 8000 * verdict["scored_bytes"] / verdict["scored_ms"]
         values[OFFERED] = 8000 * verdict["offered_bytes"] / verdict["scored_ms"]
@@ -137,12 +107,12 @@ def capture(root: Path, cell: Cell, seed: int, *, preview=False) -> tuple[dict, 
         pids = impairment["pids"]
         values.update(resources.measure(path, {cell.mode: pids["impaired"], peer: pids["peer"]}, peer,
                                         manifest["peer"].get("server_pid"), (start, start + 1000 * POLICY["duration_s"][cell.scenario])))
-    return hashes, dict(
-        metrics=values, resolutions=report["video"]["resolution_histogram"],
+    return verified.hashes, dict(
+        metrics=values, resolutions=verified.report["video"]["resolution_histogram"],
         encoder=manifest["encoder"], decoder=manifest["decoder"],
         h264_profile=manifest["h264_profile"], audio_bitrate_bps=manifest["audio_bitrate_bps"],
         opus_mode=manifest["opus_mode"],
-        hop=manifest[route_key(ROWS[cell.adapter])], presentation=presentation["source"],
+        hop=manifest[route_key(ROWS[cell.adapter])], presentation=verified.presentation["source"],
         encoded_bytes=verdict["encoded_bytes"], impaired_bytes=verdict["impaired_bytes"],
         layers=layers(manifest), latency_budget=manifest.get("latency_budget"),
         cpu_limited_pct=manifest["cpu_limited_pct"] if ROWS[cell.adapter].transport == "webrtc-udp" else None,
@@ -295,4 +265,5 @@ def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_
                                                decoupled_latency=row.can_decoupled),
                              versions=versions.get(name)) for name, row in ROWS.items()},
         notes=CATALOG["notes"],
-        cells=cells)
+        cells=cells,
+        **({"tables": registry.tables(), "columns": registry.columns(SCHEMA_VERSION)} if SCHEMA_VERSION > 14 else {}))
