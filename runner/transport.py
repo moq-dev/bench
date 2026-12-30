@@ -102,6 +102,14 @@ def merge(cell: Cell, impaired: dict, peer: dict):
     return {**merged, "peer": peer}
 
 
+def media_flow(cell, report):
+    """Select the flow carrying the clip, not a parallel hedged QUIC dial."""
+    paths = netns.media_flows(report.get("flows"), ROWS[cell.adapter].transport, LINKS["up"].interface)
+    largest = max(path[cell.direction] for path in paths)
+    selected, = [path for path in paths if path[cell.direction] == largest]
+    return selected
+
+
 def wire_sample(reading, origin):
     """Cumulative bytes and drops, instantaneous queued bytes, from the same tc reads."""
     sample = dict(time_ms=reading["time_ms"] - origin)
@@ -203,8 +211,9 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     if not isinstance(hop, dict):
         raise mismatch("hop", "selected address pair", hop, "missing selected media hop")
     endpoint(hop.get("remote"), netns.PEER_IP)
-    if row.transport != "webtransport" or "local" in hop:
-        endpoint(hop.get("local"), netns.IMPAIRED_IP)
+    endpoint(hop.get("local"), netns.IMPAIRED_IP)
+    flow = media_flow(cell, report)
+    netns.check_pair(hop, netns.flow_pair(flow))
 
     min_req, max_req = cell.latency_budget
     budget = manifest.get("latency_budget")
@@ -249,6 +258,8 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     crossed = report[cell.direction]["bytes"]
     if type(encoded) is not int or encoded <= 0 or 2 * crossed < encoded:
         raise mismatch(f"encoded_bytes.{cell.direction}", f"0 < bytes <= {2 * crossed}", encoded, "invalid or bypassed media")
+    if 2 * flow[cell.direction] < encoded:
+        raise mismatch("flow bytes", f">= {encoded / 2}", flow, "media bypassed the selected flow")
     counts = scored(cell, report)
     if wire is not None:
         verify_wire(cell, report, wire)
@@ -299,7 +310,7 @@ def capture(cell: Cell, seed: int, source: Path, work: Path, *, references=None,
             for role in ROLES:
                 (work / role).mkdir()
                 environments[role] = stack.enter_context(clean_env(Path(tmp) / role))
-            config = dict(executable=str(ROOT / "adapters" / cell.adapter / "run"), mode=cell.mode,
+            config = dict(adapter=cell.adapter, executable=str(ROOT / "adapters" / cell.adapter / "run"), mode=cell.mode,
                           warmup_s=POLICY["warmup_s"], scored_s=POLICY["duration_s"][cell.scenario],
                           source=str(source), work=str(work), control=str(control), environments=environments,
                           min_latency_ms=min_ms, max_latency_ms=max_ms)
@@ -314,11 +325,15 @@ def capture(cell: Cell, seed: int, source: Path, work: Path, *, references=None,
     for name in ("video.y4m", "audio.wav", "timestamps.json"):
         (receiver / name).rename(work / name)
     try:
+        report = json.loads((evidence / "impairment.json").read_text())
         manifest = merge(cell, *(json.loads((work / role / "manifest.json").read_text()) for role in ROLES))
+        if ROWS[cell.adapter].transport != "webrtc-udp":
+            pair = netns.flow_pair(media_flow(cell, report))
+            netns.check_pair(manifest["hop"], pair)
+            manifest["hop"] = pair
     except ValueError as error:
         raise ValueError(f"cell={cell.path} seed={seed} {error}") from error
     (evidence / "adapter.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    report = json.loads((evidence / "impairment.json").read_text())
     report["verdict"] = verify(cell, seed, manifest, report, json.loads((work / "timestamps.json").read_text()),
                                evidence / "wire_series.jsonl", diagnostic=diagnostic)
     shown = presentation.present(cell, seed, manifest, work)
@@ -364,7 +379,7 @@ def reading(start: bool):
 
 
 def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, source: Path, work: Path, control: Path,
-              runner_dir: Path, profile_toml: str, environments: dict,
+              runner_dir: Path, profile_toml: str, environments: dict, adapter: str,
               min_latency_ms: int | None = None, max_latency_ms: int | None = None):
     """Impair the veth and run both roles across it, inside the new namespaces."""
     supervisor = netns.PhaseSupervisor(LINKS)
@@ -436,10 +451,15 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                 readings.append(sample)
             sample_ms = (int(row["time_ms"] // WIRE_MS) + 1) * WIRE_MS
 
-    with (supervisor.peer(command("peer"), env=environments["peer"]) as peer,
+    row = ROWS[adapter]
+    observer = supervisor.observer(row.transport, browser="chromium" in row.impaired_components,
+                                   report=row.transport == "quic" and mode == "sender",
+                                   proxy=adapter == "webrtc-livekit-sfu")
+    with (observer.observe(), supervisor.peer(command("peer"), env=environments["peer"]) as peer,
           (runner_dir / "wire_series.jsonl").open("w") as wire):
         origin, completed, impaired_pid = supervisor.run(
-            peer, command("impaired"), env=environments["impaired"], read_anchor=lambda started: read_origin(control, started),
+            peer, command("impaired"), env=environments["impaired"] | observer.environment,
+            read_anchor=lambda started: read_origin(control, started),
             phases=len(events), scheduled=lambda i, start: start + begin + events[i][0],
             apply=apply, sample=sample_wire)
     if origin is None:
@@ -453,7 +473,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
             raise ValueError(f"no traffic after the last impairment step on {direction}")
     totals = {direction: dict(bytes=sent(snapshots[0], snapshots[-1], direction)) for direction in LINKS}
     report = dict(backend="linux-netem", profile=profile["name"], seed=profile["seed"], warmup_s=warmup_s,
-                  pids=dict(impaired=impaired_pid, peer=peer.pid),
+                  pids=dict(impaired=impaired_pid, peer=peer.pid), flows=observer.evidence(),
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
     (runner_dir / "impairment.json").write_text(json.dumps(report))
 

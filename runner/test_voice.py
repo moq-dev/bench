@@ -598,7 +598,9 @@ class VoiceRunner(Isolated):
         data["hop"]["local"] = "10.231.0.3:4"
         self.verify(data, require_rebind=True)
         data["hop"]["local"] = None
-        self.verify(data)
+        with self.assertRaisesRegex(ValueError, "endpoint"):
+            self.verify(data)
+        data["hop"]["local"] = "10.231.0.3:4"
         data["agent"]["peer_history"] = ["10.231.0.3:4"]
         with self.assertRaisesRegex(ValueError, "peer_history"):
             self.verify(data, require_rebind=True)
@@ -1166,7 +1168,7 @@ class VoiceRunner(Isolated):
                 del data[key]
                 path.write_text(json.dumps(data))
                 with self.assertRaisesRegex(ValueError, f"field={role}.{field} expected=.* actual="):
-                    merge_roles(self.root, "10.231.0.2:1234")
+                    merge_roles(self.root, {"target": "10.231.0.2:1234"})
 
     def test_live_roles_must_agree_and_have_no_synthetic_marker(self):
         for role in ("caller", "agent"):
@@ -1175,12 +1177,12 @@ class VoiceRunner(Isolated):
                 path = self.root / role / f"{role}.json"
                 path.write_text(json.dumps(json.loads(path.read_text()) | {key: bad}))
                 with self.subTest(role=role, key=key), self.assertRaisesRegex(ValueError, key):
-                    merge_roles(self.root, "10.231.0.2:1234")
+                    merge_roles(self.root, {"target": "10.231.0.2:1234"})
 
     def test_agent_renegotiation_is_rejected(self):
         self.write_roles(renegotiated=True)
         with self.assertRaisesRegex(ValueError, "renegotiation"):
-            merge_roles(self.root, "10.231.0.2:1234")
+            merge_roles(self.root, {"target": "10.231.0.2:1234"})
 
     def test_only_runner_stamps_policy(self):
         self.write_roles()
@@ -1190,11 +1192,11 @@ class VoiceRunner(Isolated):
                         "uplink_asset_id", "downlink_asset_id", "echo_gain", *matrix.AEC_KEYS):
                 path.write_text(json.dumps({key: 0}))
                 with self.subTest(role=role, key=key), self.assertRaisesRegex(ValueError, f"field={role}.metadata.*{key}"):
-                    merge_roles(self.root, "10.231.0.2:1234")
+                    merge_roles(self.root, {"target": "10.231.0.2:1234"})
             path.write_text("{}")
         (self.root / "agent/agent.metadata.json").write_text('{"burst_origin_ms": 123}')
         (self.root / "caller/caller.metadata.json").write_text('{"render_tap": true}')
-        self.assertEqual(merge_roles(self.root, "10.231.0.2:1234"), dict(burst_origin_ms=123, render_tap=True))
+        self.assertEqual(merge_roles(self.root, {"target": "10.231.0.2:1234"}), dict(burst_origin_ms=123, render_tap=True))
 
     def test_a_starved_call_names_the_host(self):
         for number, wait_ms in enumerate((host.MAX_WAIT_MS, host.MAX_WAIT_MS + 1)):

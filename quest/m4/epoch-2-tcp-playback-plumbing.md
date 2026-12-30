@@ -27,8 +27,8 @@ Decided 2026-12-27 (maintainer, `/quest-import` for
 
 Decided 2026-12-28 (maintainer, `/quest-plan`):
 
-- ✅ Reuse `/quest/m4/runner-owned-netns-anti-bypass.md` for kernel-verified
-  TCP socket/hop anti-bypass inside `runner/netns.py` instead of adding
+- ✅ Reuse `PhaseSupervisor.observer()` and `media_flows()` in `runner/netns.py`
+  for kernel-verified TCP tuples instead of adding
   adapter-side `/proc/net/tcp` parsing to `adapters/chromium/driver.mjs`,
   keeping only CDP `watchDials` transport-fallback checks in the browser driver
   (rejected: keep `/proc/net/tcp` parsing inside `driver.mjs`).
@@ -94,8 +94,7 @@ Implementation steps:
   - In `runner/transport.py` (`verify()`), require runner-observed TCP tuples
     (`hop.local` on `10.231.0.1:<port>` → `hop.remote` on `10.231.0.2:<port>`)
     from `runner/netns.py` for all TCP transports (`websocket-tcp`, `hls-tcp`,
-    `ll-hls-tcp`), rejecting missing local ports (unlike the `webtransport`
-    exception) and enforcing the existing `2 * crossed >= encoded_bytes.down`
+    `ll-hls-tcp`), rejecting missing local ports on every transport and enforcing the existing `2 * crossed >= encoded_bytes.down`
     byte floor and bidirectional veth traffic checks.
   - Extend `adapters/chromium/driver.mjs` with transport-aware CDP network
     watching (`watchDials`)—without adding adapter-side `/proc/net/tcp`
@@ -119,7 +118,6 @@ Implementation steps:
 ## Required
 
 - [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - provides `profiles/av/epochs.toml` and the `--epoch` staged Epoch 2 selector
-- [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - provides runner-owned TCP/UDP namespace socket anti-bypass so `driver.mjs` needs no `/proc/net/tcp` parser
 - [Fix exact 2 ms wait rounding in grader/audio.py:unbroken() for new epochs](/quest/m3/fix-audio-unbroken-rounding.md) - introduces the `round_wait` option enabled here on `audio.align()` for staged A/V Epoch 2
 
 ## Hosts

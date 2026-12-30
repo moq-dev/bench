@@ -13,7 +13,7 @@ from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_erro
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from runner import host
 from runner.voice.bundle import clean, fingerprint, index
-from runner.voice.contract import rebound_ms, verify_adapter
+from runner.voice.contract import rebound_ms, verify_adapter, verify_flows
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
     POLICY as VOICE_POLICY, TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
@@ -100,6 +100,7 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
                                   min_latency_ms=min_latency_budget(policy),
                                   expected_remote=backend["endpoint"], expected_interface="veth-c",
                                   require_rebind=rebind, rebind_at_ms=rebound_ms(backend) if rebind else None)
+        verify_flows(manifest, backend, row, policy)
         verdict = verify_impairment(path / "backend.json", direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
                                     profile=cell.profile, seed=seed, require_rebind=rebind,
                                     require_live_reply=kind == "downlink-blackout")

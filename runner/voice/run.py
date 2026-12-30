@@ -28,7 +28,7 @@ from ..netns import UNSHARE, check_support, checked, mismatch
 from ..stamped import voice_inputs
 from ..supervisor import clean_env, ctimes, launch
 from .bundle import clean, fingerprint, index
-from .contract import merge_roles, rebound_ms, verify_adapter, verify_synthesis
+from .contract import merge_roles, rebound_ms, verify_adapter, verify_flows, verify_synthesis
 from .impairment import verify_impairment, write_impairment_report
 from .inputs import role_inputs
 from .presentation import present
@@ -90,7 +90,7 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int,
     report = json.loads((work / "backend.json").read_text())
     if report["backend"] != "linux-netem":
         raise mismatch("backend", "linux-netem", report.get("backend"), "unexpected Voice impairment backend")
-    metadata = merge_roles(work, report["target"])
+    metadata = merge_roles(work, report)
     verify_synthesis(work / "agent", transport=row.transport, reply_ms=reply_ms, speed=TTS_SPEED)
     metadata.update(scenario=cell.profile, scenario_kind=policy["kind"],
                     uplink_asset_id=POLICY["uplink_asset_id"], downlink_asset_id=POLICY["downlink_asset_id"])
@@ -124,6 +124,7 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
     # The publisher also reads marked preview bundles. Live calls and resumes cannot be previews.
     if "synthetic" in manifest.raw:
         raise mismatch("synthetic", "absent", manifest.raw["synthetic"], "synthetic live observation")
+    verify_flows(manifest, report, VOICE_ROWS[cell.adapter], policy)
     verified = verify_impairment(
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
         profile=cell.profile, seed=seed, require_rebind=rebind,

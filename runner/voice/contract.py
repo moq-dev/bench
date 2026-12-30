@@ -10,11 +10,12 @@ import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import netns
 from ..common import MOQ_REV
 from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
 from ..common import PIN
 from ..netns import verify_backend
-from .matrix import AEC_KEYS, VOICE_EPOCH, VoiceRow
+from .matrix import AEC_KEYS, VOICE_EPOCH, VOICE_ROWS, VoiceRow
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,57 @@ def _signaling(data, media, p2p, rebind_at_ms):
                     after = True
         if rebind_at_ms is not None and not after:
             raise mismatch(field, f"rebind at {rebind_at_ms} ms", entries, "missing post-rebind signaling")
+
+
+def media_paths(backend, row, rebind):
+    return netns.media_flows(backend.get("flows"), row.transport, "veth-c", rebind=rebind,
+                             restart=rebind and row.topology == "p2p")
+
+
+def verify_flows(manifest, backend, row, policy):
+    """Bind the merged stack observations to the same kernel receipts on every read."""
+    rebind = policy["kind"] == "nat-rebind"
+    paths = media_paths(backend, row, rebind)
+    pairs = [netns.flow_pair(flow) for flow in paths]
+    peers = [pair["local"] for pair in pairs]
+    data = manifest.raw
+    history = data["agent"]["peer_history"]
+    if (pairs[0]["remote"] != backend["endpoint"] or netns.flow_pair(manifest.hop) not in pairs or
+            history[0] != peers[0] or any(peer not in peers for peer in history)):
+        raise mismatch("hop/peer_history", pairs, (manifest.hop, history), "stack and kernel disagree")
+    if row.transport == "webtransport" and history != peers:
+        raise mismatch("agent.peer_history", peers, history, "incomplete WebTransport peer history")
+    for side, reverse in ((data, False), (data["agent"], True)):
+        if reverse and row.topology != "p2p":
+            continue  # An SFU's other leg is local to its namespace.
+        selected = list(side.get("ice_pairs", []))
+        if "ice_pair" in side:
+            selected.append(side["ice_pair"])
+        if "hop" in side:
+            selected.append(side["hop"])
+        selected.extend(item.get("pair", item) for item in side.get("hop_history", []))
+        for pair in selected:
+            local, remote = pair["local"], pair["remote"]
+            candidate = dict(local=remote, remote=local) if reverse else dict(local=local, remote=remote)
+            if candidate not in pairs:
+                raise mismatch("selected pair", pairs, pair, "unobserved stack media route")
+    direction = policy["direction"]
+    crossed = sum(flow[direction] for flow in paths if flow["local"] in history)
+    if 2 * crossed < manifest.encoded_bytes[direction]:
+        raise ValueError("media bypassed the selected Voice flows")
+    moved = any(peer.startswith(REBOUND_IP + ":") for peer in peers)
+    if backend.get("rebinds") != int(moved):
+        raise ValueError("rebinds disagree with observed caller addresses")
+    if rebind:
+        step, = [step for step in backend["phase_evidence"] if step.get("rebind") is True]
+        if (step.get("addresses") != [REBOUND_IP] or backend.get("rebind_mode") != "veth-address-rotation"
+                or not step["timestamp_ms"] <= step["rebound_ms"] or backend.get("rebind_ms") != step["rebound_ms"] - backend["anchor_ms"]):
+            raise ValueError("missing kernel evidence of caller address rotation")
+        if VOICE_EPOCH >= 4:
+            detected = data.get("rebind_detected_monotonic_ms")
+            elapsed = None if detected is None else detected - backend["anchor_ms"]
+            if backend["rebind_detected_ms"] != elapsed or elapsed is not None and not 0 <= elapsed < math.inf:
+                raise ValueError("invalid rebind detection time")
 
 
 def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms: int,
@@ -219,17 +271,18 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         raise mismatch("hop", "address pair", hop, "missing runtime media hop")
     if expected_remote is not None and hop["remote"] != expected_remote:
         raise mismatch("hop.remote", expected_remote, hop["remote"], "wrong impairment endpoint")
-    local = _endpoint(hop.get("local"), allow_missing=expected.transport in ("webtransport", "websocket"))
+    local = _endpoint(hop.get("local"))
     peers = data["agent"].get("peer_history")
     first = peers[0] if isinstance(peers, list) and peers else None
     if not _endpoint(first, field="agent.peer_history[0]").startswith(f"{IMPAIRED_IP}:"):
         raise mismatch("agent.peer_history", f"{IMPAIRED_IP}:port", peers, "missing impaired caller peer")
-    if local and not (require_rebind and local.startswith(f"{REBOUND_IP}:")) and first != local:
+    if not (require_rebind and local.startswith(f"{REBOUND_IP}:")) and first != local:
         raise mismatch("agent.peer_history[0]", local, first, "peer disagrees with caller hop")
     if expected.transport == "webrtc-udp":
         if require_rebind and (type(rebind_at_ms) not in (int, float) or not 0 <= rebind_at_ms < math.inf):
             raise mismatch("phase_evidence.rebound_ms", "finite non-negative timestamp", rebind_at_ms, "invalid rebind time")
-        _signaling(data, hop["remote"], expected.topology == "p2p", rebind_at_ms if require_rebind else None)
+        _signaling(data, hop["remote"], expected.topology == "p2p",
+                   rebind_at_ms if require_rebind and VOICE_EPOCH < 4 else None)
     if data.get("fallback", False) is not False or data.get("renegotiated", False) is not False:
         raise mismatch("fallback/renegotiated", (False, False), (data.get("fallback"), data.get("renegotiated")),
                        "Voice adapter fallback or renegotiation invalidates the run")
@@ -288,7 +341,7 @@ def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: floa
                        "synthesis fell behind the shared schedule")
 
 
-def merge_roles(work: Path, target: str) -> dict:
+def merge_roles(work: Path, backend: dict) -> dict:
     """Combine observations at the senders, rejecting conflicting session data."""
     caller = json.loads((work / "caller/caller.json").read_text())
     agent = json.loads((work / "agent/agent.json").read_text())
@@ -323,8 +376,16 @@ def merge_roles(work: Path, target: str) -> dict:
     for name in caller_versions.keys() & agent_versions.keys():
         if caller_versions[name] != agent_versions[name]:
             raise mismatch(f"versions.{name}", caller_versions[name], agent_versions[name], "endpoint disagreement")
+    target = backend["target"]
     if agent.get("local") != target:
         raise mismatch("agent.local", target, agent.get("local", "missing"), "agent did not use the negotiated socket")
+    if caller["transport"] == "webtransport":
+        paths = media_paths(backend, VOICE_ROWS[caller["adapter"]], backend.get("rebind_mode") is not None)
+        pair = netns.flow_pair(paths[0])
+        netns.check_pair(caller.get("hop"), pair)
+        caller.update(hop=pair, media_interface=paths[0]["interface"],
+                      hop_history=[dict(netns.flow_pair(path), interface=path["interface"]) for path in paths])
+        agent["peer_history"] = [path["local"] for path in paths]
     caller["encoded_bytes"] = encoded
     caller["versions"] = {f"{role}.{name}": pin for role, data in (("caller", caller), ("agent", agent))
                           for name, pin in data["versions"].items()}

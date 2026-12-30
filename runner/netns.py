@@ -3,10 +3,14 @@
 import json
 import platform
 import re
+import select
+import socket
+import struct
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from functools import cached_property, wraps
 from pathlib import Path
@@ -384,6 +388,189 @@ BIND_MS = 20_000
 STARTUP_MS = 2 * BIND_MS
 
 
+def protocol(transport):
+    """L4 expected on the impaired media leg, irrespective of signaling."""
+    if transport in {"quic", "webtransport", "webrtc-udp"}:
+        return "udp"
+    if transport in {"websocket", "websocket-tcp", "hls-tcp", "ll-hls-tcp"}:
+        return "tcp"
+    raise ValueError(f"unknown media transport {transport}")
+
+
+def established(namespace=None):
+    """Read SOCK_DIAG via iproute2. Keep both ports, including on IPv4-mapped sockets."""
+    args = ["-N", namespace] if namespace else []
+    rows = subprocess.check_output(["ss", *args, "-Hnt", "state", "established"], text=True)
+    return {tuple(row.replace("[::ffff:", "").replace("]", "").split()[-2:]) for row in rows.splitlines()}
+
+
+def packet_flow(packet):
+    """Decode only the network and transport headers of one cooked IPv4 packet."""
+    header = (packet[0] & 15) * 4
+    if packet[0] >> 4 != 4 or header < 20 or len(packet) < header + 8:
+        raise ValueError("invalid IPv4 header")
+    length, _, flags = struct.unpack_from("!HHH", packet, 2)
+    if flags & 0x3fff:
+        raise ValueError("fragmented media packet")
+    if packet[9] == socket.IPPROTO_TCP:
+        if len(packet) < header + 20:
+            raise ValueError("truncated TCP header")
+        offset = (packet[header + 12] >> 4) * 4
+        if offset < 20 or length < header + offset:
+            raise ValueError("invalid TCP header")
+        if length == header + offset:
+            return None  # A SYN, ACK or refused connection carries no stream data.
+        proto = "tcp"
+    elif packet[9] == socket.IPPROTO_UDP:
+        proto = "udp"
+    elif packet[9] in {socket.IPPROTO_ICMP, socket.IPPROTO_IGMP}:
+        return None  # port unreachable during teardown or multicast membership
+    else:
+        raise ValueError(f"unexpected IP protocol {packet[9]}")
+    src, dst = struct.unpack_from("!HH", packet, header)
+    return (proto, socket.inet_ntoa(packet[12:16]), src, socket.inet_ntoa(packet[16:20]), dst, length + ETHERNET)
+
+
+class FlowObserver:
+    """Observe traffic in the impaired namespace only, after egress netem and on arrival.
+
+    ETH_P_ALL sees outgoing packets as well as incoming ones. Do not bind to just
+    the expected veth: off-interface traffic must be visible too. No payload is saved.
+    """
+
+    def __init__(self, link, namespace, transport, *, browser=False, report=False, proxy=False):
+        self.link, self.namespace = link, namespace
+        self.protocol = protocol(transport)
+        self.controls = set()
+        self.environment = {}
+        # Dedicated in-namespace services, fixed by the runner, never by a manifest.
+        if browser:
+            self.controls.add(("tcp", 8000))
+            self.environment["BENCH_PAGE_PORT"] = "8000"
+        if report:
+            self.controls.add(("udp", 4444))
+            self.environment["BENCH_REPORT_PORT"] = "4444"
+        if proxy:
+            self.controls.add(("tcp", 7880))
+        self.signaling = None
+        self.rotating = False
+        self.flows = {}
+        self.error = None
+
+    def record(self, packet, address):
+        interface, ethertype, kind = address[:3]
+        if ethertype == 0x0806:  # ARP
+            return
+        if ethertype != 0x0800:
+            raise ValueError(f"unexpected EtherType {ethertype:#x} on {interface}")
+        flow = packet_flow(packet)
+        if flow is None:
+            return
+        proto, src, sport, dst, dport, size = flow
+        if interface != self.link:
+            if (interface == "lo" and src == dst == "127.0.0.1"
+                    and ((proto, sport) in self.controls or (proto, dport) in self.controls)):
+                return
+            raise ValueError(f"off-veth {proto} on {interface}: {src}:{sport} -> {dst}:{dport}")
+        up = kind == socket.PACKET_OUTGOING
+        if not up:
+            src, sport, dst, dport = dst, dport, src, sport
+        local, remote = f"{src}:{sport}", f"{dst}:{dport}"
+        if dst != PEER_IP or not (src == IMPAIRED_IP or self.rotating and src == REBOUND_IP):
+            raise ValueError(f"unexpected {proto} veth route {local} to {remote}")
+        if proto == "tcp" and remote == self.signaling:
+            return  # Voice WebRTC's HTTP signaling shares the impaired path.
+        if proto != self.protocol:
+            raise mismatch("protocol", self.protocol, proto, "unexpected media protocol")
+        pair = local, remote
+        if pair not in self.flows:
+            self.flows[pair] = dict(local=local, remote=remote, protocol=proto, interface=interface, up=0, down=0)
+        seen = self.flows[pair]
+        seen["up" if up else "down"] += size
+        if proto == "tcp" and "established" not in seen:
+            if pair in established() and (remote, local) in established(self.namespace):
+                seen["established"] = True
+
+    def read(self, tap, stop):
+        try:
+            while True:
+                ready, _, _ = select.select([tap, stop], [], [])
+                if tap not in ready:
+                    return
+                # Maximum IPv4 and TCP headers are each 60 bytes.
+                self.record(*tap.recvfrom(120))
+        except Exception as error:
+            self.error = error
+
+    @contextmanager
+    def observe(self):
+        with (socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as tap,
+              ExitStack() as stack):
+            # A single browser frame can traverse the local page server in one burst.
+            tap.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, int(Path("/proc/sys/net/core/rmem_max").read_text()))
+            stop, wake = socket.socketpair()
+            stack.callback(stop.close)
+            stack.callback(wake.close)
+            worker = threading.Thread(target=self.read, args=(tap, stop))
+            worker.start()
+            try:
+                yield
+            finally:
+                wake.close()
+                worker.join()
+            if self.error:
+                raise self.error
+            # linux/if_packet.h SOL_PACKET, PACKET_STATISTICS, struct tpacket_stats
+            _, dropped = struct.unpack("=II", tap.getsockopt(263, 6, 8))
+            if dropped:
+                raise ValueError(f"lost {dropped} packets from flow observer")
+
+    def evidence(self):
+        return list(self.flows.values())
+
+
+def media_flows(flows, transport, interface, *, rebind=False, restart=False):
+    """Recheck recorded flows at capture, resume and publication. Ignore unanswered probes."""
+    if not isinstance(flows, list) or not flows:
+        raise ValueError("missing kernel media flows")
+    paths = []
+    unique = set()
+    for flow in flows:
+        if not isinstance(flow, dict) or flow.get("protocol") != protocol(transport) or flow.get("interface") != interface:
+            raise ValueError(f"wrong media protocol or interface: {flow}")
+        for key, ips in (("local", (IMPAIRED_IP, REBOUND_IP) if rebind else (IMPAIRED_IP,)), ("remote", (PEER_IP,))):
+            ip, _, port = str(flow.get(key)).partition(":")
+            if ip not in ips or not re.fullmatch("[1-9][0-9]{0,4}", port) or int(port) > 65535:
+                raise ValueError(f"invalid veth {key} endpoint: {flow}")
+        pair = flow["local"], flow["remote"]
+        if pair in unique or any(type(flow.get(way)) is not int or flow[way] < 0 for way in ("up", "down")):
+            raise ValueError(f"invalid kernel flow: {flow}")
+        unique.add(pair)
+        if flow["up"] and flow["down"]:
+            if flow["protocol"] == "tcp" and flow.get("established") is not True:
+                raise ValueError(f"TCP tuple not established in both namespaces: {pair}")
+            paths.append(flow)
+    if not paths or not paths[0]["local"].startswith(IMPAIRED_IP + ":"):
+        raise ValueError("no initial bidirectional impaired media flow")
+    if not restart and any(flow["remote"] != paths[0]["remote"] for flow in flows):
+        raise ValueError("traffic outside the media endpoint")
+    return paths
+
+
+def flow_pair(flow):
+    return {key: flow[key] for key in ("local", "remote")}
+
+
+def check_pair(observed, pair):
+    """A stack may know only its dial target. Every address it supplies must match."""
+    if not isinstance(observed, dict) or observed.get("remote") != pair["remote"] or observed.get("local", pair["local"]) != pair["local"]:
+        raise mismatch("hop", pair, observed, "stack and kernel disagree on the media hop")
+
+
+# Roles cannot change the supervisor's routes or queues, inject packets or join its other namespace.
+ROLE = ("setpriv", "--bounding-set=-net_admin,-net_raw,-sys_admin", "--")
+
+
 class PhaseSupervisor:
     """Run the peer in a new namespace, then the local role across the veth."""
 
@@ -393,14 +580,18 @@ class PhaseSupervisor:
         if not far.namespace:
             raise ValueError("missing peer namespace")
         self.namespace = far.namespace
+        self.interface = links["up"].interface
         setup(self.namespace, links["up"].interface, far.interface)
+
+    def observer(self, transport, **controls):
+        return FlowObserver(self.interface, self.namespace, transport, **controls)
 
     @contextmanager
     def peer(self, command: Command, *, announce: bool = False, env=None) -> Iterator[subprocess.Popen]:
         """Voice binds before the caller can start. A/V starts its clock before either role."""
         options = dict(stdout=subprocess.PIPE, bufsize=0) if announce else {}
         self.started = now()
-        with process(["ip", "netns", "exec", self.namespace, *command], env=env, stdin=subprocess.DEVNULL, **options) as peer:
+        with process(["ip", "netns", "exec", self.namespace, *ROLE, *command], env=env, stdin=subprocess.DEVNULL, **options) as peer:
             yield peer
 
     def run(self, peer: subprocess.Popen, command: Command, *, env=None,
@@ -417,7 +608,7 @@ class PhaseSupervisor:
         started = now() if caller else self.started
         anchor = drain = None
         phase = 0
-        with process(command, env=env, stdin=subprocess.DEVNULL) as local:
+        with process([*ROLE, *command], env=env, stdin=subprocess.DEVNULL) as local:
             for running in watch(peer, local):
                 if caller_budget_ms is not None and now() >= started + caller_budget_ms:
                     raise TimeoutError("Voice capture exceeded its profile deadline")
