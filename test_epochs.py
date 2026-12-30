@@ -26,7 +26,7 @@ class Epochs(unittest.TestCase):
             with self.subTest(path=name):
                 verify_digest(ROOT / name, digest)
         # A staged epoch can still change.
-        voices = [epoch for number, epoch in registry.EPOCHS.items() if number <= registry.ACTIVE and epoch.published]
+        voices = [epoch for number, epoch in registry.EPOCHS.items() if number <= registry.ACTIVE]
         for epoch in voices:
             registry.policy(epoch)  # Checks both the epoch and its schema against epochs.toml.
         folders = [(ROOT / epoch.policy).parent for epoch in voices]

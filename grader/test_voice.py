@@ -220,10 +220,6 @@ class Registry(unittest.TestCase):
         for bad in (dict(active=2), dict(active=1, staged=1), dict(active=1, stage=2)):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "epoch"):
                 registry._epochs(dict(epochs={"1": epoch}, **bad))
-        for published in (False, "false"):
-            with self.subTest(published=published), self.assertRaisesRegex(ValueError, "unpublished"):
-                registry._epochs(dict(epochs={"1": dict(epoch, published=published)}, active=1))
-
     def test_refuses_a_score_shown_without_its_pair(self):
         metric = dict(label="New", about="New.", unit="ms", better="lower", table="caller", type="number")
 
