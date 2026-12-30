@@ -15,7 +15,7 @@ export const GET: APIRoute = ({ site }) => {
 	const suites = [
 		av &&
 			`## Video calls\n\nStart at ${new URL("latest.json", site)}.\n\n${reports("latest", "clean-sender-bitrate-vmaf")}\n${markdown(DOCS, av, av.suites)}${formatNotes(av.notes)}`,
-		// The last reply test drops out for longest. How long depends on the epoch.
+		// The last reply test drops out for longest, and latest in the reply. How long depends on the epoch.
 		voice &&
 			`## Voice AI\n\nStart at ${new URL("voice-latest.json", site)}.\n\n${reports("voice-latest", voice.groups.reply?.scenarios.at(-1))}\n${markdown(VOICE_DOCS, voice, voice.groups)}${formatNotes(voice.notes)}`,
 	].filter(Boolean);

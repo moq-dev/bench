@@ -76,7 +76,8 @@ export function between(low: number, high: number, metric: Pick<Metric, "unit" |
 }
 
 /** Startup and voice moments that did not come. "None" would read as no delay at all. */
-const NEVER = /^(startup\.time_to_720p|uplink\.(first_heard|end_of_turn|speech_arrived)|downlink\.(ttfa|latency))_ms/;
+const NEVER =
+	/^(startup\.time_to_720p|uplink\.(first_heard|end_of_turn|speech_arrived)|downlink\.(ttfa|added_delay|latency))_ms/;
 
 /** Recovery was not observed, which includes a missing baseline and a window that ran out. */
 const NOT_OBSERVED = /^video\.recovery\.time_to_(720p|latency)_ms$/;

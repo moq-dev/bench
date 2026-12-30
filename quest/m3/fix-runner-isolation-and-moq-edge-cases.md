@@ -12,10 +12,21 @@ runner_dir.rename(evidence)` from masking primary errors, match Voice's
 `is_symlink()` capture guards on A/V outputs and role manifests, harden
 `runner/supervisor.py` tool lookup and dead env vars, validate relay-accepted
 ALPN and JSON `null` metrics in `adapters/moq-native/adapter.py`, and add
-`moq-js-direct` `receiver`-mode test coverage—gated behind the A/V Epoch 1
-launch.
+`moq-js-direct` `receiver`-mode test coverage, fix the `webrtc-livekit-sfu`
+receiver stats teardown race ([#310](https://github.com/moq-dev/bench/issues/310)),
+and resolve `moq-native` live test wire-gap contention flakes
+([#305](https://github.com/moq-dev/bench/issues/305)).
 
 ## Plan
+
+Decided 2026-12-30 (maintainer, `/quest-plan` 24-hour PR audit):
+
+- ✅ Fold live test reliability bugs
+  [#305](https://github.com/moq-dev/bench/issues/305) (`moq-native` live
+  wire-gap contention flake) and
+  [#310](https://github.com/moq-dev/bench/issues/310) (`webrtc-livekit-sfu`
+  receiver `getStats()` teardown race) into this quest (rejected: create a
+  separate CI-flakiness quest).
 
 Grounded in direct code inspection of `HEAD` during the 2026-12-29 24-hour PR
 audit:
@@ -53,18 +64,44 @@ audit:
     `adapters/test_build.py` or a focused unit/live test) so `moq-js-direct`'s
     server-sender branch (`estimates(manifest["publisher_reports"])` and
     role-owned manifest fields) actually executes in `just ci`.
+- **Fix `adapters/webrtc-livekit-sfu/room.js` receiver `getStats()` teardown
+  race (#310)**:
+  - Currently in `adapters/webrtc-livekit-sfu/room.js`, `receive()` signals
+    `drained` (line 109) before `run()` calls `getStats()` (line 31), while the
+    sender reads its stats on `drained`, signals `observed`, and immediately
+    calls `room.disconnect()` (lines 59–62). If the sender disconnects first,
+    the SFU removes its tracks and the receiver throws
+    `unexpected RTP streams []`.
+  - Fix the teardown handshake so the sender never disconnects before the
+    receiver finishes reading `getStats()` (e.g., have the receiver read stats
+    before signaling `drained`, or synchronize per-role `observed` signals
+    bidirectionally before `room.disconnect()`), keeping fail-closed behavior
+    intact.
+- **Resolve `adapters/moq-native/test_adapter.py` wire-series gap flake under
+  shared-host contention (#305)**:
+  - `Live.setUpClass` already disables host-contention gating (`min_idle_pct=0`,
+    `MAX_WAIT_MS=inf`) for unscored smoke checks, yet `runner/transport.py`'s
+    `WIRE_GAP_MS` check still trips when the wire sampler is descheduled beside
+    competing live suites in `just ci`.
+  - Keep `WIRE_GAP_MS` strictly enforced for every real graded measurement, and
+    fix the live test flakiness cleanly at the root (either by isolating
+    `moq-native` live runs cleanly via `live_slots` / suite scheduling or by
+    handling unscored test-mode sampler starvation separately from real
+    captures without loosening real measurement checks).
 - **Validation**:
   - Add regression tests in `runner/test_runner.py`, `runner/test_voice.py`,
-    `adapters/moq-native/test_adapter.py`, and `adapters/test_build.py`
-    covering adapter-created `work/evidence`, symlinked A/V capture outputs,
-    missing `bun` in `compiler_trap`, JSON `null` CLI metrics, relay ALPN
-    mismatch rejection, and `moq-js-direct` `receiver` mode.
+    `adapters/moq-native/test_adapter.py`, `adapters/webrtc-livekit-sfu/`, and
+    `adapters/test_build.py` covering adapter-created `work/evidence`,
+    symlinked A/V capture outputs, missing `bun` in `compiler_trap`, JSON
+    `null` CLI metrics, relay ALPN mismatch rejection, `moq-js-direct`
+    `receiver` mode, and `webrtc-livekit-sfu` stats-before-disconnect ordering.
   - Run `just check` and `just ci` on Linux.
-
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - freezes A/V adapter and runner paths until Epoch 1 launches
 
 ## Hosts
 
 - linux - A/V and Voice runner isolation and MoQ adapter tests run on Linux
+
+## Closes
+
+- [moq-dev/bench#305](https://github.com/moq-dev/bench/issues/305)
+- [moq-dev/bench#310](https://github.com/moq-dev/bench/issues/310)
