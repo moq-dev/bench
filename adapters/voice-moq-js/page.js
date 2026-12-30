@@ -6,8 +6,6 @@ import { SpeakerClock } from "../chromium/speaker.mjs";
 const { Duration } = Publish.Clock;
 /** The speech corpus and Opus both run at 48 kHz. */
 const RATE = 48000;
-/** How long a live encoder sends nothing before it counts as drained: ten packets. */
-const HUSH_MS = 200;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 const decode = (wav, rate) =>
 	new OfflineAudioContext(1, 1, rate).decodeAudioData(Uint8Array.fromBase64(wav).buffer);
@@ -25,24 +23,12 @@ function until(signal, accept) {
 	});
 }
 
-// Observe real WebCodecs calls, not capability probes that only configure a codec.
-function observe(type, method) {
-	const original = type.prototype[method];
-	const observed = {
-		get used() {
-			return Boolean(this.codec);
-		},
-		get name() {
-			if (!this.codec) throw Error(`no ${method} calls`);
-			return `WebCodecs ${this.codec.constructor.name}`;
-		},
-	};
-	type.prototype[method] = function (...args) {
-		observed.codec = this;
-		observed.at = performance.now();
-		return original.apply(this, args);
-	};
-	return observed;
+// WebCodecs is native in the browser rows. Check the constructors directly and use their names
+// only after the shipped media paths report real encoded or played samples.
+function webcodecs(type, name, method) {
+	if (typeof type !== "function" || typeof type.prototype?.[method] !== "function")
+		throw Error(`missing native ${name}`);
+	return `WebCodecs ${type.name || name}`;
 }
 
 const worklet = (body) => URL.createObjectURL(new Blob([body], { type: "text/javascript" }));
@@ -65,9 +51,8 @@ window.call = (options) => {
 };
 
 async function converse(options, watch) {
-	const encoding = observe(AudioEncoder, "encode");
-	const packets = observe(EncodedAudioChunk, "copyTo");
-	const decoding = observe(AudioDecoder, "decode");
+	const encoding = webcodecs(AudioEncoder, "AudioEncoder", "encode");
+	const decoding = webcodecs(AudioDecoder, "AudioDecoder", "decode");
 	// A real echo comes back through the sound card, which may not run at 48 kHz.
 	const rate = options.room || options.echo ? new AudioContext().sampleRate : RATE;
 	const near = await decode(options.near, rate);
@@ -145,14 +130,18 @@ async function converse(options, watch) {
 	watch(encoder.out.error);
 	watch(player.audio.out.error);
 
-	const speaker = { blocks: [], clock: new SpeakerClock(), missing: 0, closed: false };
+	const speaker = { blocks: [], clock: new SpeakerClock(), missing: 0, closed: false, started: false };
+	const backend = (used, name, idle) => {
+		if (used) return name;
+		if (idle) return null;
+		throw Error(`no ${name} output`);
+	};
 	const recording = Promise.withResolvers();
 	const speaking = Promise.withResolvers();
 	const tapped = until(player.audio.out.root, Boolean).then(async (root) => {
 		const { context } = root;
 		await context.audioWorklet.addModule(worklet(TAP));
 		const tap = new AudioWorkletNode(context, "tap", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
-		let started = false;
 		let samples = 0;
 		const { clock } = speaker;
 		const heard = (time) => clock.heard(time);
@@ -164,15 +153,15 @@ async function converse(options, watch) {
 			if (context.state === "running" && context.outputLatency > 0) speaker.output = context.outputLatency;
 			if (!clock.running) return;
 			recording.resolve();
-			if (!started && data.samples.some((x) => Math.abs(x) > 0.001)) {
-				started = true;
+			if (!speaker.started && data.samples.some((x) => Math.abs(x) > 0.001)) {
+				speaker.started = true;
 				const first = heard(data.time);
 				speaking.resolve(data.time);
 				// The tap runs ahead of the speaker. Report the sample once it is audible.
 				void wait(first - performance.now()).then(() => window.report("first_playout", first));
 			}
 			speaker.end = data.time + data.samples.length / context.sampleRate;
-			if (started) speaker.missing += data.missing;
+			if (speaker.started) speaker.missing += data.missing;
 			samples += data.samples.length;
 			speaker.blocks.push(Int16Array.from(data.samples, (x) => Math.max(-32768, Math.min(32767, Math.round(x * 32768)))));
 		};
@@ -181,11 +170,9 @@ async function converse(options, watch) {
 	});
 
 	const pts = (at) => Publish.MediaClock.now().asMicros() + (at - performance.now()) * 1000;
-	let last;
 	// Whether the turn never got through, so that nobody replies.
 	let outage = false;
 	const speak = (samples, timestamp) => {
-		last = timestamp;
 		microphone.enqueue(
 			new AudioData({
 				format: "f32-planar",
@@ -197,23 +184,11 @@ async function converse(options, watch) {
 			}),
 		);
 	};
-	// A microphone stays open until its last word is on its way: while the call is down, or while a
-	// resampler holds the end of it. A voice's silence is never sent, so the word has also left once a
-	// live encoder goes quiet. Closing the broadcast then finishes the track, which is how the agent
-	// hears the turn end.
-	const hush = async () => {
-		const word = last;
-		const quiet = performance.now();
-		let live = quiet;
-		for (let i = 1; ; i++) {
-			await wait(quiet + i * 20 - performance.now());
-			if (outage) break;
-			// Opus dates a packet up to its 6.5 ms look-ahead early.
-			if (packets.codec?.timestamp > word - 10000) break;
-			if (!encoder.out.active.peek()) live = performance.now();
-			if (performance.now() - Math.max(live, packets.at ?? 0) > HUSH_MS) break;
-			speak(new Float32Array(frame), word + i * 20000);
-		}
+	// Flush the encoder after a subscriber is attached so its look-ahead packet carries the final word.
+	// Closing the broadcast then finishes the track, which is how the agent hears the turn end.
+	const flush = async () => {
+		await until(encoder.out.active, Boolean);
+		await encoder.flush();
 		broadcast.close();
 	};
 
@@ -228,7 +203,7 @@ async function converse(options, watch) {
 	}
 	let origin;
 	let hangup;
-	let hushed;
+	let flushed;
 	if (options.room) {
 		// room.py injects the pinned near-end clip after it observes the reply. The browser only
 		// forwards that real device track, then closes it after the remote reply has drained.
@@ -276,7 +251,7 @@ async function converse(options, watch) {
 			speaker.closed = true;
 			await wait(heard(speaker.end) + options.echo.delay_ms + impulse.duration * 1000 + 40 - performance.now());
 			mic.port.onmessage = null;
-			await hush();
+			await flush();
 		};
 	} else {
 		origin = options.cold ? dialed : performance.now();
@@ -289,7 +264,7 @@ async function converse(options, watch) {
 			near.copyFromChannel(block, 0, i * frame);
 			speak(block, base + i * 20000);
 		}
-		hushed = hush();
+		flushed = flush();
 	}
 
 	const aec_mode = options.room
@@ -297,7 +272,7 @@ async function converse(options, watch) {
 		: (options.epoch >= 4 ? "none" : "browser-baseline");
 	const { sync } = player;
 	const answered = (async () => {
-		await hushed;
+		await flushed;
 		await tapped;
 		await until(player.audio.out.stats, (stats) => stats?.frames > 0);
 		return false;
@@ -328,8 +303,8 @@ async function converse(options, watch) {
 			presentation: { audio_output_ms: speaker.output * 1000 },
 			playout: { bytes: player.audio.out.stats.peek()?.bytes ?? 0, speaker_withdrawn_ms: speaker.clock.withdrawn_ms },
 			speaker: { marks: [], rate: player.audio.out.sampleRate.peek(), pcm: "" },
-			encoder_backend: encoding.name,
-			decoder_backend: decoding.used ? decoding.name : null,
+			encoder_backend: backend(encoder.out.stats.peek()?.frames > 0, encoding, true),
+			decoder_backend: backend(speaker.started, decoding, true),
 			aec_mode,
 		};
 	}
@@ -385,8 +360,8 @@ async function converse(options, watch) {
 			speaker_withdrawn_ms: speaker.clock.withdrawn_ms,
 		},
 		speaker: { marks: speaker.clock.marks, rate: player.audio.out.sampleRate.peek(), pcm: new Uint8Array(await blob.arrayBuffer()).toBase64() },
-		encoder_backend: encoding.name,
-		decoder_backend: decoding.name,
+		encoder_backend: backend(encoder.out.stats.peek()?.frames > 0, encoding, false),
+		decoder_backend: backend(speaker.started, decoding, false),
 		capture_settings: captureSettings,
 		aec_mode,
 	};
