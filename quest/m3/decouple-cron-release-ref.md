@@ -108,6 +108,5 @@ Implementation steps:
 ## Related
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - promotes `release/bench` after both cron-enabled suites pass `rehearse`
-- [Bump moq flake pin for Epoch 2 bounded auto delay](/quest/m4/bump-moq-pin-for-epoch-2.md) - treats the `flake.lock` `moq` pin bump as a cutover promoted to `release/bench` before the next cron
 - [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - promotes `release/bench` after both cron-enabled suites pass `rehearse`
 - [Verify and cut over to Voice Epoch 5](/quest/m5/verify-voice-epoch-5.md) - promotes `release/bench` after both cron-enabled suites pass `rehearse`
