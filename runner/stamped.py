@@ -127,8 +127,8 @@ def av_inputs(cache, program, durations):
 
 def voice_inputs(cache):
     policy = registry.policy()
-    settings = (policy["epoch"], policy["schema_version"], policy["uplink_asset_id"],
-                policy["downlink_asset_id"], policy.get("rir_asset_id"),
+    settings = (policy.get("epoch"), policy.get("schema_version"), policy.get("uplink_asset_id"),
+                policy.get("downlink_asset_id"), policy.get("rir_asset_id"),
                 policy.get("pilot_chip_samples", 8), stamp.VOICE_PILOT_AMPLITUDE)
     key = _key((stamp.VOICE_MANIFEST, stamp.VOICE_ASSETS, stamp.VOICE_ROLES), settings)
     names = ["corpus.json", *(name for _, name in stamp.VOICE_ROLES.values())]
