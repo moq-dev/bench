@@ -26,6 +26,15 @@ from grader.audio import read_wav, write_wav  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
 from adapters.moq_relay import Relay  # noqa: E402
 
+HERE = Path(__file__).resolve().parent
+BUNDLE = ROOT / ".tmp/voice-moq-js"
+NATIVE = Path(os.environ["BENCH_MOQ_NATIVE"])
+TOPOLOGY = {"moq-js-direct": "direct-browser-server", "moq-js-relay": "relay"}
+# The epoch's equal-bitrate Opus rows all run at 32 kbps.
+BITRATE = 32_000
+# Holds the pinned 8 s replies, which are synthesized faster than they play.
+LOOKAHEAD_MS = 10_000
+
 
 def encode(path):
     return base64.b64encode(path.read_bytes()).decode()
