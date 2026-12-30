@@ -129,13 +129,14 @@ def materialize_playout(clean, clock):
     return np.concatenate([*pieces, clean[start:]])
 
 
-def locate(reference, captured, clock, full_scan_blocks: int | None = None):
+def locate(reference, captured, clock, full_scan_blocks: int | None = None, *, round_wait: bool = False):
     """Track the stamped signal, checking pitch splices against speech without the pilot."""
     # Voice also depends on this module for PCM and playout primitives.
     from .voice.align import locate as track
     from .voice.clock import _unstamp
 
-    return track(reference, _unstamp(reference, AV_PILOT), captured, clock, full_scan_blocks) if len(captured) else {}
+    return track(reference, _unstamp(reference, AV_PILOT), captured, clock, full_scan_blocks,
+                 round_wait=round_wait) if len(captured) else {}
 
 
 def window(latency, clock, first=0):
@@ -226,12 +227,12 @@ def visqol(reference, captured, matches, temp: Path, speech=False):
     return mos
 
 
-def align(reference, captured, clock):
+def align(reference, captured, clock, *, round_wait: bool = False):
     """Match the whole reference, warmup included, and time each 10 ms interval."""
     if len(reference) < BLOCK or len(reference) % STEP:
         raise ValueError("reference must span at least 100 ms in whole 10 ms intervals")
     latency = [None] * (len(reference) // STEP)
-    matches = locate(reference, captured, clock)
+    matches = locate(reference, captured, clock, round_wait=round_wait)
     for sample, pos in matches.items():
         latency[sample // STEP] = float(clock[pos] - sample / 48)
     return matches, latency
@@ -261,7 +262,7 @@ def score(reference, captured, clock, matches, latency, temp: Path, warmup_s=0):
     }
 
 
-def measure(reference, captured, clock, temp: Path, warmup_s=0):
+def measure(reference, captured, clock, temp: Path, warmup_s=0, *, round_wait: bool = False):
     """Align and score audio, returning the metrics and every interval's latency."""
-    matches, latency = align(reference, captured, clock)
+    matches, latency = align(reference, captured, clock, round_wait=round_wait)
     return score(reference, captured, clock, matches, latency, temp, warmup_s), latency
