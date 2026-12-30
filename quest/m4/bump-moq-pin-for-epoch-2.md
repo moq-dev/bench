@@ -54,3 +54,7 @@ Implementation steps:
 
 - [Wire MoQ bounded auto delay and add A/V Epoch 2 latency-budget sweeps](/quest/m4/av-epoch-2-latency-budget-sweeps.md) - consumes the bumped `moq` pin to wire `--delay-min`/`--delay-max` and `@moq/watch` `{ min, max }`
 - [Publish scheduled runs from a fast-forwarded release/bench ref](/quest/m3/decouple-cron-release-ref.md) - requires rehearsing every cron-enabled suite and promoting `release/bench` after any `flake.lock` `moq` pin bump
+
+## Waiting
+
+- Maintainer (action): After the release-ref cutover lands in [PR #299](https://github.com/moq-dev/bench/pull/299), close or publish any kept sealed run, rehearse both cron-enabled suites on this exact main commit, and fast-forward `release/bench` before the next scheduled cron. Verify the promoted ref has this `moq` revision and matches the measured commit.
