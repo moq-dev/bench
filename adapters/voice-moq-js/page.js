@@ -109,11 +109,10 @@ async function converse(options, watch) {
 
 	// Speaker.
 	const player = new Watch.Player({
-		origin: connection.origin,
+		connection,
 		name: Publish.Net.Path.from("agent.hang"),
 		lookahead: Duration.millis(options.lookahead_ms),
 		audio: { volume: 1 },
-		viewer: { viewers: connection.viewers },
 	});
 	watch(encoder.out.error);
 	watch(player.audio.out.error);
