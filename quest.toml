@@ -97,6 +97,9 @@ paths = ["adapters/live_slots.py", "adapters/test_live_slots.py"]
 run = "python3 -m unittest -v adapters.test_live_slots"
 
 [tests.moq-native]
+# The live slot pools limit concurrent captures across tasks and checkouts.
+# Pass their scheduling overrides through Quest's isolated task environment.
+pass = ["BENCH_LIVE_SLOTS_NATIVE"]
 tier = "gate"
 phase = "fast"
 paths = ["adapters/moq-native/**", "adapters/moq-native-*/run", "adapters/moq_relay.py", "adapters/live_slots.py", "runner/*.py", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/epoch-1/**", "flake.lock", "profiles/voice/**", "profiles/voice-epoch-*/**", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/recovery.py", "grader/voice/registry.py"]
@@ -119,6 +122,7 @@ run = "node --test adapters/chromium/webtransport.test.mjs"
 
 # It compiles, so it stays out of the fast phase.
 [tests.build-live]
+pass = ["BENCH_LIVE_SLOTS_BROWSER"]
 tier = "gate"
 paths = ["adapters/moq-js-*", "adapters/moq-native*", "adapters/moq_relay.py", "adapters/webrtc-*", "adapters/chromium/**", "adapters/live_slots.py", "adapters/test_build.py", "runner/**", "grader/**", "profiles/epoch-*/**", "profiles/voice/**", "profiles/voice-epoch-*/**", "site/scripts/install", "flake.lock"]
 run = "python3 -m unittest -v adapters.test_build"
@@ -168,12 +172,14 @@ paths = ["adapters/voice-webrtc-pion/**/*.go", "adapters/voice-webrtc-pion/go.mo
 run = "go test -C adapters/voice-webrtc-pion ./..."
 
 [tests.voice-webrtc-pion-live]
+pass = ["BENCH_LIVE_SLOTS_NATIVE"]
 tier = "gate"
 paths = ["adapters/voice-webrtc-pion/**", "adapters/compile.py", "adapters/voice_session.py", "adapters/chromium/room.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "grader/voice/score.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/recovery.py", "grader/voice/registry.py"]
 run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v adapters/voice-webrtc-pion/test_live.py && BENCH_VOICE_EPOCH=4 python3 -m unittest -v -kStagedRebind adapters/voice-webrtc-pion/test_live.py"
 
 # Chromium plays audio in real time here too, like voice-moq-js below.
 [tests.voice-webrtc-livekit-live]
+pass = ["BENCH_LIVE_SLOTS_BROWSER"]
 tier = "gate"
 phase = "fast"
 paths = ["adapters/voice-webrtc-livekit/**", "adapters/voice_session.py", "adapters/chromium/*.mjs", "adapters/chromium/room.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "grader/voice/score.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/recovery.py", "grader/voice/registry.py"]
@@ -190,6 +196,7 @@ paths = ["adapters/voice-websocket-tcp/**/*.go", "adapters/voice-websocket-tcp/g
 run = "go test -C adapters/voice-websocket-tcp ./..."
 
 [tests.voice-websocket-tcp-netem]
+pass = ["BENCH_LIVE_SLOTS_NATIVE"]
 tier = "gate"
 phase = "fast"
 paths = ["adapters/voice-websocket-tcp/**", "adapters/compile.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "grader/voice/score.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/recovery.py", "grader/voice/registry.py"]
@@ -202,12 +209,14 @@ run = "node --test adapters/chromium/speaker.test.mjs"
 
 # Browsers play audio in real time here, so run before the builds that would starve them.
 [tests.voice-moq-js]
+pass = ["BENCH_LIVE_SLOTS_BROWSER"]
 tier = "gate"
 phase = "fast"
 paths = ["adapters/voice-moq-js/**", "adapters/moq-js-build", "adapters/moq_relay.py", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "grader/voice/score.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/recovery.py", "grader/voice/registry.py"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-js && BENCH_VOICE_EPOCH=4 python3 -m unittest discover -v -kStagedRebind -s adapters/voice-moq-js"
 
 [tests.voice-webrtc-chrome]
+pass = ["BENCH_LIVE_SLOTS_BROWSER"]
 tier = "gate"
 phase = "fast"
 paths = ["adapters/voice-webrtc-chrome/**", "adapters/voice_session.py", "adapters/chromium/*.mjs", "adapters/chromium/room.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "grader/voice/score.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/recovery.py", "grader/voice/registry.py"]
@@ -219,6 +228,7 @@ paths = ["adapters/voice-moq-native/Cargo.*", "adapters/voice-moq-native/**/*.rs
 run = "cargo test --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml"
 
 [tests.voice-moq-native-netem]
+pass = ["BENCH_LIVE_SLOTS_NATIVE"]
 tier = "gate"
 after = ["voice-moq-native"]
 paths = ["adapters/voice-moq-native/**", "adapters/compile.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "grader/voice/score.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/recovery.py", "grader/voice/registry.py"]
@@ -241,6 +251,7 @@ run = "python3 -m unittest discover -v -s adapters/moq-native -p test_unit.py"
 
 # The epoch is chosen for a whole process, so the adapters' own live tests only cover the active one.
 [tests.voice-staged-live]
+pass = ["BENCH_LIVE_SLOTS_BROWSER"]
 tier = "gate"
 paths = ["adapters/test_voice_staged.py", "adapters/voice-*/**", "adapters/compile.py", "adapters/moq-js-build", "adapters/moq_relay.py", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/recovery.py", "grader/voice/registry.py", "grader/voice/score.py"]
 run = "BENCH_VOICE_EPOCH=4 python3 -m unittest -v adapters.test_voice_staged"
