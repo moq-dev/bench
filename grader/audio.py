@@ -109,7 +109,7 @@ def materialize_playout(clean, clock):
     return np.concatenate([*pieces, clean[start:]])
 
 
-def locate(reference, captured, clock, *, round_wait: bool = False):
+def locate(reference, captured, clock, full_scan_blocks: int | None = None, *, round_wait: bool = False):
     """Track the stamped signal, checking pitch splices against speech without the pilot."""
     # Voice also depends on this module for PCM and playout primitives.
     from .voice.align import locate as track
@@ -117,7 +117,7 @@ def locate(reference, captured, clock, *, round_wait: bool = False):
 
     if not len(captured):
         return {}
-    return track(reference, _unstamp(reference, {}), captured, clock, round_wait=round_wait)
+    return track(reference, _unstamp(reference, {}), captured, clock, full_scan_blocks, round_wait=round_wait)
 
 
 def window(latency, clock, first=0):
