@@ -67,7 +67,7 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         budget_ms=manifest.max_latency_ms if row.budgeted else None,
         webrtc=raw.get("sdp_features"), canceller=raw["aec_mode"], presentation=presentation["downlink"]["source"],
         encoded_bytes=manifest.encoded_bytes, impaired_bytes=verdict.impaired_bytes, versions=manifest.versions,
-        caller=caller, seconds=None if kind in ("aec", "barge-in") else verified.caller_ticks / 100,
+        caller=caller, seconds=None if kind == "aec" else verified.caller_ticks / 100,
         reply_seconds=verified.reply_ticks / 100, synthetic="synthetic" in raw)
 
 
