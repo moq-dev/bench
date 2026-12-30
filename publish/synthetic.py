@@ -9,6 +9,7 @@ import json
 import random
 import subprocess
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 from pathlib import Path
 
@@ -220,6 +221,9 @@ def host_log(cell, seed, topology, start, seconds):
 def bundle(root: Path, salt: str = "", marked: bool = True):
     """Write a full matrix that passes every check, except that marked data can never be published."""
     completed = {}
+    # Encoding dominates and each length is its own FFmpeg, so fill the cache for all of them at once.
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(clip, {POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario] for cell in matrix()}))
     for cell in matrix():
         observed = manifest(cell, marked)
         for seed in SEEDS:

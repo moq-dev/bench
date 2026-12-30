@@ -1,6 +1,7 @@
 """SYNTHETIC Voice data. Like synthetic.py, every number is drawn from a hash and says nothing about any transport."""
 
 import array
+import hashlib
 import io
 import json
 import math
@@ -15,7 +16,7 @@ from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_erro
 from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
 from runner.matrix import MOQ_REV
 from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration, protocol
-from runner.voice.bundle import fingerprint, index
+from runner.voice.bundle import index
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
     TTS_SPEED, VOICE_ROWS, VoiceCell, impairment_steps, latency_budget, min_latency_budget, scenario_policy,
@@ -238,11 +239,15 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
     completed, shared = {}, {}
 
     def write(path: Path, key, make):
-        """Generate each distinct body once, giving each seed its own regular file."""
+        """Generate and hash each distinct body once, giving each seed its own regular file."""
         if (path.name, key) not in shared:
             body = make()
-            shared[path.name, key] = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode()
-        path.write_bytes(shared[path.name, key])
+            body = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
+            shared[path.name, key] = body, hashlib.sha256(body).hexdigest()
+        body, digest = shared[path.name, key]
+        path.write_bytes(body)
+        # index() rereads each file and rejects any mismatch.
+        completed.setdefault((cell, seed), {})[path.name] = digest
 
     # Exercise a completely lost turn on one seed, even as the scenario list changes.
     # Draw the row by hash and keep it separate from the missing, void and failed cells.
@@ -276,7 +281,6 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
                 write(path / sound, lost, lambda: conversation(profile, way, speed, seed))
             write(path / "host.jsonl", (cell, seed), lambda: host_log(cell, seed, row.topology, 0, sum(LASTS.values())))
             write(path / "wire_bytes_series.jsonl", None, lambda: json.dumps(dict(note=NOTE)) + "\n")
-            completed[cell, seed] = fingerprint(path)
     (root / "index.json").write_text(json.dumps(index(root, completed)))
 
 
