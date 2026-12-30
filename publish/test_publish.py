@@ -950,6 +950,7 @@ class Video(Cases, unittest.TestCase):
         self.reject_seed(browser, "report.json", lambda r: r["video"].update(resolution_histogram={"1280x720": 1}), "histogram")
         self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update(capture_ms=rows[0]["capture_ms"]), "capture_ms")
         self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update(phase="steady"), "phase")
+        self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update(latency_ms=rows[1]["latency_ms"] + 1), "latency_ms")
         for key, invalid in (("fresh", 1), ("latency_ms", float("inf")), ("lip_sync_ms", "missing")):
             self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].pop(key), key)
             self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update({key: invalid}), key)
@@ -957,6 +958,11 @@ class Video(Cases, unittest.TestCase):
     def test_peer_and_version_evidence(self):
         p2p = next(cell for cell in self.cells if cell.adapter == "webrtc-chrome-p2p" and cell.scenario == "clean")
         relay = self.impaired
+        receiving = next(cell for cell in self.cells if cell.mode == "receiver")
+        for cell, keys in ((p2p, ("decoder", "decoded_sizes")), (receiving, ("encoder", "audio_bitrate_bps", "opus_mode"))):
+            for key in keys:
+                self.reject_seed(cell, "adapter.json", lambda m: m["peer"].pop(key), f"missing peer fields.*{key}")
+        self.reject_seed(p2p, "adapter.json", lambda m: m["peer"].update(encoder=m["encoder"]), "cannot report.*encoder")
         for change, reason in ((lambda m: m.pop("peer"), "peer"),
                                (lambda m: m["peer"].update(transport="quic"), "peer.transport"),
                                (lambda m: m["peer"].update(synthetic=synthetic.NOTE), "synthetic"),
@@ -1202,6 +1208,8 @@ class Voice(Cases, unittest.TestCase):
                                (lambda rows: rows[1].update(down_bytes=False), "down_bytes"),
                                (lambda rows: rows.pop(), "veth totals")):
             self.reject_seed(native, "wire_bytes_series.jsonl", change, reason)
+        self.reject_seed(native, "voice-timeline.jsonl", lambda rows: rows.pop(), "caller turn")
+        self.reject_seed(native, "voice-timeline.jsonl", lambda rows: rows.append(dict(rows[-1], sample_10ms=len(rows))), "caller turn")
         for name in ("voice-timeline.jsonl", "reply-timeline.jsonl"):
             for bad in (dict(epoch=0), dict(schema_version=0), dict(suite="av"), dict(sample_10ms=1), dict(matched=1)):
                 self.reject_seed(native, name, lambda rows: rows[0].update(bad), "tick 0")

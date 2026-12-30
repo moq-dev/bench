@@ -9,7 +9,7 @@ from pathlib import Path
 
 from grader import perceptual
 from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
-from grader.y4m import FPS
+from grader.y4m import FPS, FRAME_MS
 from . import presentation, transport
 from .common import verify_files, Diagnostic, POLICY, SEEDS, diagnostic_flags, diagnostic_source_identity, fingerprint, regular, reports, selected_seeds, selectors, staged, summarize
 from .matrix import Cell, matrix
@@ -104,6 +104,11 @@ def verify_timeline(path, cell, manifest, video):
                     raise ValueError(f"invalid timeline.jsonl {key}")
             if (row["latency_ms"] is None) != (frame is None) or (frame is None and row["lip_sync_ms"] is not None):
                 raise ValueError("timeline.jsonl delays disagree with frame_id")
+            if frame is not None:
+                # Computing the source time as frame * 1000 / FPS can round one ULP differently.
+                source_ms = frame * FRAME_MS
+                if not math.isclose(row["latency_ms"], at - source_ms, rel_tol=0, abs_tol=math.ulp(source_ms)):
+                    raise ValueError("timeline.jsonl latency_ms disagrees with capture_ms and frame_id")
             width, height = row["width"], row["height"]
             if type(width) is not int or type(height) is not int or not (0 < width <= 1280 and 0 < height <= 720):
                 raise ValueError("invalid timeline.jsonl frame size")

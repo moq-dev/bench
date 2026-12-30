@@ -38,48 +38,55 @@ SIMULCAST_FIELDS = {"encodings", "sdp_rids", "sdp_video_codecs", "layers"}
 SPLIT = {"versions", "simulcast", "ladder", "connection", "ends", "audio", "audio_energy"}
 
 
+def verify_role(cell: Cell, role: str, observed: dict):
+    """Apply the same ownership rules to a live role and its retained evidence."""
+    row = ROWS[cell.adapter]
+    shared = dict(adapter=cell.adapter, mode=cell.mode, topology=row.topology, transport=row.transport)
+    components = row.peer_components if role == "peer" else row.impaired_components
+    bytes_role = "impaired" if cell.mode == "sender" else row.receiver_bytes_role
+    if not isinstance(observed, dict):
+        raise mismatch(role, "object", observed, f"invalid {role} manifest")
+    for key, expected in shared.items():
+        if observed.get(key) != expected:
+            raise mismatch(f"{role}.{key}", expected, observed.get(key), "roles must match cell")
+    pins = observed.get("versions")
+    if not isinstance(pins, dict) or pins.keys() != set(components) or not all(pins.values()):
+        raise mismatch(f"{role}.versions", sorted(components), pins, "wrong set of component pins")
+    sending = (role == "impaired") == (cell.mode == "sender")
+    forbidden = {"synthetic", "peer"} | (RECEIVER_FIELDS if sending else SENDER_FIELDS)
+    if role != "peer" or row.topology not in ("relay", "sfu"):
+        forbidden.add("server_pid")
+    if role != bytes_role:
+        forbidden.add("encoded_bytes")
+    if wrong := forbidden.intersection(observed):
+        raise mismatch(role, "owned fields", sorted(wrong), f"{role} cannot report these fields")
+    required = {"encoder", "audio_bitrate_bps", "opus_mode"} if sending else {"decoder", "decoded_sizes"}
+    if missing := required - observed.keys():
+        raise ValueError(f"missing {role} fields {sorted(missing)}")
+    layers = SIMULCAST_FIELDS if sending else set()
+    if role == "peer":
+        layers = layers | {"sfu_rids"}
+    if row.topology == "sfu" and layers:
+        if simulcast.section(observed, "simulcast").keys() != layers:
+            raise ValueError(f"expected {role} simulcast fields {sorted(layers)}")
+    elif "simulcast" in observed:
+        raise ValueError(f"unexpected {role} simulcast fields")
+    if row.topology == "relay":
+        rung = "active_renditions" if sending else "catalog_renditions"
+        if simulcast.section(observed, "ladder").keys() != {rung}:
+            raise ValueError(f"expected {role} ladder.{rung}")
+    elif "ladder" in observed:
+        raise ValueError(f"unexpected {role} ladder fields")
+    if role == bytes_role and simulcast.section(observed, "encoded_bytes").keys() != {cell.direction}:
+        raise ValueError(f"expected {role} encoded_bytes.{cell.direction}")
+
+
 def merge(cell: Cell, impaired: dict, peer: dict):
     """Check ownership before joining evidence, even when duplicate values agree."""
     row = ROWS[cell.adapter]
-    shared = dict(adapter=cell.adapter, mode=cell.mode, topology=row.topology, transport=row.transport)
-    bytes_role = "impaired" if cell.mode == "sender" else row.receiver_bytes_role
     path = "ice_pair" if row.transport == "webrtc-udp" else "hop"
-    for role, observed, components in (("impaired", impaired, row.impaired_components), ("peer", peer, row.peer_components)):
-        if not isinstance(observed, dict):
-            raise ValueError(f"invalid {role} manifest")
-        for key, expected in shared.items():
-            if observed.get(key) != expected:
-                raise mismatch(f"{role}.{key}", expected, observed.get(key), "roles must match cell")
-        pins = simulcast.section(observed, "versions")
-        if pins.keys() != set(components) or not all(pins.values()):
-            raise mismatch(f"{role}.versions", sorted(components), pins, "wrong set of component pins")
-        sending = (role == "impaired") == (cell.mode == "sender")
-        forbidden = {"synthetic", "peer"} | (RECEIVER_FIELDS if sending else SENDER_FIELDS)
-        if role != "peer" or row.topology not in ("relay", "sfu"):
-            forbidden.add("server_pid")
-        if role != bytes_role:
-            forbidden.add("encoded_bytes")
-        if wrong := forbidden.intersection(observed):
-            raise ValueError(f"{role} cannot report {sorted(wrong)}")
-        required = {"encoder", "audio_bitrate_bps", "opus_mode"} if sending else {"decoder", "decoded_sizes"}
-        if missing := required - observed.keys():
-            raise ValueError(f"missing {role} fields {sorted(missing)}")
-        layers = SIMULCAST_FIELDS if sending else set()
-        if role == "peer":
-            layers = layers | {"sfu_rids"}
-        if row.topology == "sfu" and layers:
-            if simulcast.section(observed, "simulcast").keys() != layers:
-                raise ValueError(f"expected {role} simulcast fields {sorted(layers)}")
-        elif "simulcast" in observed:
-            raise ValueError(f"unexpected {role} simulcast fields")
-        if row.topology == "relay":
-            rung = "active_renditions" if sending else "catalog_renditions"
-            if simulcast.section(observed, "ladder").keys() != {rung}:
-                raise ValueError(f"expected {role} ladder.{rung}")
-        elif "ladder" in observed:
-            raise ValueError(f"unexpected {role} ladder fields")
-        if role == bytes_role and simulcast.section(observed, "encoded_bytes").keys() != {cell.direction}:
-            raise ValueError(f"expected {role} encoded_bytes.{cell.direction}")
+    verify_role(cell, "impaired", impaired)
+    verify_role(cell, "peer", peer)
     netns.verify_server(row.topology, peer)
     if path not in impaired:
         raise ValueError(f"missing impaired {path}")
@@ -107,19 +114,11 @@ def verify_mirror(near, far):
         raise mismatch("ice_pair", expected, near, "roles selected different ICE pairs")
 
 
-def verify_peer(row, manifest: dict):
+def verify_peer(cell: Cell, manifest: dict):
     """Require the peer's retained observations to be the ones merged into the shared manifest."""
+    row = ROWS[cell.adapter]
     peer = manifest.get("peer")
-    if not isinstance(peer, dict):
-        raise mismatch("peer", "object", peer, "missing peer observations")
-    if wrong := {"synthetic", "peer"} & peer.keys():
-        raise mismatch("peer", "runtime observations", sorted(wrong), "peer cannot report these fields")
-    for key in ("adapter", "mode", "topology", "transport"):
-        if peer.get(key) != manifest[key]:
-            raise mismatch(f"peer.{key}", manifest[key], peer.get(key), "roles must match cell")
-    pins = peer.get("versions")
-    if not isinstance(pins, dict) or pins.keys() != set(row.peer_components):
-        raise mismatch("peer.versions", sorted(row.peer_components), pins, "wrong set of component pins")
+    verify_role(cell, "peer", peer)
     path = "ice_pair" if row.transport == "webrtc-udp" else "hop"
     for key in peer.keys() - {path}:
         far, merged = peer[key], manifest.get(key)
@@ -229,7 +228,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
             raise mismatch("cpu_limited_pct", cpu, reported, "CPU limitation does not match observed durations")
         if cpu > 2:
             raise mismatch("cpu_limited_pct", "<= 2", cpu, "CPU limitation exceeds 2%")
-    verify_peer(row, manifest)
+    verify_peer(cell, manifest)
 
     hop = manifest.get("ice_pair" if row.transport == "webrtc-udp" else "hop")
     if not isinstance(hop, dict):

@@ -88,7 +88,7 @@ def fixture_grade(source, work, destination):
 
 
 def grade_evidence(source, work, destination):
-    """Give unscored transport tests a complete grader fixture on the input's 10 ms grid."""
+    """Use the pinned caller grid and the test reply's actual hand-off duration."""
     destination.mkdir(parents=True)
     report = good_report(json.loads((work / "metadata.json").read_text())["scenario"])
     report["uplink"].update(hypothesis="hello", intelligible_turn_pct=100)
@@ -101,11 +101,9 @@ def grade_evidence(source, work, destination):
     (destination / "report.json").write_text(json.dumps(report))
     transcript = {key: report[key] for key in ("entities", "text_normalizer_version", "asr_model_sha256", "corpus_manifest_sha256")}
     (destination / "transcript.json").write_text(json.dumps(dict(transcript, reference="hello", hypothesis="hello")))
-    for name, key in (("voice", "uplink_asset_id"), ("reply", "downlink_asset_id")):
-        audio = source / f"{matrix.POLICY[key]}.wav"
-        ticks = len(read_wav(audio)) // STEP if audio.exists() else bundle.CALLER_TICKS
-        if name == "voice" and report["scenario"] == "aec":
-            ticks = bundle.CALLER_TICKS
+    reply = source / f"{matrix.POLICY['downlink_asset_id']}.wav"
+    reply_ticks = len(read_wav(reply)) // STEP if reply.exists() else bundle.CALLER_TICKS
+    for name, ticks in (("voice", bundle.CALLER_TICKS), ("reply", reply_ticks)):
         latency = None if name == "reply" and report["scenario"] == "aec" else 60
         with (destination / f"{name}-timeline.jsonl").open("w") as stream:
             for tick in range(ticks):

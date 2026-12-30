@@ -82,8 +82,10 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
     return manifest, verified
 
 
-def verify_timeline(path, section, *, padded=False, untimed=False):
+def verify_timeline(path, section, *, kind, caller):
     """Require one valid row per 10 ms tick and account for every audio match."""
+    padded = caller and kind in ("aec", "barge-in")
+    untimed = not caller and kind == "aec"
     rows, matched = [], 0
     with path.open() as stream:
         for index, line in enumerate(stream):
@@ -105,8 +107,10 @@ def verify_timeline(path, section, *, padded=False, untimed=False):
                     raise ValueError(f"unexpected {path.name} match after the caller turn")
                 matched += 1
             rows.append(row)
-    ticks = CALLER_TICKS if padded else len(rows)
-    if not ticks or len(rows) < ticks or section["audio_coverage_pct"] != 100 * matched / ticks:
+    if caller and (len(rows) < CALLER_TICKS or not padded and len(rows) != CALLER_TICKS):
+        raise ValueError(f"{path.name} length disagrees with the caller turn")
+    ticks = CALLER_TICKS if caller else len(rows)
+    if not ticks or section["audio_coverage_pct"] != 100 * matched / ticks:
         raise ValueError(f"{path.name} disagrees with audio_coverage_pct")
     return rows
 
@@ -195,8 +199,8 @@ def verify_seed(path: Path, cell: VoiceCell, seed: int, *, min_latency_ms=None, 
     window = verify_wire_series(path / "wire_bytes_series.jsonl", verdict.raw)
     report = json.loads((path / "report.json").read_text())
     verify_report(report, cell)
-    rows = verify_timeline(path / "voice-timeline.jsonl", report["uplink"], padded=kind in ("aec", "barge-in"))
-    reply = verify_timeline(path / "reply-timeline.jsonl", report["downlink"], untimed=kind == "aec")
+    rows = verify_timeline(path / "voice-timeline.jsonl", report["uplink"], kind=kind, caller=True)
+    reply = verify_timeline(path / "reply-timeline.jsonl", report["downlink"], kind=kind, caller=False)
     values = scores(report, kind, rows)
     verify_handoffs(manifest.raw["agent"].get("tts_handoff_ms"), transport=manifest.transport, reply_ms=10 * len(reply),
                     speed=TTS_SPEED, window=window)

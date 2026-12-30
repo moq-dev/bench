@@ -48,6 +48,11 @@ def peer(manifest):
     row = transport.ROWS[manifest["adapter"]]
     value = {key: manifest[key] for key in ("adapter", "mode", "topology", "transport", "video_codec", "audio_codec")}
     value["versions"] = {name: manifest["versions"].get(name) for name in row.peer_components}
+    sending = manifest["mode"] == "receiver"
+    fields = {"encoder", "audio_bitrate_bps", "opus_mode"} if sending else {"decoder", "decoded_sizes"}
+    if sending and row.receiver_bytes_role == "peer":
+        fields.add("encoded_bytes")
+    value.update({key: manifest[key] for key in fields if key in manifest})
     if row.topology == "p2p":
         value["ice_pair"] = dict(local=manifest["ice_pair"]["remote"], remote=manifest["ice_pair"].get("local"))
     if row.topology in ("relay", "sfu"):
