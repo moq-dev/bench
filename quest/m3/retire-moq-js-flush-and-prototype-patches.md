@@ -74,10 +74,6 @@ Implementation steps:
     `python3 -m unittest discover -v -s adapters/voice-moq-js`, `just check`,
     and `just ci` on Linux.
 
-## Required
-
-- [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - preserves the stop and timeout evidence contract this cleanup consumes
-
 ## Hosts
 
 - linux - live Chromium and Bun `moq-js-relay` / `voice-moq-js` tests run on Linux

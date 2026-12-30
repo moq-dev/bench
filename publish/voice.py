@@ -6,6 +6,7 @@ from pathlib import Path
 
 from grader.voice import registry
 from grader.voice.normalize import normalize
+from grader.voice.recovery import graded_outages
 from grader.voice.report import EPOCH, SCHEMA_VERSION
 from runner.voice.bundle import METRICS, fingerprint, index, metric_keys, verify_seed
 from runner.voice.matrix import (
@@ -55,7 +56,9 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
                                         manifest.raw["agent"].get("server_pid"), presentation["active_ms"]))
         caller = script(verified.transcript)
     raw = manifest.raw
+    change = {key: verdict.raw[key] for key in ("rebinds", "rebind_ms", "rebind_detected_ms")} if graded_outages(cell.profile) else {}
     return verified.hashes, dict(
+        **change,
         metrics=values, heard=verified.transcript["hypothesis"], errors=verified.errors, hop=manifest.hop,
         codec=dict(name=manifest.codec, sample_rate_hz=manifest.sample_rate_hz, bits_per_second=raw["bitrate_bps"],
                    opus_mode=raw["opus_mode"]),

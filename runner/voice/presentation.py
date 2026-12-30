@@ -28,7 +28,7 @@ def _log(work: Path, role: str, capture: str, stamps: str, window: tuple[float, 
     return log, origin + clock[-1] if len(clock) else origin
 
 
-def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
+def present(row: VoiceRow, kind: str, manifest: dict, work: Path, *, nonrecovery: bool = False) -> None:
     """Leave the reply on the user's plane and write presentation.json, the evidence for how it got there."""
     if (work / "presentation.json").exists():
         raise FileExistsError(work / "presentation.json")
@@ -37,14 +37,21 @@ def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
 
     def taken(path, samples):
         found = agent_clock(path, samples, playout_floor(manifest))
-        return found.heard, found.origin_ms
+        # On hang-up, buffered speech can outlast the actual call. Resource
+        # accounting ends at the last observed hand-off, even though the
+        # grader still plays queued samples on the full reference clock.
+        return (found.received if nonrecovery else found.heard), found.origin_ms
 
     caller, heard = _log(work, "agent", "audio.wav", "timestamps.json", window, taken)
     reply, played = _log(work, "caller", "downlink.wav", "downlink_timestamps.json", window)
     metadata = read_json(work / "metadata.json", "Voice metadata")
-    handoff = manifest["agent"]["tts_handoff_ms"][0]
-    if any(abs(origin - handoff) > 1 for origin in (reply["origin_ms"], metadata.get("burst_origin_ms", handoff))):
-        raise ValueError("the reply must be timed from the agent's first hand-off")
+    if nonrecovery:
+        if reply["audio"] or metadata.get("burst_origin_ms") is not None:
+            raise ValueError("a reply that never came has no times")
+    else:
+        handoff = manifest["agent"]["tts_handoff_ms"][0]
+        if any(abs(origin - handoff) > 1 for origin in (reply["origin_ms"], metadata.get("burst_origin_ms", handoff))):
+            raise ValueError("the reply must be timed from the agent's first hand-off")
     verify_uplink_log(row, caller)
     downlink = _downlink(row, kind, manifest)
     if "applied" in downlink:
@@ -81,7 +88,7 @@ def _downlink(row, kind, manifest):
     return downlink
 
 
-def verify_presentation(row, kind, manifest, presentation, window):
+def verify_presentation(row, kind, manifest, presentation, window, *, nonrecovery=False):
     """Recheck both playback planes and the resource measurement interval."""
     expected = _downlink(row, kind, manifest)
     downlink = presentation.get("downlink")
@@ -92,7 +99,8 @@ def verify_presentation(row, kind, manifest, presentation, window):
         raw = downlink.get("raw_timestamps")
         origin = raw.get("origin_ms") if isinstance(raw, dict) else None
         if (type(origin) not in (int, float) or not window[0] <= origin <= window[1]
-                or abs(origin - manifest["agent"]["tts_handoff_ms"][0]) > 1):
+                or nonrecovery and raw.get("audio") != []
+                or not nonrecovery and abs(origin - manifest["agent"]["tts_handoff_ms"][0]) > 1):
             raise ValueError("presentation.json reply origin disagrees with the first hand-off")
         expected["raw_timestamps"] = raw
     if downlink != expected:

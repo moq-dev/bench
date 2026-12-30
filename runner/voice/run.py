@@ -12,6 +12,7 @@ from pathlib import Path
 
 from grader.stamp import default_cache
 from grader import perceptual
+from grader.voice.recovery import unrecovered
 from grader.voice import registry
 from grader.voice.report import EPOCH
 from ..batch import measure
@@ -22,7 +23,7 @@ from ..netns import UNSHARE, check_support, checked, mismatch
 from ..stamped import voice_inputs
 from ..supervisor import clean_env, ctimes, launch
 from .bundle import index, verify_call, verify_seed
-from .contract import merge_roles, read_json, verify_synthesis
+from .contract import merge_roles, read_json, verify_silence, verify_synthesis
 from .impairment import write_impairment_report
 from .inputs import role_inputs
 from .presentation import present
@@ -59,7 +60,8 @@ def capture(row, latency, source, work, *, policy, profile, min_latency=VOICE_DE
                 environments[role] = stack.enter_context(clean_env(Path(tmp) / role, runtimes=runtimes))
             config = dict(executable=str(program), adapter=row.name, latency=latency, min_latency=min_latency,
                           work=str(work), control=str(control), audio=audio, environments=environments,
-                          policy=policy, tts_speed=TTS_SPEED, epoch=POLICY["epoch"])
+                          policy=policy, tts_speed=TTS_SPEED, epoch=POLICY["epoch"],
+                          recovery_timeout_ms=POLICY.get("recovery_timeout_ms"))
             command = [*UNSHARE, "--mount-proc", sys.executable, "-m", "runner.voice.network"]
             before = ctimes(inputs)
             launch(command, source, runner_dir, POLICY["min_idle_pct"], sample, keep_failed=keep_failed,
@@ -102,8 +104,12 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int,
     report = read_json(work / "backend.json", "Voice backend report")
     if report["backend"] != "linux-netem":
         raise mismatch("backend", "linux-netem", report.get("backend"), "unexpected Voice impairment backend")
-    metadata = merge_roles(work, report)
-    verify_synthesis(work / "agent", transport=row.transport, reply_ms=reply_ms, speed=TTS_SPEED)
+    nonrecovery = unrecovered(report, {"agent": read_json(work / "agent/agent.json", "agent manifest")})
+    metadata = merge_roles(work, report, nonrecovery=nonrecovery)
+    if nonrecovery:
+        verify_silence(work)
+    else:
+        verify_synthesis(work / "agent", transport=row.transport, reply_ms=reply_ms, speed=TTS_SPEED)
     metadata.update(scenario=cell.profile, scenario_kind=policy["kind"],
                     uplink_asset_id=POLICY["uplink_asset_id"], downlink_asset_id=POLICY["downlink_asset_id"])
     if policy["kind"] == "aec":
@@ -122,7 +128,7 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int,
     if "synthetic" in manifest.raw:
         raise mismatch("synthetic", "absent", manifest.raw["synthetic"], "synthetic live observation")
     write_impairment_report(work / "impairment.report.json", verified)
-    present(row, policy["kind"], manifest.raw, work)
+    present(row, policy["kind"], manifest.raw, work, nonrecovery=nonrecovery)
     return manifest.versions
 
 

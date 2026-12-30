@@ -13,6 +13,7 @@ from unittest.mock import patch
 import numpy as np
 
 from adapters.live_slots import live_slot, pool_size
+from adapters.voice_live import StagedRebind
 from grader.audio import RATE, STEP, locate, read_wav, write_wav
 from grader.voice.clock import _clock
 from runner import netns
@@ -127,6 +128,19 @@ class Live(unittest.TestCase):
             self.assertGreater(heard["up"], 0)
 
         self.each("nat-rebind", check)
+
+
+class NativeStagedRebind(StagedRebind):
+    SLOT_POOL = "native"
+    CELLS = tuple(VoiceCell(row, "nat-rebind") for row in ROWS)
+
+    def test_a_bound_socket_stays_on_its_dead_address(self):
+        def check(manifest, backend):
+            self.assertEqual((backend["rebinds"], backend["rebind_detected_ms"], manifest["connects"]), (0, None, 1))
+            self.assertIsNone(manifest["decoder_backend"])
+            self.assertIsNone(manifest["agent"]["encoder_backend"])
+
+        self.judge_each(False, check)
 
 
 if __name__ == "__main__":

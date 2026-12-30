@@ -5,9 +5,11 @@ import sys
 import tomllib
 from pathlib import Path
 
+from grader.voice.recovery import FIRST_EPOCH
 from .. import netns
 from ..common import DEVICE
 from ..netns import now
+from .contract import read_json
 from .matrix import VOICE_ROWS
 
 CALLER = "veth-c"
@@ -88,7 +90,7 @@ def rotate(agent_mac):
     )
     if neighbor["lladdr"] != agent_mac or "PERMANENT" not in neighbor["state"]:
         raise ValueError("failed to restore the agent neighbor after rebind")
-
+    # The outage is only fair to grade if the old address is really gone.
     held = [each["local"] for each in LINKS["up"].ip(f"addr show dev {CALLER}")["addr_info"] if each["family"] == "inet"]
     if held != [netns.REBOUND_IP]:
         raise ValueError(f"the caller holds {held} after rebind")
@@ -112,7 +114,7 @@ def _anchor_time(work, anchor_name, started, offsets):
 
 
 def run(executable, adapter, latency, min_latency, work, control, audio, environments,
-        runner_dir, profile_toml, policy, tts_speed, epoch=3):
+        runner_dir, profile_toml, policy, tts_speed, epoch=3, recovery_timeout_ms=None):
     supervisor, agent_mac = setup()
     profile = tomllib.loads(profile_toml)
     scenario = profile["name"]
@@ -125,6 +127,7 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
         output = work / role
         return [executable, "--adapter", adapter, "--call-mode", mode,
                 "--epoch", str(epoch),
+                *(() if epoch < FIRST_EPOCH else ("--recovery-timeout-ms", str(recovery_timeout_ms))),
                 "--min-latency-ms", str(min_latency), "--max-latency-ms", str(latency),
                 *audio[role], "--output-dir", output, "--control-dir", control, "--tts-speed", str(tts_speed),
                 "--role", role, "--bind-ip", ip, "--impairment-endpoint", endpoint,
@@ -247,8 +250,8 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
         rebind = next(item for item in phase_evidence if item["rebind"])
         report.update(anchor_ms=anchor, rebind_ms=rebind["rebound_ms"] - anchor)
         if epoch >= 4:
-            caller = json.loads((work / "caller/caller.json").read_text())
-            detected = caller.get("rebind_detected_monotonic_ms")
+            caller = read_json(work / "caller/caller.json", "caller manifest")
+            detected = caller["rebind_detected_monotonic_ms"]
             if detected is not None and not netns.on_clock(detected, anchor):
                 raise ValueError("invalid caller disconnect timestamp")
             report.update(rebind_verified=True, rebind_detected_ms=None if detected is None else detected - anchor)

@@ -89,7 +89,7 @@ export function cards(run: Run | VoiceRun, scenario?: string) {
 			} else if ("groups" in run && "codec" in seed) {
 				const config = run.scenarios[key];
 				facts.push(
-					["Audio encoder / decoder", `${seed.encoder} / ${seed.decoder}`],
+					["Audio encoder / decoder", `${seed.encoder} / ${seed.decoder ?? "Never ran"}`],
 					["Audio codec", `${seed.codec.name} · ${seed.codec.bits_per_second} bps`],
 					["Max latency", budget(config.min_latency_ms, config.budget_ms, seed.min_latency_ms, seed.budget_ms)],
 					["Scenario disclosure", config.about],

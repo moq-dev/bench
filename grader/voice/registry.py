@@ -164,6 +164,11 @@ def _kinds(number: int) -> dict[str, str]:
     return kinds
 
 
+def kind_of(number: int, scenario: str | None) -> str | None:
+    """Name the kind of an epoch's scenario, or None for one that it does not list."""
+    return _kinds(number).get(scenario)
+
+
 def _since(entries: dict, schema: int) -> dict:
     return {key: entry for key, entry in entries.items() if entry.get("since_schema", 1) <= schema}
 
@@ -226,7 +231,7 @@ def validate(report: dict, schema: int) -> None:
 
     A scenario that its epoch does not list, such as a scorer's own test, has to have every required value.
     """
-    kind = _kinds(report["epoch"]).get(report.get("scenario"))
+    kind = kind_of(report["epoch"], report.get("scenario"))
     for key, entry in _since({**METRICS, **SCHEMA["fields"]}, schema).items():
         section, *path = key.split(".")
         value = report.get(section)

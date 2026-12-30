@@ -105,8 +105,9 @@ def dependencies(path):
 def entries(command):
     for step in command.split(" && "):
         args = shlex.split(step)
+        # A step may name the staged Voice epoch it rehearses.
         while re.match(r"[A-Z_]+=", args[0]):
-            del args[0]
+            args.pop(0)
         if args[:3] == ["python3", "-m", "unittest"]:
             if "discover" in args:
                 folder = Path(args[args.index("-s") + 1])

@@ -103,7 +103,7 @@ passed to each role. The roles still share the host filesystem.
      no weight toward the media byte floor.
    - WebRTC-UDP roles report a non-empty `signaling` list of
      `{local, remote, monotonic_ms}` live-socket observations (both roles for
-     P2P). Only Epoch 3 requires a post-rebind entry at or after `rebound_ms`
+     P2P). Epoch 3 and recovered Epoch 4 calls require a post-rebind entry at or after `rebound_ms`
      on `nat-rebind`. An Epoch 4 stack may never reconnect.
      Both roles report matching `sdp_features`. Each tuned Chrome endpoint
      provides `red_media` showing redundancy on at least half the media packets,
@@ -112,11 +112,31 @@ passed to each role. The roles still share the host filesystem.
      `first_audio` for every row) carry host `CLOCK_MONOTONIC` timestamps in ms
      (convert browser `performance.now()` first) and must fall within the run.
 5. **NAT rebind.** On `nat-rebind`, the supervisor rotates the caller's veth IP
-   mid-turn. It reads back the assigned address and counts migration only
-   when a bidirectional media flow moves to the new caller IP. Epoch 3
-   requires migration. Epoch 4 can record zero transitions and still preserve
-   the time the caller noticed the loss, in milliseconds after utterance start,
-   or `null` when it did not notice.
+   mid-turn. The runner reads back the assigned address and counts migration
+   only when a bidirectional media flow moves to the new caller IP. The caller
+   finishes its turn before the agent replies.
+   - **Epoch 3** requires a positive live-flow transition count (`rebinds >= 1`),
+     so a stack that never reaches the agent from the new address voids its run.
+     The caller waits for recovery however long it takes.
+   - **Epoch 4** grades the shipped stack's recovery. Adapters do not watch the
+     interface or run reconnect loops. When Pion or Chromium reports an ICE
+     disconnect, the P2P adapter invokes WebRTC's standard ICE restart.
+     The runner passes the policy's
+     `recovery_timeout_ms` as `--recovery-timeout-ms`, counted from the end of the
+     caller's turn. If the turn has not reached the agent by then, the caller gives
+     up, the agent never replies (`tts_handoff_ms: []`), and `downlink.wav` is
+     empty. The grader scores that reply as 0% covered and 100% silent.
+     - `rebinds` may be `0` when the agent never sees the new address. A stack can
+       also move (`rebinds >= 1`) but get there too late.
+     - `caller.json` reports `rebind_detected_monotonic_ms`, when the stack itself
+       noticed the change, or `null`. `backend.json` publishes it as
+       `rebind_detected_ms` from the start of the turn, whether or not the call
+       recovered.
+     - `rebind_verified` and `rebind_ms` hold the kernel's own proof of the change,
+       and every run needs them.
+     - Only what the reply would have shown may be missing: the caller's decoder
+       backend, the agent's encoder backend and `encoded_bytes.down`. An empty reply
+       without this evidence still voids the run.
 
 ## Synthesis and blackouts
 
@@ -276,4 +296,7 @@ at agent hand-off with no device delay (an agent feeds an ASR, not a speaker).
 
 `presentation.json` records both planes, the applied/observed delays, and
 `active_ms` (bounding the resource window from the first turn's origin through
-the last audio sample in either direction).
+the last audio sample in either direction). When the caller hangs up without
+a reply, the resource window ends at the last observed agent hand-off. The
+grader still plays queued speech on the reference clock, which can extend
+past the end of the live call.

@@ -1,7 +1,7 @@
 //! The caller speaks in real time and plays the agent's reply.
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::media::{self, Capture, Negotiated, Speech, TICK, Traffic};
-use crate::{Adapter, Args};
+use crate::{Adapter, Args, OUTAGE_EPOCH, Outcome};
 
 /// How far ahead of playback the reply may arrive, as moq recommends for synthesized speech.
 const LOOKAHEAD: Duration = Duration::from_secs(30);
@@ -61,7 +61,31 @@ fn addresses(interface: &str, like: IpAddr) -> anyhow::Result<Vec<IpAddr>> {
         .collect())
 }
 
+/// What the live session negotiated. Offline, the connection no longer says.
+struct Link {
+    local: SocketAddr,
+    transport: String,
+    version: Option<String>,
+}
+
+impl Link {
+    fn read(connection: &moq_tokio::Connection) -> anyhow::Result<Self> {
+        Ok(Self {
+            local: connection
+                .observed_address()
+                .context("the peer never reported our address")?,
+            transport: connection
+                .transport()
+                .context("no transport")?
+                .as_str()
+                .to_owned(),
+            version: connection.version().map(|version| version.to_string()),
+        })
+    }
+}
+
 /// Stay connected from whichever address the media interface holds, migrating when it changes.
+/// Later epochs dial once and leave the rest to moq.
 async fn connected(
     args: Arc<Args>,
     interface: String,
@@ -69,6 +93,7 @@ async fn connected(
     outgoing: origin::Producer,
     incoming: origin::Producer,
     current: watch::Sender<Option<moq_tokio::Connection>>,
+    link: Arc<OnceLock<Link>>,
 ) -> anyhow::Result<()> {
     let mut bound = args.bind_ip;
     loop {
@@ -82,7 +107,17 @@ async fn connected(
         .await?;
         eprintln!("connected from {:?}", connection.observed_address());
         // The replaced connection is dropped only now, so the broadcasts never go offline between.
-        current.send_replace(Some(connection));
+        current.send_replace(Some(connection.clone()));
+        if args.epoch >= OUTAGE_EPOCH {
+            let status = connection.monitor();
+            let mut seen = status.state();
+            while seen.observed_address.is_none() {
+                seen = status.state_changed(seen.revision).await?;
+            }
+            let _ = link.set(Link::read(&connection)?);
+            // Hold the client. The connection redials on its own.
+            return std::future::pending().await;
+        }
         loop {
             tokio::time::sleep(TICK).await;
             let held = addresses(&interface, bound)?;
@@ -105,10 +140,11 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     let (outgoing, incoming) = (moq_tokio::origin::spawn(), moq_tokio::origin::spawn());
 
     let player = player(&incoming, LOOKAHEAD)?;
-    let played = tokio::spawn(play(player));
+    let mut played = tokio::spawn(play(player));
 
     let mut speech = Speech::publish(&outgoing, "caller")?;
     let (current, mut connection) = watch::channel(None);
+    let link = Arc::new(OnceLock::new());
     let settings = agent_settings(incoming.clone());
     let mut dialing = tokio::spawn(connected(
         args.clone(),
@@ -117,6 +153,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         outgoing,
         incoming,
         current,
+        link.clone(),
     ));
 
     let call = async {
@@ -133,7 +170,20 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                 settings
             }
         };
-        anyhow::Ok((settings, played.await??))
+        let recovery = args
+            .recovery_timeout_ms
+            .filter(|_| args.epoch >= OUTAGE_EPOCH);
+        if let Some(recovery) = recovery {
+            let turn = tokio::time::sleep(Duration::from_millis(recovery));
+            tokio::select! {
+                played = &mut played => return anyhow::Ok((settings, Some(played??))),
+                () = turn => if args.settle(Outcome::Abort)? {
+                    played.abort();
+                    return Ok((settings, None));
+                },
+            }
+        }
+        anyhow::Ok((settings, Some(played.await??)))
     };
     let (settings, played) = tokio::select! {
         call = call => call?,
@@ -142,10 +192,18 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
             Ok(()) => anyhow::anyhow!("stopped dialing"),
         }),
     };
-    let reply = args.signaled("reply").await?["origin_ms"]
+    // A reply that never came has no origin of its own, so an outage counts from the turn's.
+    let started = if played.is_some() {
+        "reply"
+    } else {
+        "utterance"
+    };
+    let reply = args.signaled(started).await?["origin_ms"]
         .as_f64()
         .context("reply origin")?;
-    played.capture.write(
+    let silence = Capture::default();
+    let capture = played.as_ref().map_or(&silence, |played| &played.capture);
+    capture.write(
         &args.output_dir.join("downlink.wav"),
         &args.output_dir.join("downlink_timestamps.json"),
         json!({"origin_ms": reply}),
@@ -157,39 +215,62 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         .await?
         .clone()
         .context("never connected")?;
-    let local = connection
-        .observed_address()
-        .context("the peer never reported our address")?;
+    let live;
+    let link = match link.get() {
+        Some(link) => link,
+        None => {
+            live = Link::read(&connection)?;
+            &live
+        }
+    };
+    // On an outage nothing holds the old address anymore, only the interface that did.
+    let media_interface = match self::interface(link.local.ip()) {
+        Err(_) if played.is_none() => interface,
+        held => held?,
+    };
+    let negotiated = match &played {
+        Some(played) => &played.negotiated,
+        None => &settings.negotiated,
+    };
     let topology = match args.adapter {
         Adapter::MoqNativeDirect => "direct",
         Adapter::MoqNativeRelay => "relay",
     };
-    let manifest = json!({
+    let mut manifest = json!({
         "adapter": args.adapter.name(),
         "mode": "sender",
-        "transport": connection.transport().context("no transport")?.as_str(),
-        "codec": played.negotiated.codec,
-        "negotiated_codec": played.negotiated.codec,
+        "transport": link.transport,
+        "codec": negotiated.codec,
+        "negotiated_codec": negotiated.codec,
         "topology": topology,
-        "sample_rate_hz": played.negotiated.sample_rate,
-        "channels": played.negotiated.channels,
-        "bitrate_bps": played.negotiated.bitrate_bps,
+        "sample_rate_hz": negotiated.sample_rate,
+        "channels": negotiated.channels,
+        "bitrate_bps": negotiated.bitrate_bps,
         "opus_mode": null,
         "min_latency_ms": Value::Null,
-        "max_latency_ms": settings["max_latency_ms"],
+        "max_latency_ms": settings.live["max_latency_ms"],
         "lookahead_ms": LOOKAHEAD.as_millis() as u64,
-        "trimmed_ms": played.stats.trimmed.as_millis() as u64,
-        "skips": played.stats.skips,
+        "trimmed_ms": played.as_ref().map(|played| played.stats.trimmed.as_millis() as u64),
+        "skips": played.as_ref().map(|played| played.stats.skips),
         "encoder_backend": media::encoder_backend()?,
-        "decoder_backend": played.decoder,
+        "decoder_backend": played.as_ref().map(|played| &played.decoder),
         "aec_mode": "none",
-        "hop": {"local": local.to_string(), "remote": args.impairment_endpoint.to_string()},
-        "media_interface": self::interface(local.ip())?,
-        "protocol": connection.version().map(|version| version.to_string()),
+        "hop": {"local": link.local.to_string(), "remote": args.impairment_endpoint.to_string()},
+        "media_interface": media_interface,
+        "protocol": link.version,
         "connects": connection.connects(),
         "encoded_bytes": {"up": traffic.sent()},
         "versions": {"moq": crate::moq_revision()?},
     });
+    if args.epoch >= OUTAGE_EPOCH {
+        // moq's own notice that the session died.
+        manifest["rebind_detected_monotonic_ms"] = connection
+            .monitor()
+            .state()
+            .last_disconnected
+            .map(media::past_ms)
+            .into();
+    }
     args.report(&manifest, &json!({}))
 }
 
@@ -206,13 +287,22 @@ async fn speak(args: &Args, speech: &mut Speech, prompt: &[i16]) -> anyhow::Resu
     speech.finish()
 }
 
-/// The settings the agent reports from its live subscription to our speech.
-async fn agent_settings(incoming: origin::Producer) -> anyhow::Result<Value> {
-    let (broadcast, _) = media::follow(&incoming, "agent").await?;
+/// What the agent announced before anyone spoke.
+struct Settings {
+    /// The settings it reports from its live subscription to our speech.
+    live: Value,
+    negotiated: Negotiated,
+}
+
+async fn agent_settings(incoming: origin::Producer) -> anyhow::Result<Settings> {
+    let (broadcast, catalog) = media::follow(&incoming, "agent").await?;
     let mut track = broadcast.track(media::SESSION)?.subscribe(None).await?;
     let mut group = track.recv_group().await?.context("no agent settings")?;
     let frame = group.read_frame().await?.context("empty agent settings")?;
-    Ok(serde_json::from_slice(&frame.payload)?)
+    Ok(Settings {
+        live: serde_json::from_slice(&frame.payload)?,
+        negotiated: Negotiated::read(&catalog)?,
+    })
 }
 
 /// Follow the agent's reply, playing into PCM that is pulled in real time.

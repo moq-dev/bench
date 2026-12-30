@@ -19,6 +19,10 @@ swept_max_latency_ms = [100, 5000]
 # Kyutai's streaming Pocket TTS reports "~6x real-time on a CPU of MacBook Air M4":
 # https://github.com/kyutai-labs/pocket-tts/blob/796abfa0037a4172e9334566b3cfbf6df8eec240/README.md
 tts_speed = 6
+# How long after the caller's turn ends a stack may take to get it to the agent. A nat-rebind call that is still
+# cut off then is graded as an outage: its reply never came.
+# With the pinned turn, this leaves ~3 s after Chromium's measured ICE restart (moq-dev/bench#312).
+recovery_timeout_ms = 8000
 # Each seed, in order, starts its dropouts this much later or earlier than the scenario says. Otherwise every seed
 # meets TCP's 200 ms retransmission timer at the same point of its backoff, and their spread says nothing.
 # A scenario may hold its own list.

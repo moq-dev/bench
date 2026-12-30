@@ -1,5 +1,5 @@
 // Drive the caller's Chromium and place what it reports on the host's clock.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { calibrate, open, openRoom, publish } from "../chromium/driver.mjs";
 
@@ -13,6 +13,16 @@ const { page, close, call, dials, version } = await open({
 });
 try {
 	const { rtt, toHost } = await calibrate(page);
+	// Settle that nobody answers, unless the agent already does. It settles the same link.
+	await page.exposeFunction("giveUp", () => {
+		try {
+			symlinkSync("abort", join(config.control, "turn"));
+			return true;
+		} catch (error) {
+			if (error.code === "EEXIST") return false;
+			throw error;
+		}
+	});
 	let roomCapture;
 	if (room) await page.exposeFunction("stopRoom", async () => {
 		roomCapture = await room.command("stop");
@@ -47,6 +57,7 @@ try {
 		origin: toHost(result.origin),
 		dialed: toHost(result.dialed),
 		sessions: result.sessions.map(toHost),
+		interrupted: result.interrupted === undefined ? null : toHost(result.interrupted),
 		speaker: { marks: speaker.marks.map(({ sample, at }) => ({ sample, at: toHost(at) })), rate: speaker.rate },
 		clock_error_ms: rtt / 2,
 		remote: dials.remote,
