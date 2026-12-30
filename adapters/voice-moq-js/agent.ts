@@ -85,8 +85,11 @@ new Json.Snapshot.Producer<Catalog.Root>({ track: catalog, deltas: false }).upda
 );
 route.announce();
 
+let local: string;
 if (config.listen) {
 	const server = Server.bind(config.listen, readFileSync(config.cert), readFileSync(config.key));
+	const { host, port } = server.localAddress;
+	local = host + ":" + port;
 	void (async () => {
 		for (;;) {
 			const request = await server.accept();
@@ -101,6 +104,7 @@ if (config.listen) {
 		}
 	})();
 } else {
+	local = new URL(config.connect).host;
 	observe(
 		await Moq.Connection.connect({
 			url: new URL(config.connect),
@@ -111,7 +115,7 @@ if (config.listen) {
 		}),
 	);
 }
-console.log("listening");
+console.log("listening " + local);
 
 /** Start the scripted reply and yield each chunk once the synthesizer hands it over. */
 function synthesize() {

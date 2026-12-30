@@ -22,7 +22,7 @@ Decided 2026-12-29 (maintainer, `/quest-plan`):
   with strict media-only byte-floor accounting (rejected: single-flow `tbf`
   narrowband self-bloat only; adding AQM/`fq_codel` now).
 - ✅ Preserve the A/V Epoch 1 pre-launch freeze by gating `runner/netns.py`
-  cross-traffic changes behind `/quest/m4/runner-owned-netns-anti-bypass.md`
+  cross-traffic changes behind PR `#320`
   (originally gated on the A/V Epoch 1 launch, now published).
 
 Implementation steps:
@@ -39,8 +39,7 @@ Implementation steps:
     host's `ip_local_port_range` in `check_support()`) and bind the runner's
     TCP sink on `PEER_IP:19231` (uplink) or `IMPAIRED_IP:19231` (downlink)
     before launching adapters so no adapter can bind that port.
-  - Integrate with the runner-owned veth flow observer from
-    [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md):
+  - Integrate with the runner-owned veth flow observer in `runner/netns.py` and
     account only the runner's own cross-traffic TCP 5-tuple(s) on port `19231`
     as cross-traffic, make the runner's TCP sink accept only connections from
     the runner's own sender socket(s), and fail closed if any adapter socket
@@ -117,10 +116,6 @@ Implementation steps:
     - Existing non-cross-traffic A/V and Voice profiles (including Voice
       `nat-rebind`) keep identical addresses, behavior, and counter semantics.
   - Run `just check` and `just ci`.
-
-## Required
-
-- [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - provides the runner-owned veth flow observer and preserves the A/V Epoch 1 freeze
 
 ## Hosts
 
