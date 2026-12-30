@@ -147,6 +147,11 @@ def setup(namespace, near, far):
             mount -t tmpfs tmpfs /run
             mkdir -p /run/netns
         fi
+        # All endpoints are numeric. With /run private, a dangling resolv.conf
+        # would make libc send DNS to a nonexistent resolver on loopback.
+        echo 'hosts: files' > /run/netns/nsswitch.conf
+        mount --bind /run/netns/nsswitch.conf /etc/nsswitch.conf
+        rm /run/netns/nsswitch.conf
         mount -t sysfs sysfs /sys
         ip netns add "$1"
         ip link add "$2" type veth peer name "$3" netns "$1"

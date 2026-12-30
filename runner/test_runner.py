@@ -1591,6 +1591,12 @@ with open("/proc/thread-self/ns/net") as here, open("/run/netns/peer") as there:
     os.setns(here.fileno(), os.CLONE_NEWNET)
 caller, loopback = udp(netns.IMPAIRED_IP), udp("127.0.0.1")
 with observer.observe():
+    try:
+        socket.getaddrinfo("no-resolver.invalid", 443)
+    except socket.gaierror:
+        pass  # A lookup must fail locally without sending a loopback DNS packet.
+    else:
+        raise AssertionError("unexpected DNS resolution")
     exchange(relay, relay)
     exchange(caller, peer)
 rows = [observer.evidence(), [caller.getsockname(), peer.getsockname()]]
