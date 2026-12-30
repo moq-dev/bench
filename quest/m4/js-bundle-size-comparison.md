@@ -14,8 +14,8 @@ Decided 2026-12-27 (maintainer, `/quest-import` for
 [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228)):
 
 - ✅ Include the optional consumer JS bundle-size comparison as a separate
-  independent `[S]` quest in `quest/m4/` (gated on
-  `/quest/m1/site-and-schedule.md` to respect the pre-launch site freeze),
+  independent `[S]` quest in `quest/m4/` (gated on the A/V Epoch 1 launch, now
+  published, to respect the pre-launch site freeze),
   measuring raw/gzip/Brotli sizes with `esbuild` over Nix-pinned inputs
   (`@moq/net`, `@moq/watch`, `@moq/publish`, `hls.js`, `livekit-client`),
   explicitly disclosing lazy-loaded chunks (e.g. `@moq/libav`), and rendering

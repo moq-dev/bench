@@ -17,7 +17,7 @@ immutable Epoch 1 runs.
 Decided 2026-12-29 (maintainer, `/quest-plan`):
 
 - ✅ Preserve the A/V Epoch 1 pre-launch freeze by gating the Epoch 2 `moq` pin
-  bump on `/quest/m1/site-and-schedule.md` rather than changing `flake.lock`
+  bump on the A/V Epoch 1 launch (now published) rather than changing `flake.lock`
   before first A/V publication (rejected: reopen Epoch 1 before launching).
 - ✅ Keep the `flake.lock` pin bump in its own `[S]` quest so upstream API
   drift between `df49b28cc` and newer `moq-dev/moq` `main` is isolated and

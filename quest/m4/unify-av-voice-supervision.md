@@ -19,8 +19,8 @@ parallel-unblocking audit):
   [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md)
   so Epoch 2 TCP playback plumbing (`/quest/m4/epoch-2-tcp-playback-plumbing.md`)
   waits only on the narrow runner-owned TCP/UDP socket anti-bypass contract,
-  while supervision deduplication runs independently in parallel once
-  `/quest/m1/site-and-schedule.md` lands (rejected: keep supervision cleanup on
+  while supervision deduplication runs independently in parallel after the A/V
+  Epoch 1 launch (now published) (rejected: keep supervision cleanup on
   the critical path blocking Epoch 2 playback arms).
 
 Implementation steps:

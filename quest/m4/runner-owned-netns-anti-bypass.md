@@ -13,7 +13,8 @@ Decided 2026-12-28 (maintainer, `/quest-plan` in PR `#258`; narrowed during
 `/quest-plan` parallel-unblocking audit):
 
 - ✅ Move network-layer anti-bypass observation into `runner/netns.py` (gated
-  on `/quest/m1/site-and-schedule.md` to preserve the A/V Epoch 1 freeze) and
+  on the A/V Epoch 1 launch, now published, to preserve the A/V Epoch 1 freeze)
+  and
   update `/quest/m4/epoch-2-tcp-playback-plumbing.md` to reuse it for TCP
   instead of adding `/proc/net/tcp` parsing to `adapters/chromium/driver.mjs`
   (rejected: keep adapter-side `/proc/net/{udp,tcp}` and `AF_PACKET` sniffers).

@@ -15,8 +15,8 @@ steady-state/drain windows.
 Decided 2026-12-27 (maintainer, `/quest-import` for
 [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228)):
 
-- ✅ Plan `#228` now as blocked Epoch 2 quests under `quest/m4/` gated on
-  `/quest/m1/site-and-schedule.md` so Epoch 1 profiles, schemas, and the
+- ✅ Plan `#228` now as Epoch 2 quests under `quest/m4/` gated on the A/V
+  Epoch 1 launch (now published) so Epoch 1 profiles, schemas, and the
   pre-launch site remain frozen until first publication (rejected: leave
   unplanned until post-launch; brainstorm Epoch 2 first; drop `#228`).
 - ✅ Split `#228` into independently landable `[S]`/`[M]` quests under
