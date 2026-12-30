@@ -1,6 +1,7 @@
 """The live echo loop must reproduce the echo the grader scores against."""
 
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -8,6 +9,7 @@ from adapters.chromium.room import STEP, Room, impulse
 from grader.stamp import pilot
 from grader.voice.rir import convolve_rir, synthesize_echo
 from runner.voice.inputs import echo_gain
+from runner.voice.matrix import POLICY
 
 
 class Echo(unittest.TestCase):
@@ -19,7 +21,7 @@ class Echo(unittest.TestCase):
 
     def gain(self, near, enr):
         """Return the gain from the clips as they are pinned, with their stamp."""
-        return echo_gain(near + pilot(len(near)), self.reply + pilot(len(self.reply)), self.rir, 80, enr)
+        return echo_gain(near + pilot(len(near), POLICY), self.reply + pilot(len(self.reply), POLICY), self.rir, 80, enr)
 
     def test_streamed_echo_matches_grader(self):
         for enr in (0, -6):
@@ -33,7 +35,10 @@ class Echo(unittest.TestCase):
         # The caller's turn may be shorter than the reply that it interrupts.
         near = self.near[:12_000]
         room = convolve_rir(self.reply, self.rir, 80)[:len(self.reply)]
-        np.testing.assert_allclose(room * self.gain(near, 6), synthesize_echo(self.reply, self.rir, 80, self.near, 6))
+        expected = synthesize_echo(self.reply, self.rir, 80, self.near, 6)
+        for chip in (8, 9):
+            with self.subTest(chip=chip), patch.dict(POLICY, pilot_chip_samples=chip):
+                np.testing.assert_allclose(room * self.gain(near, 6), expected)
 
 
 if __name__ == "__main__":
