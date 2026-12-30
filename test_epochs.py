@@ -25,7 +25,7 @@ class Epochs(unittest.TestCase):
         for name, digest in LOCK.items():
             with self.subTest(path=name):
                 verify_digest(ROOT / name, digest)
-        # A staged epoch can still change, and one that was never published has nothing to protect.
+        # A staged epoch can still change.
         voices = [epoch for number, epoch in registry.EPOCHS.items() if number <= registry.ACTIVE and epoch.published]
         for epoch in voices:
             registry.policy(epoch)  # Checks both the epoch and its schema against epochs.toml.

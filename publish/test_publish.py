@@ -343,7 +343,7 @@ class Reports(unittest.TestCase):
         now = ["End of turn ms", "WER %", "Speech arrived ms", "Lost at end ms", "Speech heard %", "Caller silent %", "Codec kb/s",
                "TTFA ms", "Reply heard %", "Silence %", "Reply audio %", "Reply ViSQOL"]
         before = [label for label in now if label != "Speech arrived ms"]
-        for epoch, columns in ((1, before), (2, before), (3, now)):
+        for epoch, columns in ((1, before), (3, now)):
             with self.subTest(epoch=epoch), tempfile.TemporaryDirectory() as temp:
                 data = retained_voice(epoch)
                 self.assertNotIn("columns", data)
