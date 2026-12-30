@@ -52,7 +52,7 @@ test("the Voice matrix drops cellular scenarios and blackouts cover both directi
 
 test("a Voice card names an idle decoder on an unanswered call", () => {
 	const local = structuredClone(run);
-	const { adapter, scenario } = measured.find(({ scenario }) => scenario === "nat-rebind")!;
+	const [{ adapter, scenario }] = measured.filter(({ scenario }) => scenario === "nat-rebind");
 	const cell = local.cells[`${adapter}/${scenario}/sender`];
 	if (cell.status !== "ok") throw Error("missing call");
 	const seed = cell.seeds[local.seeds[0]];
