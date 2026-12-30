@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .. import netns
 from ..netns import mismatch
-from .matrix import impairment_steps, scenario_policy
+from .matrix import VOICE_EPOCH, impairment_steps, scenario_policy
 
 
 @dataclass(frozen=True)
@@ -171,8 +171,9 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     if 2 * impaired < encoded_bytes:
         raise mismatch(f"{direction}.bytes", f">= {encoded_bytes / 2}", impaired, "impaired netem byte floor failed")
     rebinds = report.get("rebinds", 0)
-    if type(rebinds) is not int or rebinds < 0 or (require_rebind and rebinds < 1):
-        raise mismatch("rebinds", f">= {int(require_rebind)}", rebinds, "missing live rebind transition")
+    minimum = int(require_rebind and VOICE_EPOCH < 4)
+    if type(rebinds) is not int or rebinds < minimum:
+        raise mismatch("rebinds", f">= {minimum}", rebinds, "missing live rebind transition")
     share = unsent_share(report.get("blackout"), encoded_bytes) if require_live_reply else None
     return ImpairmentReport(backend, profile, seed, direction, encoded_bytes, impaired, True, rebinds, report, share)
 

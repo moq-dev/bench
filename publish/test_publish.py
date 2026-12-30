@@ -989,6 +989,18 @@ class Video(Cases, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "field=synthetic"):
             av_runner.recheck(path, self.impaired, 2)
 
+    def test_selected_flow_must_carry_the_clip(self):
+        self.reject_seed(self.impaired, "impairment.report.json",
+                         lambda report: report["flows"][0].update(up=1, down=1), "media bypassed the selected flow")
+
+    def test_published_moq_route_is_the_verified_hop(self):
+        cell = next(cell for cell in self.cells if cell.adapter == "moq-native-relay")
+        root = self.copy()
+        path = root / cell.path / "1/adapter.json"
+        self.rewrite(path, lambda data: data.update(ice_pair=dict(local="127.0.0.1:1", remote="127.0.0.1:2")))
+        _, measured = run.capture(root, cell, 1)
+        self.assertEqual(measured["hop"], json.loads(path.read_text())["hop"])
+
     def test_catalog_covers_the_matrix(self):
         self.assertEqual(list(run.CATALOG["metrics"]), sorted(run.KEYS, key=list(run.CATALOG["metrics"]).index))
         self.assertEqual(set(run.CATALOG["metrics"]), set(run.KEYS))
@@ -1165,6 +1177,7 @@ class Video(Cases, unittest.TestCase):
 
         return {
             "voided: media bypassed the link": ("bypassed", self.edit(cell / "adapter.json", bypassed)),
+            "voided: wrong media socket": ("stack and kernel disagree", self.edit(cell / "impairment.report.json", lambda value: value["flows"][0].update(local="10.231.0.1:40001"))),
             "voided: fallback transport": ("expected transport", self.edit(cell / "adapter.json", lambda value: value.update(transport="websocket"))),
             "voided: wrong seed": ("wrong impairment", self.edit(cell / "impairment.report.json", lambda value: value.update(seed=1))),
             "voided: wrong presentation": ("wrong plane", self.edit(cell / "presentation.json", lambda value: value.update(plane="decoder"))),
@@ -1191,6 +1204,10 @@ class Voice(Cases, unittest.TestCase):
     cells = [cell for cell in voice.matrix() if cell.profile == "clean" and cell.adapter in ("ws-pcm16", "ws-opus", "webrtc-chrome-default", "moq-js-relay")
              or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", "tts-blackout-500")]
     impaired = next(cell for cell in cells if cell.profile == "blackout-1500-mid" and cell.adapter == "moq-js-direct")
+
+    def test_selected_flow_must_carry_the_call(self):
+        self.reject_seed(self.impaired, "backend.json",
+                         lambda report: report["flows"][0].update(up=1, down=1), "byte floor failed for selected Voice flows")
 
     def test_device_pacing_wire_and_timeline_evidence(self):
         native = next(cell for cell in self.cells if cell.adapter == "ws-opus")
@@ -1376,9 +1393,16 @@ class Voice(Cases, unittest.TestCase):
             return lambda root: self.rewrite(root / path, change)
 
         rebind = next(cell for cell in self.cells if cell.profile == "nat-rebind").path / "2"
+        tcp = next(cell for cell in self.cells if cell.adapter == "ws-opus").path / "2/adapter.json"
         reply = next(cell for cell in self.cells if cell.profile == "tts-blackout-500").path / "2"
         return {
             "voided: speech bypassed the link": ("byte floor", edit(cell / "adapter.json", lambda value: value["encoded_bytes"].update(up=3_000_000))),
+            "voided: wrong protocol": ("wrong media protocol", edit(cell / "backend.json", lambda value: value["flows"][0].update(protocol="tcp"))),
+            "voided: wrong TCP connection": ("WebSocket history", edit(tcp, lambda value: value["connections"][0].update(local="10.231.0.1:40001"))),
+            "voided: wrong caller TCP port": ("caller.tcp", edit(tcp, lambda value: value["tcp"].update(local="10.231.0.1:40001"))),
+            "voided: wrong agent TCP port": ("agent.tcp", edit(tcp, lambda value: value["agent"]["tcp"].update(remote="10.231.0.1:40001"))),
+            "voided: decoy socket": ("selected Voice flows", edit(cell / "backend.json", lambda value: value["flows"][0].update(up=1))),
+            "voided: no rotation": ("address rotation", edit(rebind / "backend.json", lambda value: value["phase_evidence"][0].update(addresses=["10.231.0.1"]))),
             "voided: fallback transport": ("expected runtime transport", edit(cell / "adapter.json", lambda value: value.update(transport="websocket"))),
             "voided: missing agent": ("field=agent", edit(cell / "adapter.json", lambda value: value.pop("agent"))),
             "voided: fell back": ("fallback", edit(cell / "adapter.json", lambda value: value.update(fallback=True))),

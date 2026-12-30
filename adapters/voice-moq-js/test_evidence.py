@@ -1,13 +1,6 @@
-import socket
-import struct
 import unittest
 
-from evidence import FRAME, playout, receipt_lag, source, udp_sockets
-
-
-def packet(sender, port, protocol=socket.IPPROTO_UDP, options=b""):
-    header = bytes([0x40 | (5 + len(options) // 4)]) + bytes(8) + bytes([protocol]) + bytes(2)
-    return header + socket.inet_aton(sender) + bytes(4) + options + struct.pack("!HHHH", 40000, port, 8, 0)
+from evidence import FRAME, playout, receipt_lag
 
 
 class Playout(unittest.TestCase):
@@ -30,20 +23,6 @@ class ReceiptLag(unittest.TestCase):
         # A second of silence between the packets was never sent.
         self.assertEqual(receipt_lag([1030, 1050, 2070], [0, 20_000, 1_040_000]), 0)
         self.assertEqual(receipt_lag([1030, 1050, 2570], [0, 20_000, 1_040_000]), 500)
-
-
-class Sockets(unittest.TestCase):
-    def test_proc_table(self):
-        table = ("  sl  local_address rem_address   st\n"
-                 "  1: 0100E70A:9C40 0200E70A:1F90 01 00000000:00000000\n")
-        self.assertEqual(list(udp_sockets(table)), [("10.231.0.1:40000", "10.231.0.2:8080")])
-
-    def test_only_media_packets_name_a_peer(self):
-        self.assertEqual(source(packet("10.231.0.3", 443), 443), "10.231.0.3:40000")
-        self.assertEqual(source(packet("10.231.0.3", 443, options=bytes(8)), 443), "10.231.0.3:40000")
-        self.assertIsNone(source(packet("10.231.0.3", 80), 443))
-        self.assertIsNone(source(packet("10.231.0.3", 443, socket.IPPROTO_TCP), 443))
-        self.assertIsNone(source(packet("10.231.0.3", 443)[:22], 443))
 
 
 if __name__ == "__main__":

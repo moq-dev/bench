@@ -102,7 +102,7 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int,
     report = read_json(work / "backend.json", "Voice backend report")
     if report["backend"] != "linux-netem":
         raise mismatch("backend", "linux-netem", report.get("backend"), "unexpected Voice impairment backend")
-    metadata = merge_roles(work, report["target"])
+    metadata = merge_roles(work, report)
     verify_synthesis(work / "agent", transport=row.transport, reply_ms=reply_ms, speed=TTS_SPEED)
     metadata.update(scenario=cell.profile, scenario_kind=policy["kind"],
                     uplink_asset_id=POLICY["uplink_asset_id"], downlink_asset_id=POLICY["downlink_asset_id"])

@@ -12,7 +12,7 @@ from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUITE, validate
 from .. import common as evidence
-from .contract import VoiceManifest, read_json, rebound_ms, verify_adapter, verify_handoffs
+from .contract import VoiceManifest, read_json, rebound_ms, verify_adapter, verify_flows, verify_handoffs
 from .impairment import ImpairmentReport, verify_impairment, verify_wire_series
 from .matrix import (POLICY, TTS_SPEED, VOICE_DEFAULT_LATENCY_MS, VOICE_DEFAULT_MIN_LATENCY_MS, VOICE_ROWS,
                      VOICE_SEEDS, VoiceCell, gated, latency_budget, min_latency_budget, scenario_policy, voice_matrix)
@@ -79,6 +79,7 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
         profile=cell.profile, seed=seed, require_rebind=rebind,
         require_live_reply=policy["kind"] == "downlink-blackout")
+    verify_flows(manifest, report, VOICE_ROWS[cell.adapter], policy)
     return manifest, verified
 
 
