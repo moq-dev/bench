@@ -1724,7 +1724,7 @@ class Launch(Folder):
         (evidence / "profile.toml").touch()
         command = [sys.executable, "-c", "import os; os._exit(7)"]
         with self.assertRaises(subprocess.CalledProcessError) as failure:
-            supervisor.launch(command, source, evidence, 0, config={})
+            supervisor.launch(command, source, evidence, 0, config={"payload": "x" * 131072})
         self.assertEqual(failure.exception.returncode, 7)
 
     def test_capture_outputs_reject_symlinks(self):
@@ -1741,7 +1741,9 @@ class Launch(Folder):
         work.mkdir()
 
         def failed(*args, **kwargs):
-            Path(kwargs["config"]["work"], "evidence").mkdir()
+            evidence = Path(kwargs["config"]["work"], "evidence")
+            evidence.mkdir()
+            (evidence / "adapter.log").write_text("adapter started")
             raise RuntimeError("adapter primary error")
 
         cell = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
