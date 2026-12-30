@@ -387,6 +387,8 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms, corpus, 
     steps = _active_steps(active)
     matched = [value for value in latency if value is not None]
     silence, underruns = _interruptions(steps, capture, clock, latency)
+    # ViSQOL keeps the stamped pilot on both sides. Fitting it out here would
+    # make a low-bitrate Opus capture look better than time-stretched speech.
     # The speaker carries the same pilot in AEC and ordinary replies. Fitting
     # gain here would subtract voiced speech that correlates with the pilot.
     clean = audio.cancel_matches(capture, stamped, matches, corpus)

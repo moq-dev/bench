@@ -1,5 +1,6 @@
 """Offline deterministic tests for the voice epoch-1 contract and corpus fixture."""
 
+import itertools
 import json
 import math
 import os
@@ -10,7 +11,9 @@ import sys
 import tempfile
 import unittest
 import wave
+from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
+from itertools import product, repeat
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -23,16 +26,30 @@ from .voice import align, calibrate, clock as voice_clock, model, registry, scor
 from .voice.full_band import locate as full_band_locate
 from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
+from .voice import normalize as normalizer
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
 from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, to_caller_ms, word_error_rate
 from .voice.clock import _alignment, _clock, agent_clock, manifests, playout_floor
 
 
+def offline():
+    patches = (patch.object(perceptual, "score_dnsmos", return_value=dict.fromkeys(perceptual.DNSMOS)),
+               patch.object(perceptual, "score_aecmos", return_value=dict(aecmos_echo=3.5, aecmos_deg=4.1)))
+    for item in patches:
+        item.start()
+    return patches
+
+
+def workers():
+    return ProcessPoolExecutor(min(4, os.cpu_count() or 1), initializer=offline)
+
+
 def setUpModule():
-    # The corpus verifier runs both real models. Keep the synthetic suite offline.
-    unittest.enterModuleContext(patch.object(perceptual, "score_dnsmos", return_value=dict.fromkeys(perceptual.DNSMOS)))
-    unittest.enterModuleContext(patch.object(perceptual, "score_aecmos", return_value=dict(aecmos_echo=3.5, aecmos_deg=4.1)))
+    global POOL
+    for item in offline():
+        unittest.addModuleCleanup(item.stop)
+    POOL = unittest.enterModuleContext(workers())
 
 
 def score_uplink(reference, capture, asset, *, timestamps=None, **options):
@@ -211,6 +228,13 @@ class Registry(unittest.TestCase):
             shown = {column["key"] for column in registry.columns(21) if chart in column.get("chart", [])}
             self.assertLessEqual({"downlink.added_delay_ms", *registry.METRICS["downlink.added_delay_ms"]["with"]}, shown)
 
+    def test_epoch_locked_aec_parameters(self):
+        self.assertEqual(registry.EPOCHS[3].schema_version, 20)
+        for number, lead, enr in ((3, 1000, 0), (4, 1000, 0)):
+            with self.subTest(epoch=number):
+                aec = registry.policy(registry.EPOCHS[number])["scenarios"]["aec"]
+                self.assertEqual((aec["far_lead_ms"], aec["enr_db"]), (lead, enr))
+
     def test_added_delay_is_null_only_with_ttfa(self):
         down = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(schema_version=21, epoch=4, scenario="tts-blackout-500-mid")
@@ -296,6 +320,15 @@ class VoiceGolden(unittest.TestCase):
 
     def test_spoken_normalization_context_and_negatives(self):
         self.assertEqual(normalize("August 15, 1882"), normalize("August fifteenth eighteen eighty two"))
+        abbreviations = (("Jan", "January"), ("Feb.", "February"), ("Mar", "March"), ("Apr.", "April"),
+                         ("May", "May"), ("Jun", "June"), ("Jul.", "July"), ("Aug", "August"),
+                         ("Sep.", "September"), ("Oct.", "October"), ("Nov.", "November"), ("Dec.", "December"))
+        for version, (abbreviation, full) in itertools.product((1, 2), abbreviations):
+            with self.subTest(version=version, abbreviation=abbreviation), patch.object(normalizer, "TEXT_NORMALIZER_VERSION", version):
+                expected = normalize(f"{full} 14") if version >= 2 or abbreviation.casefold() == "may" else [abbreviation.casefold().rstrip("."), "fourteen"]
+                self.assertEqual(normalize(f"{abbreviation} 14"), expected)
+                self.assertEqual(normalize("may be a modal verb"), ["may", "be", "a", "modal", "verb"])
+                self.assertEqual(normalize("Mar is a name"), ["mar", "is", "a", "name"])
         self.assertEqual(normalize("fourth 21st 1905 2026"), ["fourth", "twenty", "first", "nineteen", "oh", "five", "twenty", "twenty", "six"])
         self.assertEqual(normalize("15 weeks 1,882 Pearl St. St. Paul's"), ["fifteen", "weeks", "one", "thousand", "eight", "hundred", "eighty", "two", "pearl", "street", "saint", "paul's"])
         for raw, spoken in (
@@ -973,6 +1006,24 @@ class VoiceTracking(unittest.TestCase):
                 for count, step in enumerate(spoken, 1):
                     self.assertAlmostEqual(latency[step + 1], count * ms, delta=0.2)
 
+    def test_epoch_four_opus_pilot_round_trip_has_no_buzz(self):
+        speech, _ = spoken(1)
+        corpus = {"pilot_chip_samples": 9, "pilot_seed": 1, "pilot_amplitude": 400, "pilot_chip_rate_hz": 48000 / 9}
+        stamped = np.clip(speech.astype(np.int32) + audio.pilot(len(speech), corpus), -32768, 32767).astype(np.int16)
+        capture = calibrate.opus(stamped, 48)
+        matches, _ = _alignment(stamped, capture, np.arange(len(capture)) / 48, corpus)
+        self.assertEqual(perceptual.artifacts(audio.cancel_matches(capture, stamped, matches, corpus)), (0, 0.0))
+
+    def test_exact_wait_breaks_a_step_from_epoch_four(self):
+        pcm = fixture(audio.BLOCK)
+        blocks = [dict(sample=0, capture_ms=21), dict(sample=240, capture_ms=28)]
+        clock, _ = voice_clock._handoffs(dict(origin_ms=0, audio=blocks), len(pcm))
+        for epoch in (1, 2, 3, 4):
+            with self.subTest(epoch=epoch), voice_epoch(epoch):
+                matches, latency = voice_clock._alignment(pcm, pcm, clock, VOICE_PILOT)
+                self.assertEqual(latency, [21 if epoch < 4 else None] + [23] * 9)
+                self.assertEqual(full_band_locate(pcm, pcm, clock, round_wait=epoch >= 4), matches)
+
     def test_stall_loses_the_step_it_interrupts(self):
         step = int(np.flatnonzero(self.steps)[60])
         for ms in (2.1, 10, 500):
@@ -1566,6 +1617,19 @@ class VoiceCalibration(CorpusFixture):
         # A scorer that credits audio it never received must be caught.
         with patch.object(calibrate, "score_uplink", lambda reference, _, asset, **options: score_uplink(reference, reference, asset, **options)):
             self.assertEqual(len(calibrate.pilot_checks(raw, stamped, assets)[1]), 2 * len(names))
+
+    def test_rejection_checks_need_every_degraded_reply_below_the_floor(self):
+        scores = {"opus-16": 4.4, "voip-16": 4.5, "telephone": None}
+        degraded = {name: lambda samples, name=name: np.array([name]) for name in scores}
+        def scored(reference, capture, *_, **__):
+            return dict(visqol_mos=scores[str(capture[0])], speech_coverage_pct=99), {}
+        stamped = dict.fromkeys(calibrate.REPLIES)
+        with patch.object(calibrate, "REJECTED", degraded), patch.object(calibrate, "score_downlink", scored), \
+                patch.dict(calibrate.POLICY, min_visqol_mos=4.5):
+            rows, failures = calibrate.rejection_checks(stamped, stamped)
+        self.assertEqual(len(rows), 6)
+        self.assertEqual([failure.split(" ViSQOL")[0] for failure in failures],
+                         [f"{name}: {condition}" for name in calibrate.REPLIES for condition in ("voip-16", "telephone")])
 
     def test_verification_detects_failures(self):
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)

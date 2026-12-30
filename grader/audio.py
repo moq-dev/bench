@@ -45,6 +45,8 @@ def write_wav(path: Path, samples: np.ndarray):
 def unbroken(clock, position, *, round_wait: bool = False):
     """Return whether the 10 ms step at each position plays without a stall. Both suites use this rule."""
     wait = clock[position + STEP - 1] - clock[position] - (STEP - 1) * 1000 / RATE
+    # A/V Epoch 1 and Voice Epochs 1–3 compared the raw float. New epochs
+    # use the same nanosecond precision as materialize_playout.
     if round_wait:
         wait = np.round(wait, 6)
     return wait < MAX_WAIT_MS
@@ -68,18 +70,9 @@ def pilot(samples, corpus):
     if seed < 0 or not 0 < amplitude <= 32767:
         raise ValueError("unsupported pilot configuration")
     chip_value, rate = corpus.get("pilot_chip_samples"), corpus.get("pilot_chip_rate_hz")
-    if chip_value is None and rate is None:
-        raise ValueError("missing pilot chip configuration")
-    if chip_value is not None:
-        if type(chip_value) is not int or chip_value <= 0 or (math.gcd(chip_value, 128) != 1 and chip_value != 8):
-            raise ValueError("invalid pilot chip length")
-        chip = chip_value
-    else:
-        if type(rate) not in (int, float) or not math.isfinite(rate) or rate <= 0:
-            raise ValueError("invalid pilot chip rate")
-        chip = round(RATE / rate)
-        if chip <= 0 or not math.isclose(RATE / chip, rate, rel_tol=0, abs_tol=1e-9):
-            raise ValueError("unsupported pilot chip rate")
+    if type(chip_value) is not int or chip_value <= 0 or (math.gcd(chip_value, 128) != 1 and chip_value != 8):
+        raise ValueError("missing or invalid pilot chip configuration")
+    chip = chip_value
     if rate is not None and (type(rate) not in (int, float) or not math.isfinite(rate) or rate <= 0
                                or not math.isclose(RATE / chip, rate, rel_tol=0, abs_tol=1e-9)):
         raise ValueError("pilot chip length and rate disagree")

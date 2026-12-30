@@ -17,10 +17,11 @@ class Echo(unittest.TestCase):
         self.near[12_000:] = 0
         self.rir = np.rint(noise.normal(0, 4000, 7001) * np.exp(-np.arange(7001) / 900)).astype("<i2")
 
-    def gain(self, near, enr):
+    def gain(self, near, enr, chip=None):
         """Return the gain from the clips as they are pinned, with their stamp."""
-        stamped = [clip + pilot(len(clip), VOICE_PILOT) for clip in (near, self.reply)]
-        return echo_gain(*stamped, self.rir, 80, enr, VOICE_PILOT)
+        corpus = VOICE_PILOT if chip is None else {**VOICE_PILOT, "pilot_chip_samples": chip, "pilot_chip_rate_hz": 48_000 / chip}
+        stamped = [clip + pilot(len(clip), corpus) for clip in (near, self.reply)]
+        return echo_gain(*stamped, self.rir, 80, enr, corpus)
 
     def test_streamed_echo_matches_grader(self):
         for enr in (0, -6):
@@ -34,7 +35,9 @@ class Echo(unittest.TestCase):
         # The caller's turn may be shorter than the reply that it interrupts.
         near = self.near[:12_000]
         room = convolve_rir(self.reply, self.rir, 80)[:len(self.reply)]
-        np.testing.assert_allclose(room * self.gain(near, 6), synthesize_echo(self.reply, self.rir, 80, self.near, 6))
+        for chip in (8, 9):
+            with self.subTest(chip=chip):
+                np.testing.assert_allclose(room * self.gain(near, 6, chip), synthesize_echo(self.reply, self.rir, 80, self.near, 6))
 
 
 if __name__ == "__main__":

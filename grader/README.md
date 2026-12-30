@@ -280,7 +280,8 @@ the whole batch before publishing.
 `grader/stamp --voice` fetches the manifest and audio pinned in [stamp.py](stamp.py). Published
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`.
 `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects a fixture stamped from another manifest.
-The stamped `corpus.json` must specify the pilot seed, amplitude and chip rate for the epoch.
+The stamped `corpus.json` must specify `pilot_seed`, `pilot_amplitude`,
+`pilot_chip_samples` and `pilot_chip_rate_hz` for the epoch.
 
 Each capture needs `audio.wav`, `timestamps.json`, `downlink.wav`, `downlink_timestamps.json`
 and `metadata.json`. Metadata names the `scenario`, `uplink_asset_id`, `downlink_asset_id`

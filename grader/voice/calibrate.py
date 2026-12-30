@@ -459,6 +459,9 @@ def captures(stamped, rooms, corpus):
         return samples
 
     caller, reply = "caller-turn-03", "downlink-reply-01"
+    corpus_assets = {asset["id"]: asset for asset in corpus["assets"]}
+    if not isinstance(corpus_assets.get(caller, {}).get("word_timestamps_ms"), list):
+        raise ValueError(f"nat-rebind calibration asset lacks word_timestamps_ms: {caller}")
     mic, speaker = stamped[caller], stamped[reply]
     rebind = dict(scenario="nat-rebind", rebind_ms=4000, rebind_window_ms=2000)
     result["blackout"] = Capture(caller, reply, silence(mic, (400, 2700)), speaker)

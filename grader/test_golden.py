@@ -4,13 +4,16 @@ import filecmp
 import hashlib
 import io
 import json
+import os
 import subprocess
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
+from itertools import repeat
 
 import numpy as np
 from PIL import Image
@@ -23,6 +26,30 @@ from .stamp import USER_AGENT, fetch, main as stamp_main, stamp
 from .y4m import FRAME_MS, Stream, Video, decode
 from runner import bundle
 from runner.matrix import POLICY
+
+
+def setUpModule():
+    from .test_voice import workers
+    global POOL
+    POOL = unittest.enterModuleContext(workers())
+
+
+def alignment_case(case):
+    seconds, full_scan_blocks = case
+    from .test_voice import spoken
+    _, loop = spoken(5)
+    count = seconds * audio.RATE
+    stamped = np.resize(loop, count).astype(np.int16) + audio.pilot(count, audio.AV_PILOT)
+    stamped = np.clip(stamped, -32768, 32767).astype(np.int16)
+    capture = np.concatenate((stamped[:480_000], np.zeros(48_000, dtype=stamped.dtype), stamped[480_000:]))
+    for start in (17 * 48_000 + 120, 31 * 48_000 + 360):
+        capture[start : start + 2_400] = 0
+    clock = np.arange(len(capture)) / 48
+    with patch.object(align, "FULL_SCAN_BLOCKS", full_scan_blocks):
+        local = audio.locate(stamped, capture, clock)
+    with patch.object(align, "FULL_SCAN_BLOCKS", 10**9):
+        full = audio.locate(stamped, capture, clock)
+    return local, full
 
 
 def shown(times, size=(1280, 720)):
@@ -181,8 +208,8 @@ class Golden(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.temp = Path(directory.name)
 
-    def capture(self, ids):
-        path = self.temp / "video.y4m"
+    def capture(self, ids, temp=None):
+        path = (temp or self.temp) / "video.y4m"
         with path.open("wb") as file:
             file.write(b"YUV4MPEG2 W1280 H720 F30:1 Ip C420jpeg\n")
             for frame in ids:
@@ -190,10 +217,18 @@ class Golden(unittest.TestCase):
                 file.write(self.frames[frame])
         return Video(path)
 
-    def picture(self, ids, times, latency, warmup_s=0):
-        cap = self.capture(ids)
+    def picture(self, ids, times, latency, warmup_s=0, temp=None):
+        temp = temp or self.temp
+        cap = self.capture(ids, temp)
         rows = video.timeline(self.frames, cap, shown(times), latency, warmup_s)
-        return *video.measure(self.frames, cap, rows, self.temp, warmup_s), rows
+        return *video.measure(self.frames, cap, rows, temp, warmup_s), rows
+
+    def pictures(self, cases, warmup_s=0):
+        def measure(case):
+            with tempfile.TemporaryDirectory(dir=self.temp) as temp:
+                return self.picture(*case, warmup_s, Path(temp))
+        with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+            return list(pool.map(measure, cases))
 
     def sound(self, pcm, warmup_s=0):
         # ViSQOL appends to an existing score file.
@@ -471,22 +506,8 @@ class Golden(unittest.TestCase):
         self.assertTrue(any(sample >= blackout_start + blackout for sample in matches))
 
     def test_long_alignment_matches_full_scan_reference(self):
-        from .test_voice import spoken
-
-        for seconds in (40, 70):
+        for (seconds, _), (local, full) in zip(((40, 64), (70, 64)), POOL.map(alignment_case, ((40, 64), (70, 64))), strict=True):
             with self.subTest(seconds=seconds):
-                _, loop = spoken(5)
-                count = seconds * audio.RATE
-                stamped = np.resize(loop, count).astype(np.int16) + audio.pilot(count, audio.AV_PILOT)
-                stamped = np.clip(stamped, -32768, 32767).astype(np.int16)
-                capture = np.concatenate((stamped[:480_000], np.zeros(48_000, dtype=stamped.dtype), stamped[480_000:]))
-                for start in (17 * 48_000 + 120, 31 * 48_000 + 360):
-                    capture[start : start + 2_400] = 0
-                clock = np.arange(len(capture)) / 48
-                with patch.object(align, "FULL_SCAN_BLOCKS", 64):
-                    local = audio.locate(stamped, capture, clock)
-                with patch.object(align, "FULL_SCAN_BLOCKS", 10**9):
-                    full = audio.locate(stamped, capture, clock)
                 self.assertEqual(local, full)
 
     def test_missing_packet_and_concealment(self):
