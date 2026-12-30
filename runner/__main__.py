@@ -10,6 +10,7 @@ from itertools import product
 from pathlib import Path
 
 from grader import perceptual
+from grader.av import registry
 from grader.stamp import default_cache
 from grader.y4m import FPS, Video
 from . import host
@@ -188,6 +189,7 @@ def main():
         module = __import__(f"runner.{command}", fromlist=["main"])
         return module.main()
     parser = argparse.ArgumentParser(description=__doc__)
+    registry.choose(parser)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--adapter", action="append", choices=ROWS, help="diagnostic only, repeatable, omits index.json")

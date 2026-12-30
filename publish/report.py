@@ -9,6 +9,7 @@ from statistics import median
 
 from grader.video import freeze, playout_end, playout_start
 from grader.voice import registry
+from grader.av import registry as av_registry
 from grader.y4m import FPS
 
 from . import run
@@ -33,7 +34,9 @@ AV = QUALITY | {
 def layout(data):
     """List a run's columns. A Voice run carries its own, except one published before they did."""
     if data["suite"] == "av":
-        return [dict(key=key, label=label, scale=AV_SCALE.get(key, 1)) for key, label in AV.items()]
+        return ([dict(key=key, label=label, scale=AV_SCALE.get(key, 1)) for key, label in AV.items()]
+                if data["schema_version"] == 14 else
+                [dict(key=column["key"], label=column["label"], scale=AV_SCALE.get(column["key"], column.get("scale", 1))) for column in av_registry.columns(data["schema_version"])])
     return data["columns"] if "columns" in data else registry.columns(data["schema_version"])
 
 

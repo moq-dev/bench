@@ -1,6 +1,7 @@
 // The questions a reader can ask of the matrix, and how a run's rows are named and ordered.
 
-import type { Adapter, AnyRun, Cell, Link, Mode, Note, ResourceRole, Run, Scenario } from "./data";
+import { TABLES as AV_TABLES } from "@/lib/av/registry";
+import type { Adapter, AnyRun, Cell, Link, Mode, Note, Run, Scenario } from "./data";
 
 export interface View {
 	id: string;
@@ -64,72 +65,8 @@ export const VIEWS: View[] = [
 	},
 ];
 
-function resources(...roles: ResourceRole[]) {
-	return {
-		label: "Resources",
-		keys: roles.flatMap((role) => [`resources.${role}.cpu_per_s`, `resources.${role}.peak_rss_mb`]),
-	};
-}
-
 /** Tables on a scenario page. */
-export const TABLES = [
-	{
-		label: "Video",
-		keys: [
-			"video.freeze_pct",
-			"video.max_freeze_ms",
-			"video.cadence_jitter_ms",
-			"video.unreadable_frames",
-			"video.frames_received_pct",
-			"video.effective_fps",
-			"video.vmaf.mean",
-			"video.vmaf.p05",
-			"link.bitrate_bps",
-			"link.offered_bitrate_bps",
-			"video.latency_ms.p50",
-			"video.latency_ms.p95",
-			"video.latency_ms.p99",
-			"video.recovery.time_to_720p_ms",
-			"video.recovery.time_to_latency_ms",
-		],
-	},
-	{
-		label: "Audio",
-		keys: [
-			"audio.audio_coverage_pct",
-			"audio.silence_pct",
-			"audio.underruns",
-			"audio.visqol_mos",
-			"audio.clicks",
-			"audio.buzz_ms",
-			"audio.true_peak_dbtp",
-			"audio.clipped_samples",
-			"audio.loudness_lufs",
-			"audio.dnsmos_sig",
-			"audio.dnsmos_bak",
-			"audio.dnsmos_ovr",
-			"audio.latency_ms.p50",
-			"audio.latency_ms.p95",
-			"audio.latency_ms.p99",
-		],
-	},
-	{
-		label: "Lip sync and cold start",
-		keys: [
-			"av_sync.lip_sync_ms.p05",
-			"av_sync.lip_sync_ms.p50",
-			"av_sync.lip_sync_ms.p95",
-			"av_sync.lip_sync_ms.abs_p95",
-			"av_sync.lip_sync_ms.p99",
-			"av_sync.within_10ms_pct",
-			"av_sync.within_45ms_pct",
-			"startup.time_to_first_frame_ms",
-			"startup.time_to_720p_ms",
-			"startup.time_to_first_audio_ms",
-		],
-	},
-	resources("sender", "receiver", "server"),
-];
+export const TABLES = AV_TABLES;
 
 /** A stationary link has no recovery to measure. */
 export function tables(scenario: Scenario) {

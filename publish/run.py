@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from grader.report import EPOCH, SCHEMA_VERSION
+from grader.av import registry
 from runner import host
 from runner.bundle import METRICS, clean, fingerprint, index, metrics, regular, summarize
 from runner.matrix import GROUPS, POLICY, ROWS, SCENARIO_PRESET, SEEDS, Cell, matrix, scenario_budget
@@ -24,8 +25,10 @@ from . import resources
 FORMAT = 1
 SUITE, LATEST = "av", "latest.json"
 # The schema that each epoch's runs have.
-EPOCHS = {EPOCH: SCHEMA_VERSION}
+EPOCHS = {epoch.number: epoch.schema_version for epoch in registry.EPOCHS.values()}
 CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
+if SCHEMA_VERSION > 14:
+    CATALOG["metrics"] = {key: registry.describe(metric) for key, metric in registry.METRICS.items()}
 BITRATE = "link.bitrate_bps"
 OFFERED = "link.offered_bitrate_bps"
 KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE, OFFERED,

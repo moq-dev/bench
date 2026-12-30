@@ -188,7 +188,7 @@ class CacheScopes(unittest.TestCase):
                         todo.update(p / "__init__.py" for p in path.parents
                                     if p / "__init__.py" in FILES and p / "__init__.py" not in seen)
                 if Path("runner/matrix.py") in seen:
-                    seen.update(map(Path, ("profiles/epoch-1/policy.toml", "profiles/epoch-1/scenarios.toml", "flake.lock")))
+                    seen.update(map(Path, ("profiles/epoch-1/policy.toml", "profiles/epoch-1/scenarios.toml", "profiles/av/schema.toml", "profiles/av/epochs.toml", "profiles/epoch-2/policy.toml", "profiles/epoch-2/scenarios.toml", "flake.lock")))
                 if Path("grader/voice/registry.py") in seen:
                     # Epoch 99 stands for the next one, which must need no edit to quest.toml.
                     seen.update(map(Path, ("profiles/voice/schema.toml", "profiles/voice/epochs.toml", "profiles/voice-epoch-99/policy.toml")))

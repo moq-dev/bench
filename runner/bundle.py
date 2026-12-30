@@ -8,6 +8,7 @@ from pathlib import Path
 
 from grader import perceptual
 from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
+from grader.av import registry
 from .common import Diagnostic, POLICY, SEEDS, diagnostic_flags, diagnostic_source_identity, fingerprint, regular, reports, selected_seeds, selectors, staged, summarize
 from .matrix import Cell, matrix
 
@@ -16,16 +17,12 @@ EVIDENCE = (*TRANSPORT, "report.json", "timeline.jsonl", "comparison.mp4")
 # The rows of either suite when no media arrived.
 MAY_BE_EMPTY = ("timeline.jsonl", "voice-timeline.jsonl")
 
-METRICS = {
-    "startup": STARTUP,
-    "video": ("frames_received_pct", "freeze_pct", "max_freeze_ms", "cadence_jitter_ms", "unreadable_frames", "effective_fps",
-              "latency_ms.p50", "latency_ms.p95", "latency_ms.p99", "recovery.time_to_720p_ms",
-              "recovery.time_to_latency_ms", "vmaf.mean", "vmaf.p05"),
-    "audio": ("audio_coverage_pct", "silence_pct", "underruns", "latency_ms.p50",
-              "latency_ms.p95", "latency_ms.p99", "visqol_mos", *perceptual.METRICS),
-    "av_sync": ("lip_sync_ms.p05", "lip_sync_ms.p50", "lip_sync_ms.p95", "lip_sync_ms.p99", "lip_sync_ms.abs_p95",
-                "within_10ms_pct", "within_45ms_pct"),
-}
+METRICS = {}
+for _key in registry.METRICS:
+    _section, *_path = _key.split(".")
+    if _section in ("startup", "video", "audio", "av_sync"):
+        METRICS.setdefault(_section, []).append(".".join(_path))
+METRICS = {section: tuple(METRICS[section]) for section in ("startup", "video", "audio", "av_sync")}
 
 
 def metrics(report, dynamic=False):
