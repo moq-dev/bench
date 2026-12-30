@@ -161,7 +161,8 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
             if "per_capture" in inspect.signature(measure).parameters:
                 measure_kwargs["per_capture"] = step_options
             completed = measure(stage, jobs, lambda cell: cell.scenario == "clean", record,
-                                ROOT / "grader/grade", ("--warmup", str(POLICY["warmup_s"])),
+                                ROOT / "grader/grade", ("--epoch", str(registry.SELECTED.number),
+                                                         "--warmup", str(POLICY["warmup_s"])),
                                 partial(accept, diagnostic=diagnostic is not None), **measure_kwargs)
         if not diagnostic:
             result = index(bundle, completed, contention_reruns)

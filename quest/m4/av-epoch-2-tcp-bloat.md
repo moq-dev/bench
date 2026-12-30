@@ -76,6 +76,8 @@ Implementation steps:
     clean media-only anti-bypass checks, and valid recovery metrics.
   - Run `just check` and `just ci`.
 
+## Required
+
 - [Add shared runner-owned competing-TCP cross-traffic to runner/netns.py](/quest/m4/netns-competing-tcp-cross-traffic.md) - provides the TCP Cubic generator and media-only `clsact` counters
 
 ## Hosts
