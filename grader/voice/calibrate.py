@@ -219,7 +219,8 @@ def rejection_checks(stamped, assets, cache=None):
         name, condition = job
         capture = REJECTED[condition](stamped[name])
         with tempfile.TemporaryDirectory() as temp:
-            scores, _ = score_downlink(stamped[name], capture, np.arange(len(capture)) / MS, Path(temp), corpus=assets[name], cache=cache)
+            scores, _ = score_downlink(stamped[name], capture, np.arange(len(capture)) / MS, Path(temp),
+                                       corpus=assets[name], burst_origin_ms=0, cache=cache)
         return dict(asset=name, condition=condition, visqol_mos=scores["visqol_mos"], speech_coverage_pct=scores["speech_coverage_pct"])
 
     with ThreadPoolExecutor(GRADE_JOBS) as pool:
@@ -459,7 +460,7 @@ def captures(stamped, rooms, corpus):
 
     caller, reply = "caller-turn-03", "downlink-reply-01"
     mic, speaker = stamped[caller], stamped[reply]
-    rebind = dict(ip_rebind_ms=4000, rebind_window_ms=2000)
+    rebind = dict(scenario="nat-rebind", rebind_ms=4000, rebind_window_ms=2000)
     result["blackout"] = Capture(caller, reply, silence(mic, (400, 2700)), speaker)
     result["rebind/base"] = Capture(caller, reply, mic, speaker, rebind)
     result["rebind/drop"] = Capture(caller, reply, silence(mic, (3000, 5000)), speaker, rebind)
@@ -473,7 +474,7 @@ def captures(stamped, rooms, corpus):
     caller = "caller-turn-01"
     scenario = POLICY["scenarios"]["aec"]
     for name, lead_ms, metadata in (
-        ("aec", 0, dict(rir_asset_id="rir-large-room")),
+        ("aec", 0, dict(rir_asset_id="rir-large-room", acoustic_delay_ms=0, far_lead_ms=0, enr_db=0)),
         # The epoch's own room, and a reply already playing when the caller interrupts.
         ("aec-lead", scenario["far_lead_ms"], {key: scenario[key] for key in ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")}),
     ):
@@ -513,7 +514,10 @@ def _prepare(reference, work, name, capture):
     source.mkdir(parents=True)
     audio.write_wav(source / "audio.wav", capture.mic)
     audio.write_wav(source / "downlink.wav", capture.speaker)
-    (source / "metadata.json").write_text(json.dumps(dict(uplink_asset_id=capture.caller, downlink_asset_id=capture.reply, **capture.metadata)))
+    metadata = dict(uplink_asset_id=capture.caller, downlink_asset_id=capture.reply, scenario="clean",
+                    burst_origin_ms=0, **capture.metadata)
+    (source / "metadata.json").write_text(json.dumps(metadata))
+    (source / "timestamps.json").write_text(json.dumps(dict(origin_ms=0, audio=[dict(sample=0, capture_ms=0)])))
     (source / "downlink_timestamps.json").write_text(json.dumps(dict(origin_ms=0, audio=[dict(sample=0, capture_ms=-capture.lead_ms)])))
     return reference, source, root / "result"
 

@@ -508,9 +508,18 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
     for key in audio.VOICE_PILOT:
         if key not in corpus:
             raise ValueError(f"missing or invalid {key} in corpus.json")
+    for key in ("pilot_seed", "pilot_amplitude"):
+        if corpus[key] != audio.VOICE_PILOT[key]:
+            raise ValueError(f"missing or invalid {key} in corpus.json")
     if corpus["pilot_chip_samples"] != expected_chip:
         raise ValueError("missing or invalid pilot_chip_samples in corpus.json")
     audio.pilot(0, corpus)
+    for stamped in corpus.get("assets", ()):
+        if stamped.get("role") not in {"caller_prompt", "downlink_reply", "barge_in"}:
+            continue
+        for key in ("pilot_seed", "pilot_amplitude", "pilot_chip_samples"):
+            if stamped.get(key) != corpus[key]:
+                raise ValueError(f"asset {stamped.get('id')} has conflicting {key}")
     metadata = json.loads((capture_dir / "metadata.json").read_text())
     if not isinstance(metadata, dict):
         raise ValueError("capture metadata must be an object")

@@ -6,7 +6,7 @@ from pathlib import Path
 from grader.audio import read_wav
 from grader.voice.clock import _clock, agent_clock, playout_floor
 from ..common import DEVICE, check_speaker, speaker
-from .contract import verify_uplink_log
+from .contract import read_json, verify_uplink_log
 from .matrix import VoiceRow
 
 SPEAKER = {key: DEVICE[key] for key in ("audio_output_ms", "audio_tolerance_ms")}
@@ -41,7 +41,7 @@ def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
 
     caller, heard = _log(work, "agent", "audio.wav", "timestamps.json", window, taken)
     reply, played = _log(work, "caller", "downlink.wav", "downlink_timestamps.json", window)
-    metadata = json.loads((work / "metadata.json").read_text())
+    metadata = read_json(work / "metadata.json", "Voice metadata")
     handoff, burst = manifest["agent"]["tts_handoff_ms"][0], metadata.get("burst_origin_ms")
     if type(burst) not in (int, float) or not all(abs(origin - handoff) <= 1 for origin in (reply["origin_ms"], burst)):
         raise ValueError("the reply must be timed from the agent's first hand-off")
