@@ -72,15 +72,11 @@ Implementation steps:
     `grader/voice-calibrate --verify` (active & `--epoch 4`), `just check`, and
     `just ci`.
 
-## Required
-
-- [Make Voice grading fail-closed, stamp A/V atomically, and lock published epochs](/quest/m3/fail-closed-grader-and-epoch-locks.md) - settles `grader/voice/score.py` and `profiles/LOCK.json` cleanly first
-
 ## Hosts
 
 - linux - Voice grader, calibration, publish, and site test suites run on Linux
 
 ## Related
 
-- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - Epoch 4 (`schema_version = 21`) omits placeholder `None` barge-in keys
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - Epoch 4 omits placeholder `None` barge-in keys
 - [Bump moq flake pin for Epoch 2 bounded auto delay](/quest/m4/bump-moq-pin-for-epoch-2.md) - advances `moq` past `#14524` if still needed

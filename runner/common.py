@@ -12,8 +12,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, NamedTuple
 
+from grader.av import registry
+
 ROOT = Path(__file__).resolve().parents[1]
-POLICY = tomllib.loads((ROOT / "profiles/epoch-1/policy.toml").read_text())
+POLICY = registry.policy()
 MOQ_REV = json.loads((ROOT / "flake.lock").read_text())["nodes"]["moq"]["locked"]["rev"]
 SEEDS = (1, 2, 3)
 
@@ -109,17 +111,22 @@ class Diagnostic:
             raise ValueError(f"unrecognized diagnostic directory: {path}")
         return path
 
-    def pending(self, jobs, verify):
+    def pending(self, jobs, verify, *, reused=None):
+        """Reuse only previously accepted, unchanged evidence that passes today's checks."""
         for cell, seed in jobs:
             path = self.seed_path(cell, seed)
             if path.exists():
                 try:
                     saved = json.loads((path / ".verified.json").read_text())
-                    if saved == self.receipt(verify(path, cell, seed)):
-                        print(f"Reusing {path}", flush=True)
-                        continue
+                    verified = verify(path, cell, seed)
                 except (ValueError, KeyError, TypeError, IndexError, AttributeError, FileNotFoundError) as error:
                     print(f"Rechecking {path} failed: {error}", flush=True)
+                else:
+                    if saved == self.receipt(verified.hashes):
+                        if reused is not None:
+                            reused(cell, verified)
+                        print(f"Reusing {path}", flush=True)
+                        continue
             yield cell, seed
 
     def save(self, destination, cell, seed, hashes):
@@ -179,6 +186,22 @@ def fingerprint(path: Path, required=DEFAULT_EVIDENCE, *, root: Path | None = No
         with file.open("rb") as stream:
             result[name] = hashlib.file_digest(stream, "sha256").hexdigest()
     return result
+
+
+def verify_files(path, required, profile, *, root, allow_receipt, min_idle_pct):
+    """Hash exactly what ships. Only diagnostic directories can contain a local receipt."""
+    hashes = fingerprint(path, required, root=root)
+    extra = {file.name for file in path.iterdir()} - hashes.keys()
+    receipt = path / ".verified.json"
+    if allow_receipt and regular(receipt):
+        extra.discard(receipt.name)
+    if extra:
+        raise ValueError(f"unexpected files: {sorted(extra)}")
+    if (path / "profile.toml").read_text() != profile:
+        raise ValueError("profile.toml is not this cell's profile")
+    from . import host
+    host.verify_log(path / "host.jsonl", min_idle_pct)
+    return hashes
 
 
 def reports(root: Path, completed: dict, cells, seeds, fingerprint):

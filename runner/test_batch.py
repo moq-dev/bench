@@ -148,8 +148,7 @@ class Batch(Folder):
                 self.assertEqual((flag, value), ("--capture", f"{destination.parent.name}/{work.name}"))
             events.append(("grade", len(captures)))
 
-        def accept(cell, work, destination):
-            seed = int(destination.name)
+        def accept(cell, seed, work, destination):
             self.assertEqual(destination, self.root / "bundle" / cell.path / str(seed))
             events.append(("accept", cell.path, seed))
             return cell.path, seed
@@ -195,7 +194,7 @@ class Batch(Folder):
             self.assertFalse((work / "voided").exists())
             return "source"
 
-        def accept(cell, work, destination):
+        def accept(cell, seed, work, destination):
             return "accepted"
 
         with (patch.object(batch, "size", return_value=(1, 1)), patch.object(batch, "grade"),
@@ -221,7 +220,7 @@ class Batch(Folder):
                 raise batch.host.ContendedHost("brief contention")
             return "source"
 
-        def accept(cell, work, destination):
+        def accept(cell, seed, work, destination):
             return "accepted"
 
         with (patch.object(batch, "size", return_value=(1, 1)), patch.object(batch, "grade"),
@@ -281,7 +280,7 @@ with open(sys.argv[2]) as manifest:
                 self.assertEqual(accepted[:5], ["clean"] * 5)
             return self.root / "input"
 
-        def accept(cell, work, destination):
+        def accept(cell, seed, work, destination):
             source, output, worker = json.loads((work / "graded").read_text())
             self.assertEqual((source, output), (str(self.root / "input"), str(destination)))
             accepted.append(cell.path)

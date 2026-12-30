@@ -16,6 +16,7 @@ import threading
 import unittest
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -23,9 +24,10 @@ from unittest.mock import patch
 from grader import perceptual
 from grader.voice import registry
 from grader.voice.normalize import word_errors
-from runner import bundle, host as monitor
+from grader.voice.recovery import graded_outages
+from runner import __main__ as av_runner, bundle, host as monitor
 from runner.matrix import GROUPS, POLICY, ROWS
-from runner.voice import bundle as voice_bundle, matrix
+from runner.voice import bundle as voice_bundle, matrix, run as voice_runner
 from runner.voice.matrix import VOICE_ROWS, voice_profiles
 from . import __main__ as main
 from . import diff, report, run, synthetic, synthetic_voice, voice
@@ -96,25 +98,99 @@ def tag(body):
     return f'"{hashlib.md5(body).hexdigest()}"'
 
 
+MADE_UP = {suite.SUITE: made_up for suite, made_up in ((run, synthetic), (voice, synthetic_voice))}
+
+
+def setUpModule():
+    # Building, checking and uploading bundles holds the GIL, so run independent cases in a few processes.
+    global POOL
+    POOL = unittest.enterModuleContext(ProcessPoolExecutor(min(4, os.cpu_count() or 1)))
+
+
+@contextlib.contextmanager
+def storage():
+    """Serve an empty store. Yield the server and a client for it."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), S3)
+    server.objects, server.log, server.lock, server.outage, server.locked = {}, [], threading.Lock(), None, False
+    # The default poll makes every shutdown wait half a second.
+    thread = threading.Thread(target=server.serve_forever, kwargs=dict(poll_interval=0.01))
+    thread.start()
+    try:
+        with patch.dict(os.environ, R2_ACCESS_KEY_ID="id", R2_SECRET_ACCESS_KEY="secret"):
+            bucket = Bucket(f"http://127.0.0.1:{server.server_port}", "test")
+        yield server, bucket
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def interrupted(case, root, outage):
+    """Publish while one file is refused, then again. Return whether each step went as it should."""
+    with contextlib.ExitStack() as stack:
+        for module, name in case.modules:
+            stack.enter_context(patch.object(module, name, return_value=case.cells))
+        server, bucket = stack.enter_context(storage())
+        server.locked, server.outage = True, outage
+        latest, refused = f"/test/{case.suite.LATEST}", False
+        try:
+            publish(case.suite, root, bucket, RUN, COMMIT, HOST)
+        except Exception:
+            refused = True
+        early = latest in server.objects
+        # The same bundle finishes the job.
+        server.outage = None
+        publish(case.suite, root, bucket, RUN, COMMIT, HOST)
+        return refused, early, json.loads(server.objects[latest])["runs"][0]["run_id"]
+
+
+def build(name, root, marked):
+    """Make up a suite's full bundle and check it."""
+    MADE_UP[name].bundle(root, marked=marked)
+    return SUITES[name].check(root)
+
+
+def refusals(name, root):
+    """Build an unmarked bundle, then hide one seed of each row's first cell. Return what the check found and said."""
+    suite = SUITES[name]
+    captures, hashes = build(name, root, marked=False)
+    cells, said = list(suite.matrix()), {}
+    rows = {cell.adapter: cell for cell in reversed(cells)}
+    for cell in {cells[0], cells[-1], *rows.values()}:
+        path = root / cell.path / str(suite.SEEDS[-1])
+        path.rename(root / "aside")
+        try:
+            suite.check(root)
+            said[cell] = "accepted"
+        except ValueError as error:
+            said[cell] = str(error)
+        (root / "aside").rename(path)
+    return captures, len(hashes), said
+
+
+def render(root, dest):
+    """Generate the static reports, and return every file."""
+    with patch("sys.argv", ["publish", "report", str(root), str(dest)]):
+        main.main()
+    return {str(file.relative_to(dest)): file.read_bytes() for file in dest.rglob("*") if file.is_file()}
+
+
 class FullMatrix(unittest.TestCase):
     """The real matrices, checked without uploading."""
 
     def test_every_cell_is_required(self):
-        for suite, made_up, files in ((run, synthetic, 9), (voice, synthetic_voice, 13)):
-            cells = list(suite.matrix())
-            with self.subTest(suite=suite.SUITE), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                made_up.bundle(root, marked=False)
-                captures, hashes = suite.check(root)
-                self.assertEqual((list(captures), len(hashes)), (cells, len(cells) * len(suite.SEEDS) * files))
-                self.assertEqual(len(suite.describe(captures, {}, RUN, COMMIT, "published", HOST)["cells"]), len(cells))
-                rows = {cell.adapter: cell for cell in reversed(cells)}
-                for cell in {cells[0], cells[-1], *rows.values()}:
-                    path = root / cell.path / str(suite.SEEDS[-1])
-                    path.rename(root / "aside")
-                    with self.subTest(cell=cell), self.assertRaisesRegex(ValueError, f"{cell.path}/3: missing"):
-                        suite.check(root)
-                    (root / "aside").rename(path)
+        with tempfile.TemporaryDirectory() as temp:
+            jobs = {name: POOL.submit(refusals, name, Path(temp) / name) for name in SUITES}
+            for (name, suite), files in zip(SUITES.items(), (9, 13), strict=True):
+                with self.subTest(suite=name):
+                    cells = list(suite.matrix())
+                    captures, hashes, said = jobs[name].result()
+                    self.assertEqual((list(captures), hashes), (cells, len(cells) * len(suite.SEEDS) * files))
+                    self.assertEqual(len(suite.describe(captures, {}, RUN, COMMIT, "published", HOST)["cells"]), len(cells))
+                    self.assertEqual({cell.adapter for cell in said}, {cell.adapter for cell in cells})
+                    for cell, message in said.items():
+                        with self.subTest(cell=cell):
+                            self.assertRegex(message, f"{cell.path}/3: missing")
 
 
 def retained_voice(epoch: int) -> dict:
@@ -448,10 +524,10 @@ quick = { label = "made up" }
     def test_both_suites(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            for suite, source in [(run, synthetic), (voice, synthetic_voice)]:
-                bundle = root / "bundles" / suite.SUITE
-                source.bundle(bundle)
-                captures, _ = suite.check(bundle)
+            built = {name: POOL.submit(build, name, root / "bundles" / name, marked=True) for name in SUITES}
+            for name, suite in SUITES.items():
+                bundle = root / "bundles" / name
+                captures, _ = built[name].result()
                 data = suite.describe(captures, {}, RUN, COMMIT, "synthetic", HOST)
                 if suite is voice:
                     cell = data["cells"]["ws-opus/blackout-500-mid/sender"]
@@ -460,14 +536,8 @@ quick = { label = "made up" }
                         cell["summary"][key] = None
                 lay_out(suite, root, data, {cell: bundle / cell.path for cell in captures})
 
-            def render(name):
-                dest = root / name
-                with patch("sys.argv", ["publish", "report", str(root), str(dest)]):
-                    main.main()
-                return {str(file.relative_to(dest)): file.read_bytes() for file in dest.rglob("*") if file.is_file()}
-
-            files = render("first")
-            self.assertEqual(files, render("again"))
+            files, again = POOL.map(render, (root, root), (root / "first", root / "again"))
+            self.assertEqual(files, again)
             for suite, media in [(run, "comparison.mp4"), (voice, "conversation.wav")]:
                 alias = Path(suite.LATEST).stem
                 base = f"https://bench.moq.dev/{suite.FOLDER}/{RUN}"
@@ -534,14 +604,7 @@ class Cases:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root, self.prefix = Path(temp.name), f"{self.suite.FOLDER}/{RUN}"
-        server = ThreadingHTTPServer(("127.0.0.1", 0), S3)
-        server.objects, server.log, server.lock, server.outage, server.locked = {}, [], threading.Lock(), None, False
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-        self.addCleanup(lambda: (server.shutdown(), thread.join(), server.server_close()))
-        self.server = server
-        with patch.dict(os.environ, R2_ACCESS_KEY_ID="id", R2_SECRET_ACCESS_KEY="secret"):
-            self.bucket = Bucket(f"http://127.0.0.1:{server.server_port}", "test")
+        self.server, self.bucket = self.enterContext(storage())
 
     def copy(self):
         root = Path(tempfile.mkdtemp(dir=self.root)) / "bundle"
@@ -669,18 +732,14 @@ class Cases:
             self.assertEqual(self.server.objects, before)
 
     def test_an_interrupted_upload_is_not_a_run(self):
-        self.server.locked = True
-        for outage in ("adapter.json", "summary.json", "index.json", "run.json", self.suite.LATEST):
+        outages = ("adapter.json", "summary.json", "index.json", "run.json", self.suite.LATEST)
+        jobs = {outage: POOL.submit(interrupted, type(self), self.good, outage) for outage in outages}
+        for outage, job in jobs.items():
             with self.subTest(outage=outage):
-                self.server.objects.clear()
-                self.server.outage = outage
-                with self.assertRaises(Exception):
-                    self.publish()
-                self.assertNotIn(f"/test/{self.suite.LATEST}", self.server.objects)
-                # The same bundle finishes the job.
-                self.server.outage = None
-                self.publish()
-                self.assertEqual(self.held(self.suite.LATEST)["runs"][0]["run_id"], RUN)
+                refused, early, published = job.result()
+                self.assertTrue(refused)
+                self.assertFalse(early)
+                self.assertEqual(published, RUN)
 
     def test_check_refuses_what_upload_would(self):
         printed = io.StringIO()
@@ -770,13 +829,20 @@ class Cases:
     def test_an_incomplete_run_never_updates_latest(self):
         """Bend one cell per case. Each must stop the publisher before it sends a byte."""
         cell = self.impaired.path / "2"
+        browser = next(each for each in self.cells if each.adapter in ("webrtc-chrome-p2p", "moq-js-direct")).path / "2"
+
+        def newer(manifest):
+            """Move Chromium on in one seed, wherever a role reports it."""
+            for pins in (manifest["versions"], manifest.get("peer", {}).get("versions", {})):
+                pins.update({name: "1.2.3" for name in pins if name.endswith("chromium")})
+
         cases = {
             "missing seed": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / cell)),
             "missing cell": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / self.impaired.path)),
             "missing file": ("missing (Voice )?evidence", lambda root: (root / cell / "adapter.json").unlink()),
             "missing adapter": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / self.impaired.adapter)),
             "unfinished matrix": ("no index.json", lambda root: (root / "index.json").unlink()),
-            "voided: changed version": ("changed versions", self.edit(cell / "adapter.json", lambda value: value["versions"].update({"agent.bun" if self.suite is voice else "extra": "1.2.3"}))),
+            "voided: changed version": ("changed versions", self.edit(browser / "adapter.json", newer)),
             "other schema": ("schema", lambda root: self.rewrite(root / cell / "report.json", lambda value: value.update(schema_version=self.suite.SCHEMA_VERSION - 1))),
             "extra symlink": ("unsafe bundle path", lambda root: (root / "other").symlink_to(root / self.impaired.adapter)),
             "fifo": ("regular file", lambda root: os.mkfifo(root / "pipe")),
@@ -799,6 +865,39 @@ class Cases:
     def edit(self, path, change):
         """Change one JSON file, and let the index agree."""
         return lambda root: (self.rewrite(root / path, change), self.reindex(root))
+
+    def reject_seed(self, cell, name, change, reason):
+        """The same edited seed must fail upload, grading acceptance and reuse, even with a new receipt."""
+        with self.subTest(cell=cell, name=name, reason=reason), tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            root = Path(tmp)
+            path = root / cell.path / "2"
+            shutil.copytree(self.good / cell.path / "2", path)
+            file = path / name
+            if name.endswith(".jsonl"):
+                rows = [json.loads(line) for line in file.read_text().splitlines()]
+                change(rows)
+                file.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            else:
+                self.rewrite(file, change)
+            with self.assertRaisesRegex(ValueError, reason):
+                self.suite.capture(root, cell, 2)
+            work = root / "work"
+            (work / "evidence").mkdir(parents=True)
+            if self.suite is run:
+                runner, names = av_runner, bundle.TRANSPORT
+            else:
+                runner, names = voice_runner, ("profile.toml", "host.jsonl")
+                for entry in ("adapter.json", "backend.json", "wire_bytes_series.jsonl", "impairment.report.json", "presentation.json"):
+                    (path / entry).rename(work / entry)
+            for entry in names:
+                (path / entry).rename(work / "evidence" / entry)
+            with self.assertRaisesRegex(ValueError, reason) as rejected:
+                runner.accept(cell, 2, work, path)
+            diagnostic = bundle.Diagnostic(root, False, None, None)
+            (path / ".verified.json").write_text(json.dumps(diagnostic.receipt(self.suite.fingerprint(path))))
+            jobs = [(cell, 2)]
+            self.assertEqual(list(diagnostic.pending(jobs, lambda *args: self.suite.verify_seed(*args, diagnostic=True))), jobs)
+            return rejected.exception
 
     def test_preview_one_diagnostic_seed(self):
         diagnostic = bundle.Diagnostic(self.root / "diagnostic", False, None, None)
@@ -837,6 +936,72 @@ class Video(Cases, unittest.TestCase):
              and cell.adapter in ("webrtc-chrome-p2p", "webrtc-livekit-sfu", "moq-native-relay")]
     impaired = next(cell for cell in cells if cell.scenario == "low-bw")
 
+    def test_device_and_frame_evidence(self):
+        native = self.impaired
+        browser = next(cell for cell in self.cells if cell.presentation == "browser" and cell.scenario == "clean")
+        self.reject_seed(native, "presentation.json", lambda p: p["applied"].update(phase_ms=0), "delays")
+        self.reject_seed(native, "presentation.json", lambda p: p["raw_timestamps"].update(origin_ms=0), "origin_ms")
+        self.reject_seed(native, "presentation.json", lambda p: p["raw_timestamps"]["video"].pop(), "frame count")
+        self.reject_seed(native, "presentation.json", lambda p: p["raw_timestamps"]["video"][0].update(width=1), "frame does not match")
+        self.reject_seed(browser, "presentation.json", lambda p: p["observed"].update(audio_output_ms=0), "receiver.presentation")
+        self.reject_seed(browser, "adapter.json", lambda m: m["receiver"]["presentation"].update(decoded_frames=1), "receiver.presentation")
+        self.reject_seed(native, "adapter.json", lambda m: m.pop("decoded_sizes"), "decoded_sizes")
+        self.reject_seed(native, "adapter.json", lambda m: m.update(decoded_sizes={"1280x720": 2}), "decoded_sizes")
+        self.reject_seed(browser, "adapter.json", lambda m: m["decoded_sizes"].clear(), "decoded_sizes")
+        self.reject_seed(browser, "report.json", lambda r: r["video"].update(resolution_histogram={"1280x720": 1}), "histogram")
+        self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update(capture_ms=rows[0]["capture_ms"]), "capture_ms")
+        self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update(phase="steady"), "phase")
+        self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update(latency_ms=rows[1]["latency_ms"] + 1), "latency_ms")
+        for key, invalid in (("fresh", 1), ("latency_ms", float("inf")), ("lip_sync_ms", "missing")):
+            self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].pop(key), key)
+            self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update({key: invalid}), key)
+
+    def test_peer_and_version_evidence(self):
+        p2p = next(cell for cell in self.cells if cell.adapter == "webrtc-chrome-p2p" and cell.scenario == "clean")
+        relay = self.impaired
+        receiving = next(cell for cell in self.cells if cell.mode == "receiver")
+        for cell, keys in ((p2p, ("decoder", "decoded_sizes")), (receiving, ("encoder", "audio_bitrate_bps", "opus_mode"))):
+            for key in keys:
+                self.reject_seed(cell, "adapter.json", lambda m: m["peer"].pop(key), f"missing peer fields.*{key}")
+        self.reject_seed(p2p, "adapter.json", lambda m: m["peer"].update(encoder=m["encoder"]), "cannot report.*encoder")
+        for change, reason in ((lambda m: m.pop("peer"), "peer"),
+                               (lambda m: m["peer"].update(transport="quic"), "peer.transport"),
+                               (lambda m: m["peer"].update(synthetic=synthetic.NOTE), "synthetic"),
+                               (lambda m: m["peer"].update(decoder="other"), "peer.decoder"),
+                               (lambda m: m["peer"]["versions"].update(extra="1.2.3"), "peer.versions"),
+                               (lambda m: m["peer"]["versions"].update(chromium="9.9.9"), "peer.versions"),
+                               (lambda m: m["peer"].update(ice_pair=m["ice_pair"]), "different ICE pairs"),
+                               (lambda m: m["versions"].update(extra="1.2.3"), "field=versions")):
+            self.reject_seed(p2p, "adapter.json", change, reason)
+        self.reject_seed(relay, "adapter.json", lambda m: m["peer"]["versions"].pop("moq-relay"), "peer.versions")
+        self.reject_seed(relay, "adapter.json", lambda m: m["peer"].update(server_pid=9), "peer.server_pid")
+
+    def test_a_rejected_clean_seed_says_what_it_scored(self):
+        clean = next(cell for cell in self.cells if cell.scenario == "clean")
+        error = self.reject_seed(clean, "report.json", lambda r: r["audio"].update(audio_coverage_pct=96.5), r"got 96\.5")
+        self.assertIn(f"cell={clean.path} seed=2", error.__notes__[0])
+        self.assertIn("'audio.audio_coverage_pct': 96.5", error.__notes__[0])
+
+    def test_resume_refuses_synthetic_evidence(self):
+        root = self.copy()
+        path = root / self.impaired.path / "2"
+        av_runner.recheck(path, self.impaired, 2)
+        self.rewrite(path / "adapter.json", lambda manifest: manifest.update(synthetic=synthetic.NOTE))
+        with self.assertRaisesRegex(ValueError, "field=synthetic"):
+            av_runner.recheck(path, self.impaired, 2)
+
+    def test_selected_flow_must_carry_the_clip(self):
+        self.reject_seed(self.impaired, "impairment.report.json",
+                         lambda report: report["flows"][0].update(up=1, down=1), "media bypassed the selected flow")
+
+    def test_published_moq_route_is_the_verified_hop(self):
+        cell = next(cell for cell in self.cells if cell.adapter == "moq-native-relay")
+        root = self.copy()
+        path = root / cell.path / "1/adapter.json"
+        self.rewrite(path, lambda data: data.update(ice_pair=dict(local="127.0.0.1:1", remote="127.0.0.1:2")))
+        _, measured = run.capture(root, cell, 1)
+        self.assertEqual(measured["hop"], json.loads(path.read_text())["hop"])
+
     def test_catalog_covers_the_matrix(self):
         self.assertEqual(list(run.CATALOG["metrics"]), sorted(run.KEYS, key=list(run.CATALOG["metrics"]).index))
         self.assertEqual(set(run.CATALOG["metrics"]), set(run.KEYS))
@@ -870,6 +1035,14 @@ class Video(Cases, unittest.TestCase):
             report["av_sync"].update(lip_sync_ms=dict(p05=-80, p50=-20, p95=10, p99=12, abs_p95=80))
 
         self.rewrite(path, update)
+        with self.assertRaisesRegex(ValueError, "unreadable_frames"):
+            run.capture(root, self.impaired, 2)
+        timeline = path.with_name("timeline.jsonl")
+        rows = [json.loads(line) for line in timeline.read_text().splitlines()]
+        for row in [row for row in rows if row["phase"] == "steady"][:7]:
+            row.update(frame_id=None, latency_ms=None, lip_sync_ms=None, fresh=False)
+        timeline.unlink()
+        timeline.write_text("".join(json.dumps(row) + "\n" for row in rows))
         _, measured = run.capture(root, self.impaired, 2)
         values = measured["metrics"]
         self.assertEqual(values["video.cadence_jitter_ms"], 33.3)
@@ -921,10 +1094,13 @@ class Video(Cases, unittest.TestCase):
         for role, cores, mb in (("sender", 1, 14), ("receiver", 0.25, 6), ("server", 0.5 + 2 / seconds, 19)):
             self.assertEqual(metrics[f"resources.{role}.cpu_per_s"], cores)
             self.assertEqual(metrics[f"resources.{role}.peak_rss_mb"], mb)
-        self.rewrite(path / "adapter.json", lambda data: data["peer"].update(server_pid=99))
+        def server(pid):
+            self.rewrite(path / "adapter.json", lambda data: (data.update(server_pid=pid), data["peer"].update(server_pid=pid)))
+
+        server(99)
         with self.assertRaisesRegex(ValueError, "host.jsonl.*roots"):
             run.capture(root, cell, 1)
-        self.rewrite(path / "adapter.json", lambda data: data["peer"].update(server_pid=1))
+        server(1)
         with self.assertRaisesRegex(ValueError, "not a child"):
             run.capture(root, cell, 1)
 
@@ -932,7 +1108,12 @@ class Video(Cases, unittest.TestCase):
         root = self.copy()
         path = root / self.impaired.path / "2/adapter.json"
         settings = dict(h264_profile="4d401f", audio_bitrate_bps=47000, opus_mode="audio")
-        self.rewrite(path, lambda manifest: manifest.update(settings))
+
+        def change(manifest):
+            manifest.update(settings)
+            manifest["peer"].update({key: value for key, value in settings.items() if key in manifest["peer"]})
+
+        self.rewrite(path, change)
         _, measured = run.capture(root, self.impaired, 2)
         self.assertEqual({key: measured[key] for key in settings}, settings)
 
@@ -997,6 +1178,7 @@ class Video(Cases, unittest.TestCase):
 
         return {
             "voided: media bypassed the link": ("bypassed", self.edit(cell / "adapter.json", bypassed)),
+            "voided: wrong media socket": ("stack and kernel disagree", self.edit(cell / "impairment.report.json", lambda value: value["flows"][0].update(local="10.231.0.1:40001"))),
             "voided: fallback transport": ("expected transport", self.edit(cell / "adapter.json", lambda value: value.update(transport="websocket"))),
             "voided: wrong seed": ("wrong impairment", self.edit(cell / "impairment.report.json", lambda value: value.update(seed=1))),
             "voided: wrong presentation": ("wrong plane", self.edit(cell / "presentation.json", lambda value: value.update(plane="decoder"))),
@@ -1024,6 +1206,45 @@ class Voice(Cases, unittest.TestCase):
              or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", "tts-blackout-500")]
     impaired = next(cell for cell in cells if cell.profile == "blackout-1500-mid" and cell.adapter == "moq-js-direct")
 
+    def test_selected_flow_must_carry_the_call(self):
+        self.reject_seed(self.impaired, "backend.json",
+                         lambda report: report["flows"][0].update(up=1, down=1), "byte floor failed for selected Voice flows")
+
+    def test_device_pacing_wire_and_timeline_evidence(self):
+        native = next(cell for cell in self.cells if cell.adapter == "ws-opus")
+        self.reject_seed(native, "presentation.json", lambda p: p["downlink"]["applied"].update(audio_output_ms=1), "delays")
+        self.reject_seed(self.impaired, "presentation.json", lambda p: p.update(active_ms=[0, 1e20]), "active_ms")
+        self.reject_seed(self.impaired, "presentation.json", lambda p: p["downlink"]["observed"].update(audio_output_ms=1), "delays")
+        for delta, reason in ((-1, "outran"), (501, "fell behind"), (1e10, "capture window")):
+            def shift(manifest):
+                times = manifest["agent"]["tts_handoff_ms"]
+                times[-1] += delta
+            self.reject_seed(self.impaired, "adapter.json", shift, reason)
+        self.reject_seed(native, "adapter.json", lambda m: m["agent"]["tts_handoff_ms"].pop(), "whole reply")
+        for change, reason in ((lambda rows: rows[1].update(timestamp_ms=0), "timestamp_ms"),
+                               (lambda rows: rows[2].update(up_bytes=0), "up_bytes"),
+                               (lambda rows: rows[1].update(down_bytes=False), "down_bytes"),
+                               (lambda rows: rows.pop(), "veth totals")):
+            self.reject_seed(native, "wire_bytes_series.jsonl", change, reason)
+        self.reject_seed(native, "voice-timeline.jsonl", lambda rows: rows.pop(), "caller turn")
+        self.reject_seed(native, "voice-timeline.jsonl", lambda rows: rows.append(dict(rows[-1], sample_10ms=len(rows))), "caller turn")
+        for name in ("voice-timeline.jsonl", "reply-timeline.jsonl"):
+            for bad in (dict(epoch=0), dict(schema_version=0), dict(suite="av"), dict(sample_10ms=1), dict(matched=1)):
+                self.reject_seed(native, name, lambda rows: rows[0].update(bad), "tick 0")
+            self.reject_seed(native, name, lambda rows: rows[0].update(matched=False, latency_ms=None), "coverage")
+        self.reject_seed(native, "transcript.json", lambda t: t.update(hypothesis="other"), "word error")
+        self.reject_seed(native, "report.json", lambda r: r["downlink"].pop("ttfa_ms"), "missing downlink.ttfa_ms")
+        self.reject_seed(native, "report.json", lambda r: r["uplink"].update(unknown=20), "no label for uplink.unknown")
+        echo = next(cell for cell in self.cells if cell.profile == "aec")
+        self.reject_seed(echo, "voice-timeline.jsonl", lambda rows: rows[-1].update(matched=True, latency_ms=1), "after the caller")
+        self.reject_seed(echo, "reply-timeline.jsonl", lambda rows: rows[0].update(latency_ms=1), "latency_ms")
+
+    def test_agent_evidence(self):
+        for key, bad in (("negotiated_codec", "aac"), ("sample_rate_hz", 1), ("channels", 2), ("bitrate_bps", 0),
+                         ("max_latency_ms", 1500), ("fallback", True), ("renegotiated", True)):
+            field = "agent.fallback/renegotiated" if key in ("fallback", "renegotiated") else f"agent.{key}"
+            self.reject_seed(self.impaired, "adapter.json", lambda m: m["agent"].update({key: bad}), field)
+
     def test_a_staged_epoch_is_never_published(self):
         with patch.object(registry, "ACTIVE", registry.SELECTED.number - 1):
             with self.assertRaisesRegex(ValueError, "rehearsal"):
@@ -1032,6 +1253,11 @@ class Voice(Cases, unittest.TestCase):
             # The A/V suite has epochs of its own, so this gets as far as looking for the bundle.
             with self.assertRaisesRegex(ValueError, "no index.json"):
                 main.publish(run, self.root / "missing", None, RUN, COMMIT, HOST)
+
+    def test_older_epochs_say_nothing_of_the_address(self):
+        cell = next(c for c in self.cells if c.profile == "nat-rebind")
+        _, seed = voice.capture(self.good, cell, 1)
+        self.assertFalse({"rebinds", "rebind_ms", "rebind_detected_ms"} & seed.keys())
 
     def test_voice_capture_checks_both_roles_before_publication(self):
         root = self.copy()
@@ -1173,9 +1399,16 @@ class Voice(Cases, unittest.TestCase):
             return lambda root: self.rewrite(root / path, change)
 
         rebind = next(cell for cell in self.cells if cell.profile == "nat-rebind").path / "2"
+        tcp = next(cell for cell in self.cells if cell.adapter == "ws-opus").path / "2/adapter.json"
         reply = next(cell for cell in self.cells if cell.profile == "tts-blackout-500").path / "2"
         return {
             "voided: speech bypassed the link": ("byte floor", edit(cell / "adapter.json", lambda value: value["encoded_bytes"].update(up=3_000_000))),
+            "voided: wrong protocol": ("wrong media protocol", edit(cell / "backend.json", lambda value: value["flows"][0].update(protocol="tcp"))),
+            "voided: wrong TCP connection": ("WebSocket history", edit(tcp, lambda value: value["connections"][0].update(local="10.231.0.1:40001"))),
+            "voided: wrong caller TCP port": ("caller.tcp", edit(tcp, lambda value: value["tcp"].update(local="10.231.0.1:40001"))),
+            "voided: wrong agent TCP port": ("agent.tcp", edit(tcp, lambda value: value["agent"]["tcp"].update(remote="10.231.0.1:40001"))),
+            "voided: decoy socket": ("selected Voice flows", edit(cell / "backend.json", lambda value: value["flows"][0].update(up=1))),
+            "voided: no rotation": ("address rotation", edit(rebind / "backend.json", lambda value: value["phase_evidence"][0].update(addresses=["10.231.0.1"]))),
             "voided: fallback transport": ("expected runtime transport", edit(cell / "adapter.json", lambda value: value.update(transport="websocket"))),
             "voided: missing agent": ("field=agent", edit(cell / "adapter.json", lambda value: value.pop("agent"))),
             "voided: fell back": ("fallback", edit(cell / "adapter.json", lambda value: value.update(fallback=True))),
@@ -1203,10 +1436,10 @@ class Voice(Cases, unittest.TestCase):
     def test_setup_ends_with_the_first_sound_to_arrive(self):
         rows = lambda *late: [dict(sample_10ms=at, latency_ms=value) for at, value in enumerate(late)]
         # Queued speech arrives in a burst, and dropped speech never does. Both got through 640 ms in.
-        self.assertEqual(voice.first_heard(rows(640, 630, 625)), 640)
-        self.assertEqual(voice.first_heard(rows(None, None, 620, 610.5)), 640)
-        self.assertEqual(voice.first_heard(rows(None, 640, 620)), 640)
-        self.assertIsNone(voice.first_heard(rows(None, None)))
+        self.assertEqual(voice_bundle.first_heard(rows(640, 630, 625)), 640)
+        self.assertEqual(voice_bundle.first_heard(rows(None, None, 620, 610.5)), 640)
+        self.assertEqual(voice_bundle.first_heard(rows(None, 640, 620)), 640)
+        self.assertIsNone(voice_bundle.first_heard(rows(None, None)))
         cold = next(cell for cell in self.cells if cell.profile == "cold-connect-200")
         metrics = voice.capture(self.good, cold, 1)[1]["metrics"]
         self.assertAlmostEqual(metrics["uplink.first_heard_ms"], 680)
@@ -1305,6 +1538,51 @@ class RunDiff(unittest.TestCase):
         self.assertEqual(result["objective"][0]["cell_reason"], {"old": None, "new": "No capture"})
         self.assertEqual(result["neutral"][0]["change"], "unmeasured")
         self.assertIn("No capture", diff.markdown(result))
+
+
+@unittest.skipUnless(graded_outages("nat-rebind"), "only Epoch 4 and later grade a call that never recovers")
+class StagedRebind(unittest.TestCase):
+    """The publisher asks of an outage what capture asked, from the same evidence."""
+
+    MOVED, STUCK = CELLS = [next(cell for cell in voice.matrix() if (cell.adapter, cell.profile) == (name, "nat-rebind"))
+                            for name in ("moq-js-direct", "ws-opus")]
+    rewrite = Cases.rewrite
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "bundle"
+        for module, name in Voice.modules:
+            self.enterContext(patch.object(module, name, return_value=self.CELLS))
+        synthetic_voice.bundle(self.root, marked=False)
+
+    def test_each_call_says_what_became_of_its_address(self):
+        for cell in self.CELLS:
+            _, seed = voice.capture(self.root, cell, 1)
+            backend = json.loads((self.root / cell.path / "1/backend.json").read_text())
+            stuck = cell is self.STUCK
+            with self.subTest(row=cell.adapter):
+                self.assertEqual({key: seed[key] for key in ("rebinds", "rebind_ms", "rebind_detected_ms")},
+                                 {key: backend[key] for key in ("rebinds", "rebind_ms", "rebind_detected_ms")})
+                self.assertEqual((seed["rebinds"] == 0, seed["rebind_detected_ms"] is None), (stuck, stuck))
+                self.assertEqual(seed["metrics"]["downlink.speech_coverage_pct"] == 0, stuck)
+
+    def test_an_outage_needs_its_evidence(self):
+        for file, field, change in (
+                ("backend", "rebind_verified", lambda v: v.pop("rebind_verified")),
+                ("backend", "rebind_ms", lambda v: v.update(rebind_ms=1)),
+                ("backend", "rebind_detected_ms", lambda v: v.update(rebind_detected_ms=9000)),
+                ("adapter", "rebind_detected_monotonic_ms", lambda v: v.pop("rebind_detected_monotonic_ms")),
+                ("adapter", "never saw", lambda v: v["agent"].update(tts_handoff_ms=[1])),
+                ("report", "audible reply", lambda v: v["downlink"].update(speech_coverage_pct=50)),
+                ("presentation", "reply origin", lambda v: v["downlink"]["raw_timestamps"].update(audio=[{}])),
+                ("adapter", "encoder_backend", lambda v: v.update(encoder_backend=None))):
+            path = self.root / self.STUCK.path / f"1/{file}.json"
+            kept = path.read_text()
+            self.rewrite(path, change)
+            with self.subTest(file=file, field=field), self.assertRaisesRegex(ValueError, field):
+                voice.capture(self.root, self.STUCK, 1)
+            path.unlink()
+            path.write_text(kept)
+        voice.capture(self.root, self.STUCK, 1)
 
 
 if __name__ == "__main__":

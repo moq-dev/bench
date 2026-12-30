@@ -14,7 +14,7 @@ import { latest } from "@/lib/data";
 import { resourceFacts } from "@/lib/readout";
 import { protocol, rate, rows } from "@/lib/views";
 import { VOICE_DOCS } from "@/lib/voice/files";
-import { canceller, cell, choice, conditions, groupOf, notes, page, settings, tables, tests, time } from "@/lib/voice/run";
+import { addressChange, canceller, cell, choice, conditions, groupOf, notes, page, settings, tables, tests, time } from "@/lib/voice/run";
 
 export function getStaticPaths() {
 	return Object.keys(latest("voice")?.cells ?? {}).map((path) => {
@@ -129,7 +129,8 @@ const raw = [
 									: []),
 								["Echo canceller", canceller(seen.canceller).replace(/^no .*/, "None")],
 								["Encoder", seen.encoder],
-								["Decoder", seen.decoder],
+								["Decoder", seen.decoder ?? "Never ran"],
+								...addressChange(seen),
 								...resourceFacts(run, seen),
 								["Route", seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote],
 								["Reply captured", CAPTURED[seen.presentation]],

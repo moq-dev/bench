@@ -25,11 +25,17 @@ class AgentClock(NamedTuple):
     origin_ms: float
 
 
-def _clock(path, samples):
+def _read(timestamps):
+    """Load a capture's log, which is a file or its parsed contents."""
+    data = json.loads(Path(timestamps).read_text()) if isinstance(timestamps, (str, Path)) else timestamps
+    if not isinstance(data, dict):
+        raise ValueError("invalid voice timestamps")
+    return data
+
+
+def _clock(timestamps, samples):
     """Parse a monotonic capture clock relative to its declared origin."""
-    if path is None:
-        return np.arange(samples, dtype=np.float64) / 48, 0.0
-    return _handoffs(json.loads(Path(path).read_text()), samples)
+    return _handoffs(_read(timestamps), samples)
 
 
 def _origin(data):
@@ -48,7 +54,7 @@ def _handoffs(data, samples):
         if blocks:
             raise ValueError("timestamps contain audio for an empty capture")
         return clock, origin
-    if not blocks or blocks[0].get("sample") != 0:
+    if not blocks or not all(isinstance(block, dict) for block in blocks) or blocks[0].get("sample") != 0:
         raise ValueError("voice audio timestamps must start at sample zero")
     previous_time = None
     for index, block in enumerate(blocks):
@@ -56,7 +62,7 @@ def _handoffs(data, samples):
         end = blocks[index + 1].get("sample") if index + 1 < len(blocks) else samples
         capture = block.get("capture_ms")
         if (
-            type(start) is not int
+            type(start) is not int or type(end) is not int
             or not 0 <= start < end <= samples
             or type(capture) not in (int, float)
             or not math.isfinite(capture)
@@ -89,16 +95,16 @@ def playout_floor(manifest):
     return manifest["agent"]["min_latency_ms"] or 0
 
 
-def agent_clock(path, samples, floor_ms=None):
+def agent_clock(timestamps, samples, floor_ms=None):
     """Date every sample by when the stack handed over its whole chunk, and by when the agent took it.
 
     Chunks are used in order, so one waits for any before it. An agent that only gets audio as it
     plays logs no `received`, because its hand-off is the only time there is. From Epoch 4, every
     other agent logs nothing else, and this plays its chunks to it at 48 kHz.
     """
-    data = json.loads(Path(path).read_text()) if path else {}
+    data = _read(timestamps)
     if "received" not in data:
-        heard, origin = _handoffs(data, samples) if path else _clock(None, samples)
+        heard, origin = _handoffs(data, samples)
         return AgentClock(heard, heard, None, origin)
     if EPOCH < 4:
         heard, origin = _handoffs(data, samples)
@@ -130,7 +136,7 @@ def _alignment(reference, capture, clock, corpus):
     """Return the alignment shared by every voice scoring path."""
     reference = np.asarray(reference, dtype=np.int16)
     capture = np.asarray(capture, dtype=np.int16)
-    matches = locate(reference, _unstamp(reference, corpus), capture, clock) if len(capture) else {}
+    matches = locate(reference, _unstamp(reference, corpus), capture, clock, round_wait=EPOCH >= 4) if len(capture) else {}
     latency = [None] * (len(reference) // audio.STEP)
     for sample, position in matches.items():
         latency[sample // audio.STEP] = float(clock[position] - sample / 48)

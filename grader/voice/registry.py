@@ -28,6 +28,8 @@ class Epoch(NamedTuple):
     first_schema: int
     schema_version: int
     policy: str
+    # False for an epoch retired before any run was published, which leaves its folder unlocked.
+    published: bool = True
 
 
 def _epochs(data: dict) -> tuple[dict[int, Epoch], int, int | None]:
@@ -40,6 +42,8 @@ def _epochs(data: dict) -> tuple[dict[int, Epoch], int, int | None]:
     active, staged = data["active"], data.get("staged")
     if active not in epochs or staged is not None and (staged not in epochs or staged <= active):
         raise ValueError("the active and staged Voice epochs must be listed, the staged one last")
+    if any(type(epoch.published) is not bool for epoch in epochs.values()) or not epochs[active].published:
+        raise ValueError("only a retired Voice epoch can be marked unpublished")
     return epochs, active, staged
 
 
@@ -164,6 +168,11 @@ def _kinds(number: int) -> dict[str, str]:
     return kinds
 
 
+def kind_of(number: int, scenario: str | None) -> str | None:
+    """Name the kind of an epoch's scenario, or None for one that it does not list."""
+    return _kinds(number).get(scenario)
+
+
 def _since(entries: dict, schema: int) -> dict:
     return {key: entry for key, entry in entries.items() if entry.get("since_schema", 1) <= schema}
 
@@ -226,7 +235,7 @@ def validate(report: dict, schema: int) -> None:
 
     A scenario that its epoch does not list, such as a scorer's own test, has to have every required value.
     """
-    kind = _kinds(report["epoch"]).get(report.get("scenario"))
+    kind = kind_of(report["epoch"], report.get("scenario"))
     for key, entry in _since({**METRICS, **SCHEMA["fields"]}, schema).items():
         section, *path = key.split(".")
         value = report.get(section)

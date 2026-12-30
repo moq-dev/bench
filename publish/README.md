@@ -133,8 +133,8 @@ The cell pages show it as the stack's own count, and never rank by it.
 
 ## The workflow
 
-[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. It also runs Voice
-by itself at 08:00 UTC on the 2nd of each month. With `publish` it
+[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. Each month it
+also runs A/V on the 1st and Voice on the 2nd, both at 08:00 UTC. With `publish` it
 starts from a run that is [already measured](#when-publishing-fails). With `rehearse` it measures, checks and seals a full
 run, and nothing can publish it, `publish` included. With `deploy` it only rebuilds the site from the runs
 already published, or says that there are none yet. Runs of both suites wait for each other,
@@ -148,6 +148,12 @@ shares nothing with the ones that hold a token:
 | `build` | GitHub's, new for each job | The site's npm packages | None |
 | `deploy` | GitHub's, new for each job | `wrangler` | The Cloudflare token |
 
+- `run` and the schedule measure and upload the commit at [`release/bench`](#promoting-a-release), never `main` itself.
+  `rehearse` measures `main`, `publish` and `deploy` run the publisher from `main`, and `build` and `deploy` always
+  take the newest site from `main`. `upload` checks out the very commit that `measure` names. Both first refuse a
+  commit that `main` doesn't contain, and `upload` does so before any of it runs beside a secret.
+- GitHub reads `bench.yml` from `main` while the checkout may be older, so whatever depends on the checkout is a stage of
+  [`ci/measure`](ci/measure) or [`ci/upload`](ci/upload).
 - `measure` seals the run with a public key, because anyone can download the artifacts of a public repository, and a run
   that fails the checks in `upload` must never be seen. `upload` checks the whole archive before extracting it into
   a fresh directory. Only directories and regular files at unique relative paths are allowed. The publisher also
@@ -155,9 +161,41 @@ shares nothing with the ones that hold a token:
 - Each job fetches what the one before it uploaded by artifact ID, which a later artifact can't take over. A re-run of a measuring dispatch whose `measure` job was skipped instead fetches that run's sealed `run` artifact by the current workflow run ID. `publish` takes an immutable sealed artifact ID, so a later rerun cannot replace the selected capture. `deploy` re-runs keep their normal site-artifact downloads.
 - None of this can make a compromised contender's numbers true.
 
+## Promoting a release
+
+Both suites publish from one branch, `release/bench`, which only ever fast-forwards along `main`. What lands on `main`
+is therefore never measured into the locked `runs/` before it is promoted. Promote a commit once all of these hold for
+that exact commit of `main`:
+
+- `just ci` is green.
+- A default `rehearse` is green for **every suite whose cron is enabled**, and for the suite being launched or cut over.
+  One suite's rehearsal is never enough while the other suite publishes too, because the branch moves both.
+
+`rehearse` measures the tip of `main` at dispatch. Check that both successful rehearsals show the same `headSha`,
+then promote from a clean checkout of that commit, where the pre-push hook runs `just ci` once more:
+
+```bash
+gh workflow run bench.yml -R moq-dev/bench -f action=rehearse -f suite=av
+gh workflow run bench.yml -R moq-dev/bench -f action=rehearse -f suite=voice
+gh run list -R moq-dev/bench --workflow bench.yml --status success --json displayTitle,headSha \
+  --jq '.[] | select(.displayTitle | startswith("rehearse"))'
+git push origin <verified-main-sha>:refs/heads/release/bench
+```
+
+Never force the push. If GitHub refuses it, `release/bench` has left `main`, and the workflow refuses it too.
+
+**Some changes on `main` are a cutover.** These are any change to the `moq` pin in `flake.lock`, an active epoch, an active
+`SCHEMA_VERSION` or an active matrix, to a stage or input of `ci/measure` or `ci/upload`, or to the files that `pull`
+hands to the site. Publish or close out any [kept run](#when-publishing-fails) before landing one, since `main` can't
+publish it afterwards. Then rehearse every suite with a cron and promote **before the next cron**. Otherwise the cron
+seals a run that `main` can't publish.
+
+Any other change can wait on `main`. A staged epoch that leaves all of those alone needs no compatibility branch in an
+adapter just to keep the cron safe, once `release/bench` is at a clean commit.
+
 ## One-time setup
 
-The workflow needs these, and all but the runner in step 7 have existed since 2026-12-24. All names are exact.
+The workflow needs these, and all but the runner in step 7 and the branch in step 8 have existed since 2026-12-24. All names are exact.
 Cloudflare items go in the account that owns `moq.dev`.
 
 1. R2 bucket `bench-moq-dev`, with public access off, since the Worker serves it. Lock the prefix `runs/` indefinitely
@@ -188,6 +226,22 @@ Cloudflare items go in the account that owns `moq.dev`.
    rerun at most two captures voided by `ContendedHost`, and publishes the log
    with its evidence ([issue 94](https://github.com/moq-dev/bench/issues/94)).
    Only `measure` in `bench.yml` names its labels.
+8. The branch `release/bench`. First protect it from force pushes and deletion:
+
+   ```bash
+   gh api repos/moq-dev/bench/rulesets --input - <<'JSON'
+   {
+     "name": "Release",
+     "target": "branch",
+     "enforcement": "active",
+     "conditions": { "ref_name": { "include": ["refs/heads/release/bench"], "exclude": [] } },
+     "rules": [{ "type": "non_fast_forward" }, { "type": "deletion" }]
+   }
+   JSON
+   ```
+
+   Then [promote](#promoting-a-release) a first commit that has `publish/ci/`, which creates it. Until it exists, `run` and the
+   schedule fail at their checkout, before measuring anything.
 
 ## When publishing fails
 
@@ -195,7 +249,8 @@ Cloudflare items go in the account that owns `moq.dev`.
 exception is a checkout that changed while it measured, since such a run isn't its commit's. The run stays sealed on GitHub
 for 30 days, and nothing has to be measured again:
 
-- **An upload was interrupted:** re-run the `upload` job.
+- **An upload was interrupted:** re-run the `upload` job. It uses the commit that was measured. Re-running every job
+  uses `release/bench` instead, so don't promote until the run is published.
 - **The publisher has a bug:** land the fix on `main`, then dispatch `publish` with the suite and the ID of the sealed artifact
   from the measuring workflow:
 
@@ -208,5 +263,5 @@ record its workflow run ID and the reason in an issue, never its scores. Re-runn
 new measurement takes a new dispatch.
 
 The fix can't change what counts as a passing run. A run measured under another `SCHEMA_VERSION`, matrix or `moq` pin is
-refused, so publish before `main` changes any of them. If part of the run was uploaded, its description can't change either,
+refused, so publish before `main` changes any of them, which is a [cutover](#promoting-a-release). If part of the run was uploaded, its description can't change either,
 because R2 keeps what it has.

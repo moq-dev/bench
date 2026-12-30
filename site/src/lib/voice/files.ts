@@ -49,7 +49,9 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 		"cells[…].status": "`ok`, or `missing`, `void` or `failed` with a `reason`. A published run has only `ok`.",
 		'cells[…].summary["<metric>"]': "`{median, iqr, min, max}` over the seeds, or null when any seed measured nothing.",
 		'cells[…].seeds["<seed>"]':
-			"`metrics`, the transcript in `heard`, its `errors`, and the observed route, codec, max latency (`budget_ms`), repair features and canceller.",
+			"`metrics`, the transcript in `heard`, its `errors`, and the observed route, codec, max latency (`budget_ms`), repair features and canceller. A null `decoder` means the reply decoder never ran.",
+		"cells[…].seeds[…].rebinds":
+			"From Epoch 4 on nat-rebind, 1 means the agent saw the caller at its new address and 0 means it never did. Both `rebind_ms` (address change) and `rebind_detected_ms` (stack detection) count from the start of the turn. A null detection time means the stack never reported the change.",
 		"cells[…].seeds[…].errors":
 			"`{word, heard}` for word number `word` of `caller.words`, where `heard` is null if it is gone, or `{before, heard}` for a word nobody said.",
 		caller: "The sentence every caller says, split into `words`. `key` lists the ones that carry its facts.",
@@ -72,7 +74,7 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 		"Never quote ViSQOL, word error rate or a delay without the metrics in its `with` list. They cover only what arrived.",
 		"Never compare runs whose `epoch` or `schema_version` differ.",
 		"Report the spread across seeds, not just the median.",
-		"Null means nothing was measured. It is not zero.",
+		"A null value has the meaning listed for that field. Never count it as zero.",
 		"Direct stacks have no relay or SFU, so `resources.server.*` is null.",
 		"Compare `resources.*` across runs only when `host` matches.",
 		"Read `notes` first. Some rows are not set up the same way.",

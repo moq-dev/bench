@@ -20,6 +20,8 @@ def validate(report):
     if version not in SUPPORTED_SCHEMA_VERSIONS or report.get("suite") != SUITE or epoch is None or version < epoch.first_schema:
         raise ValueError("unsupported voice report schema")
     sections = [value for value in (report.get("uplink"), report.get("downlink")) if isinstance(value, dict)]
+    if version >= 19 and len(sections) != 2:
+        raise ValueError("voice report requires both uplink and downlink")
     if not sections:
         raise ValueError("voice report has no media section")
     aec = report.get("aec")
@@ -37,7 +39,8 @@ def validate(report):
             raise ValueError("added_delay_ms does not match ttfa_ms")
     if version >= 4:
         normalizer_version = report.get("text_normalizer_version")
-        if type(normalizer_version) is not int or normalizer_version not in SUPPORTED_TEXT_NORMALIZER_VERSIONS:
+        expected_normalizer = 2 if epoch.number >= 4 else 1
+        if type(normalizer_version) is not int or normalizer_version not in SUPPORTED_TEXT_NORMALIZER_VERSIONS or normalizer_version != expected_normalizer:
             raise ValueError("missing or invalid voice provenance text_normalizer_version")
         for key in ("asr_model_sha256", *(("corpus_manifest_sha256",) if version >= 7 else ())):
             digest = report.get(key)

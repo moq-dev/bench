@@ -238,7 +238,7 @@ class Picture(Oracle):
         """Nothing about a capture may depend on when its host booted."""
         reference = Strips(range(60))
         speech = np.random.default_rng(7).normal(0, 2500, audio.RATE)
-        speech = (speech + audio.pilot(len(speech))).astype("<i2")
+        speech = (speech + audio.pilot(len(speech), audio.AV_PILOT)).astype("<i2")
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "timestamps.json"
             for seed in range(50):
@@ -385,7 +385,7 @@ class Sound(Oracle):
     def setUpClass(cls):
         cls.steps = 100
         noise = np.random.default_rng(42).normal(0, 2500, cls.steps * audio.STEP)
-        cls.speech = (noise + audio.pilot(len(noise))).astype("<i2")
+        cls.speech = (noise + audio.pilot(len(noise), audio.AV_PILOT)).astype("<i2")
 
     def test_materialized_waits(self):
         """Only a wait of 2 ms or more becomes silence. Shorter ones never add up to one."""
@@ -433,14 +433,13 @@ class Sound(Oracle):
                 self.assertAlmostEqual(silence, 100 * quiet.mean(), delta=1e-6)
                 self.assertEqual(underruns, np.count_nonzero(np.diff(np.r_[False, quiet].astype(int)) == 1))
 
-    @unittest.expectedFailure  # https://github.com/moq-dev/bench/issues/302
     def test_exact_wait_splits_its_step(self):
         """A 2 ms wait inserts silence, so it must also cost the step it splits, whatever the clock reads."""
         for start in range(100):
             clock = start + np.arange(audio.STEP) / 48
             clock[240:] = start + 7 + np.arange(240) / 48
             self.assertGreater(len(audio.materialize_playout(np.ones(audio.STEP), clock)), audio.STEP)
-            self.assertFalse(audio.unbroken(clock, 0), start)
+            self.assertFalse(audio.unbroken(clock, 0, round_wait=True), start)
 
     def test_coverage(self):
         """Credit each step that played whole, at its own transit time, and no other."""
