@@ -199,6 +199,7 @@ class Runner(Folder):
             transport.verify(SENDER, 1, self.manifest, self.impaired, {"origin_ms": 5000}, diagnostic=True)
 
     def test_quick_plan_and_paired_summary(self):
+        self.assertTrue(set(quick.VOICE_PROFILES) <= set(voice_profiles()))
         self.assertEqual(select_plan("av", baseline=True).av, ("moq-native-direct", "webrtc-chrome-p2p"))
         self.assertEqual(select_plan("voice", baseline=True).voice, ("moq-js-direct", "webrtc-chrome-tuned"))
         av = self.root / "quick/av/moq-native-direct/bufferbloat/cellular-step/sender/1/report.json"
