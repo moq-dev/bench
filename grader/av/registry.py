@@ -42,16 +42,23 @@ SCHEMA = tomllib.loads((FOLDER / "schema.toml").read_text())
 
 def metrics(schema):
     """Only include entries present when this schema shipped. Check pairs on every surface."""
+    for key, entry in SCHEMA["metrics"].items():
+        if unknown := set(entry.get("with", ())) - SCHEMA["metrics"].keys():
+            raise ValueError(f"A/V metric {key} is paired with unknown {sorted(unknown)}")
     found = {key: entry for key, entry in SCHEMA["metrics"].items() if entry.get("since_schema", 1) <= schema}
     tables = {table["id"] for table in SCHEMA["tables"]}
     for key, entry in found.items():
         if (entry.keys() - SETTINGS or not {"label", "unit", "about", "better", "table"} <= entry.keys()
                 or entry["table"] not in tables or entry["better"] not in ("lower", "higher", "zero", "none")
-                or (entry.get("type") in TYPES) == entry.get("derived", False)):
+                or (entry.get("type") not in TYPES) != entry.get("derived", False)):
             raise ValueError(f"invalid A/V metric {key}")
+    for key, entry in tuple(found.items()):
+        if "with" in entry:
+            found[key] = {**entry, "with": [other for other in entry["with"] if other in found]}
+    for key, entry in found.items():
         for other in entry.get("with", ()):
             pair = found.get(other)
-            if not pair or pair.get("dynamic") and not entry.get("dynamic"):
+            if pair.get("dynamic") and not entry.get("dynamic"):
                 raise ValueError(f"A/V metric {key} needs {other}")
             # Quick reads only grader reports. Link rates and resources are computed at publication.
             if "quick" in entry and not pair.get("derived") and "quick" not in pair:
@@ -78,12 +85,14 @@ def tables():
 
 
 def columns(schema):
-    return [dict(key=key, **{name: value for name, value in column.items() if name != "order"})
-            for key, column in ordered(metrics(schema), "column")]
+    return [dict(key=key, **{name: value for name, value in column.items() if name not in ("order", "since_schema")})
+            for key, column in ordered(metrics(schema), "column")
+            if column.get("since_schema", 1) <= schema]
 
 
-def quick():
-    return tuple((column["label"], key) for key, column in ordered(METRICS, "quick"))
+def quick(schema=SELECTED.schema_version):
+    return tuple((column["label"], key) for key, column in ordered(metrics(schema), "quick")
+                 if column.get("since_schema", 1) <= schema)
 
 
 def validate(report, dynamic):
@@ -95,7 +104,13 @@ def validate(report, dynamic):
         if not isinstance(value, dict):
             raise ValueError(f"invalid {section}")
         if entry.get("dynamic") and not dynamic:
-            if path[0] in value:
+            present = True
+            for name in path:
+                if not isinstance(value, dict) or name not in value:
+                    present = False
+                    break
+                value = value[name]
+            if present:
                 raise ValueError(f"unexpected {key} on a stationary profile")
             continue
         for name in path:

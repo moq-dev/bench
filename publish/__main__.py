@@ -3,9 +3,7 @@
 import argparse
 import hashlib
 import json
-import os
 import subprocess
-import sys
 from pathlib import Path
 
 from grader.voice import registry
@@ -21,26 +19,17 @@ SUITES = {suite.SUITE: suite for suite in (run, voice)}
 
 def selected_registry():
     """Select the epoch registry named by the command's suite before importing epoch data."""
-    suite = "av"
-    explicit_suite = False
-    for index, argument in enumerate(sys.argv):
-        if argument == "--suite" and index + 1 < len(sys.argv):
-            suite = sys.argv[index + 1]
-            explicit_suite = True
-            break
-    if not explicit_suite and "--epoch" in sys.argv:
-        number = int(sys.argv[sys.argv.index("--epoch") + 1])
-        if number not in av_registry.SELECTABLE and number in registry.SELECTABLE:
-            suite = "voice"
-    found = registry if suite == "voice" else av_registry
-    if "--epoch" in sys.argv:
-        number = int(sys.argv[sys.argv.index("--epoch") + 1])
-        if number != found.SELECTED.number:
-            sys.stdout.flush()
-            sys.stderr.flush()
-            os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]],
-                      {**os.environ, found.VARIABLE: str(number)})
-    return found
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--suite", choices=SUITES)
+    parser.add_argument("--epoch", type=int)
+    args, _ = parser.parse_known_args()
+    if args.suite == "voice":
+        return registry
+    if args.suite == "av":
+        return av_registry
+    if args.epoch in registry.SELECTABLE and args.epoch not in av_registry.SELECTABLE:
+        return registry
+    return av_registry
 
 
 def pointer(suite, description: dict, held: dict | None) -> dict | None:
