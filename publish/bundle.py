@@ -19,10 +19,10 @@ from pathlib import Path
 PACKAGES = ("@moq/net", "@moq/watch", "@moq/publish", "hls.js", "livekit-client")
 ENTRYPOINTS = {
     "@moq/net": 'import { Connection } from "@moq/net"; export const connect = (url) => new Connection({ url: new URL(url) });\n',
-    "@moq/watch": 'import { Broadcast } from "../node_modules/@moq/watch/src/broadcast.ts"; export const player = (input) => new Broadcast(input);\n',
-    "@moq/publish": 'import { Broadcast } from "../node_modules/@moq/publish/src/broadcast.ts"; export const broadcast = (input) => new Broadcast(input);\n',
+    "@moq/watch": 'import { Player } from "@moq/watch"; export const player = (canvas, origin, name) => new Player({ origin, name, video: { canvas, visible: "always" }, audio: { volume: 1 } });\n',
+    "@moq/publish": 'import * as Publish from "@moq/publish"; export const broadcast = (origin, name, source) => new Publish.Broadcast({ origin, name, display: source.display });\n',
     "hls.js": 'import Hls from "hls.js"; export const player = (video, source) => { const hls = new Hls(); hls.loadSource(source); hls.attachMedia(video); return hls; };\n',
-    "livekit-client": 'import LiveKit from "../node_modules/livekit-client/dist/livekit-client.umd.js"; export const room = (url, token) => new LiveKit.Room({});\n',
+    "livekit-client": 'import { Room } from "livekit-client"; export const room = (url, token) => new Room().connect(url, token);\n',
 }
 
 
@@ -94,24 +94,47 @@ def measure(output: Path) -> dict:
             subprocess.run([
                 esbuild, str(names[package]), "--bundle", "--minify", "--format=esm", "--splitting",
                 "--platform=browser", f"--outdir={outdir}", f"--metafile={metafile}",
-                "--log-level=warning",
+                "--log-level=warning", "--external:*?worklet",
             ], check=True, cwd=root)
             files = sorted(p for p in outdir.iterdir() if p.is_file() and p.name != "meta.json")
             entry = next((p for p in files if p.name.startswith(name) and p.suffix == ".js"), None)
             if entry is None:
                 raise RuntimeError(f"esbuild produced no entry for {package}")
-            lazy = [dict(name=p.name, sizes=compressed(p.read_bytes())) for p in files if p != entry]
+            metadata = json.loads(metafile.read_text())["outputs"]
+            by_name = {Path(key).name: value for key, value in metadata.items()}
+            initial = {entry.name}
+            todo = [entry.name]
+            while todo:
+                current = todo.pop()
+                for imported in by_name.get(current, {}).get("imports", []):
+                    if imported.get("kind") == "dynamic-import":
+                        continue
+                    imported_name = Path(imported["path"]).name
+                    if imported_name in by_name and imported_name not in initial:
+                        initial.add(imported_name)
+                        todo.append(imported_name)
+            sizes = {p.name: dict(name=p.name, sizes=compressed(p.read_bytes())) for p in files}
             report_packages.append({
                 "name": package,
                 "version": package_version(package, root),
-                "entry": dict(name=entry.name, sizes=compressed(entry.read_bytes())),
-                "lazy_assets": lazy,
+                "entry": dict(name=entry.name, sizes={key: sum(sizes[item]["sizes"][key] for item in initial) for key in ("raw", "gzip", "brotli")}),
+                "initial_assets": [sizes[item] for item in sorted(initial) if item != entry.name],
+                "lazy_assets": [sizes[item] for item in sorted(sizes) if item not in initial],
             })
         # libav is deliberately listed even when esbuild leaves its wasm fallback out of the graph.
         assets = []
         for path in sorted(libav.iterdir()):
             if path.is_file() and (path.suffix in (".mjs", ".wasm") or ".wasm." in path.name):
                 assets.append(dict(name=f"@moq/libav/{path.name}", sizes=compressed(path.read_bytes())))
+        worklets = [
+            source / "js/watch/src/audio/render-worklet.ts",
+            source / "js/publish/src/audio/capture-worklet.ts",
+            source / "js/publish/src/video/capture-worker.ts",
+        ]
+        for path in worklets:
+            if not path.is_file():
+                raise RuntimeError(f"missing pinned worklet {path}")
+            assets.append(dict(name=f"worklet/{path.name}", sizes=compressed(path.read_bytes())))
         if not assets:
             raise RuntimeError("pinned @moq/libav has no JS/WASM assets to disclose")
     report = {

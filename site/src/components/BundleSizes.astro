@@ -1,6 +1,6 @@
 ---
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 type Size = { raw: number; gzip: number; brotli: number };
 type Report = {
@@ -10,8 +10,9 @@ type Report = {
 	packages: { name: string; version: string; entry: { sizes: Size }; lazy_assets: { name: string; sizes: Size }[] }[];
 	lazy_assets: { name: string; sizes: Size }[];
 };
-const path = resolve(process.cwd(), "site/public/bundle-sizes.json");
+const path = process.env.BENCH_DATA ? join(process.env.BENCH_DATA, "bundle-sizes.json") : resolve(process.cwd(), "public/bundle-sizes.json");
 const report: Report | undefined = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+if (import.meta.env.BENCH_BUNDLE_REQUIRED === "1" && !report) throw new Error("public build is missing bundle-sizes.json")
 const kb = (value: number) => `${(value / 1024).toFixed(1)} KiB`;
 ---
 
