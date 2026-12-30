@@ -126,7 +126,6 @@ Implementation steps:
 
 - [Voice Epoch 4: unify browser AEC room and recalibrate echo scenario](/quest/m3/voice-epoch-4-aec-room.md) - unified AEC room and `#250` calibration must land before rehearsal
 - [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - fair `nat-rebind` handling (`#248`) and `recovery_timeout_ms = 8000` (`#312`) must land before rehearsal
-- [Fix exact 2 ms wait rounding in grader/audio.py:unbroken() for new epochs](/quest/m3/fix-audio-unbroken-rounding.md) - Epoch 4 exact-2 ms rounding fix (`#302`) must land before rehearsal
 
 ## Hosts
 

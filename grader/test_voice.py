@@ -1017,6 +1017,17 @@ class VoiceTracking(unittest.TestCase):
                 for count, step in enumerate(spoken, 1):
                     self.assertAlmostEqual(latency[step + 1], count * ms, delta=0.2)
 
+    def test_exact_wait_breaks_a_step_from_epoch_four(self):
+        pcm = fixture(audio.BLOCK)
+        # The first step starts at 21 ms and resumes after 5 ms of sound and a 2 ms wait.
+        blocks = [dict(sample=0, capture_ms=21), dict(sample=240, capture_ms=28)]
+        clock, _ = voice_clock._handoffs(dict(origin_ms=0, audio=blocks), len(pcm))
+        for epoch in (1, 2, 3, 4):
+            with self.subTest(epoch=epoch), voice_epoch(epoch):
+                matches, latency = voice_clock._alignment(pcm, pcm, clock, {})
+                self.assertEqual(latency, [21 if epoch < 4 else None] + [23] * 9)
+                self.assertEqual(full_band_locate(pcm, pcm, clock, round_wait=epoch >= 4), matches)
+
     def test_stall_loses_the_step_it_interrupts(self):
         step = int(np.flatnonzero(self.steps)[60])
         # Waits add up within a step.
