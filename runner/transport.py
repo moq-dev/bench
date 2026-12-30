@@ -30,6 +30,22 @@ def endpoint(address, ip):
         raise mismatch("endpoint", ip, address, "expected media endpoint on veth")
 
 
+def move_regular(path: Path, destination: Path, label: str) -> None:
+    """Move adapter output only when it is a regular file owned by the role."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"missing or symlinked A/V {label}")
+    path.rename(destination)
+
+
+def read_json_regular(path: Path, label: str) -> dict:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"missing or symlinked {label}")
+    value = json.loads(path.read_text())
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must be an object")
+    return value
+
+
 SENDER_FIELDS = {"sender", "encoder", "audio_bitrate_bps", "opus_mode", "publisher_reports", "estimates",
                  "quality_limitation_reason", "quality_limitation_durations", "cpu_limited_pct"}
 RECEIVER_FIELDS = {"receiver", "decoder", "audio_decoder", "decoded_sizes", "latency_budget", "player", "received_bytes"}
@@ -324,17 +340,12 @@ def capture(cell: Cell, seed: int, source: Path, work: Path, *, references=None,
             shutil.rmtree(runner_dir, ignore_errors=True)
     receiver = work / ("peer" if cell.mode == "sender" else "impaired")
     for name in ("video.y4m", "audio.wav", "timestamps.json"):
-        path = receiver / name
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f"missing or symlinked A/V capture output {name}")
-        path.rename(work / name)
+        move_regular(receiver / name, work / name, f"capture output {name}")
     try:
         manifests = []
         for role in ROLES:
             path = work / role / "manifest.json"
-            if path.is_symlink() or not path.is_file():
-                raise ValueError(f"missing or symlinked {role} manifest.json")
-            manifests.append(json.loads(path.read_text()))
+            manifests.append(read_json_regular(path, f"{role} manifest.json"))
         manifest = merge(cell, *manifests)
     except ValueError as error:
         raise ValueError(f"cell={cell.path} seed={seed} {error}") from error

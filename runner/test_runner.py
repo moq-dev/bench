@@ -1717,6 +1717,37 @@ class Launch(Folder):
              supervisor.clean_env(self.root / "role", runtimes=("bun",)):
             pass
 
+    def test_early_child_exit_is_reported_as_called_process_error(self):
+        source, evidence = self.root / "source", self.root / "evidence"
+        source.mkdir()
+        evidence.mkdir()
+        (evidence / "profile.toml").touch()
+        command = [sys.executable, "-c", "import os; os._exit(7)"]
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            supervisor.launch(command, source, evidence, 0, config={})
+        self.assertEqual(failure.exception.returncode, 7)
+
+    def test_capture_outputs_reject_symlinks(self):
+        output = self.root / "output"
+        saved = self.root / "saved"
+        saved.write_text("capture")
+        output.symlink_to(saved)
+        with self.assertRaisesRegex(ValueError, "symlinked"):
+            transport.move_regular(output, self.root / "moved", "video.y4m")
+
+    def test_failed_capture_preserves_adapter_error_when_evidence_exists(self):
+        source, work = self.root / "source", self.root / "work"
+        source.mkdir()
+        work.mkdir()
+
+        def failed(*args, **kwargs):
+            Path(kwargs["config"]["work"], "evidence").mkdir()
+            raise RuntimeError("adapter primary error")
+
+        cell = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
+        with patch.object(transport, "launch", failed), self.assertRaisesRegex(RuntimeError, "adapter primary error"):
+            transport.capture(cell, 1, source, work)
+
     def test_relay_log_survives_a_killed_adapter_without_keep_failed(self):
         source, evidence = self.root / "source", self.root / "evidence"
         source.mkdir()

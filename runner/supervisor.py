@@ -90,14 +90,14 @@ def launch(command, source: Path, evidence: Path, min_idle_pct: float, sample=sa
             with subprocess.Popen(command, **options, stderr=log, start_new_session=True) as supervisor:
                 try:
                     if config is not None:
-                        with supervisor.stdin:
-                            payload = dict(config, profile_toml=text, runner_dir=str(evidence))
-                            try:
+                        try:
+                            with supervisor.stdin:
+                                payload = dict(config, profile_toml=text, runner_dir=str(evidence))
                                 supervisor.stdin.write(json.dumps(payload).encode())
-                            except BrokenPipeError:
-                                # The child exited before consuming its setup. Reap it so
-                                # the caller sees the actual exit status and stderr.
-                                raise subprocess.CalledProcessError(supervisor.wait(), command) from None
+                        except BrokenPipeError:
+                            # The child exited before consuming its setup. Reap it so
+                            # the caller sees the actual exit status and stderr.
+                            raise subprocess.CalledProcessError(supervisor.wait(), command) from None
                     monitor(supervisor, evidence / "host.jsonl", min_idle_pct, sample)
                 finally:
                     # Also reap both roles if startup or capture failed.

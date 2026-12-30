@@ -181,6 +181,15 @@ class Metrics(unittest.TestCase):
         record = envelope("summary", "play", dict(start=1.0), status="error")
         self.assertEqual(adapter.metric(json.dumps(record))["type"], "summary")
 
+    def test_aborted_summary_is_a_complete_manifest(self):
+        record = envelope("summary", "play", dict(start=1.0), status="aborted")
+        self.assertEqual(adapter.metric(json.dumps(record))["type"], "manifest")
+
+    def test_relay_alpn_must_match_client_transport(self):
+        adapter.verify_relay_transport("quic", "quic")
+        with self.assertRaisesRegex(ValueError, "accepted quic.*negotiated webtransport"):
+            adapter.verify_relay_transport("quic", "webtransport")
+
 
 class PlaybackStart(unittest.TestCase):
     def setUp(self):

@@ -204,7 +204,7 @@ def metric(line):
                 for key, value in record.items()}
     if record["type"] != "summary" or "media" not in schema:
         return record
-    if record.get("status") != "ok":
+    if record.get("status") not in ("ok", "aborted"):
         return record
     # The manifest keeps one shape across both, so published evidence does not depend on the pin.
     media = schema["media"]
@@ -445,8 +445,8 @@ def run(args, stack, work):
             manifest.update(topology="direct", transport=transport)
     if args.role == "impaired" or args.relay:
         link = session(endpoint)
-        if args.relay and args.role == "peer" and transport != link["transport"]:
-            raise ValueError(f"relay accepted {transport}, but the client negotiated {link['transport']}")
+        if args.relay and args.role == "peer":
+            verify_relay_transport(transport, link["transport"])
         manifest.update(transport=link["transport"], moq_version=link["version"])
         # Only a relay forwards, and it says what it is in its SETUP.
         peer = endpoint.find(r'received peer setup .*implementation: Some\("([^"/]+)')[1]
@@ -483,6 +483,12 @@ def run(args, stack, work):
         if direction == "down":
             manifest["encoded_bytes"] = {direction: relay.metrics_bytes()}
     args.manifest_out.write_text(json.dumps(manifest, indent=2))
+
+
+def verify_relay_transport(accepted: str, negotiated: str) -> None:
+    """Require the relay's accepted ALPN and client's negotiated transport to agree."""
+    if accepted != negotiated:
+        raise ValueError(f"relay accepted {accepted}, but the client negotiated {negotiated}")
 
 
 def main():
