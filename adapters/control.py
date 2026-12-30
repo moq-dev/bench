@@ -13,14 +13,14 @@ def publish(path: Path, value=None) -> None:
     temporary.replace(path)
 
 
-def await_file(path: Path, process=None, deadline_s: float = 20) -> dict:
-    """Wait for one announcement while failing if its producer exits or times out."""
+def await_file(path: Path, process=None, deadline_s: float | None = None) -> dict:
+    """Wait for one announcement, optionally failing if its producer times out."""
     path = Path(path)
-    deadline = time.monotonic() + deadline_s
+    deadline = None if deadline_s is None else time.monotonic() + deadline_s
     while not path.exists():
         if process is not None and process.poll() is not None:
             raise RuntimeError(f"endpoint exited with {process.returncode}")
-        if time.monotonic() >= deadline:
+        if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError(path)
         time.sleep(0.005)
     return json.loads(path.read_text())
