@@ -3,7 +3,9 @@
 import argparse
 import hashlib
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 from grader.voice import registry
@@ -15,6 +17,30 @@ from .store import Bucket, encode
 
 # Each suite has its own matrix, folder and pointer, so neither can hold up or change the other's results.
 SUITES = {suite.SUITE: suite for suite in (run, voice)}
+
+
+def selected_registry():
+    """Select the epoch registry named by the command's suite before importing epoch data."""
+    suite = "av"
+    explicit_suite = False
+    for index, argument in enumerate(sys.argv):
+        if argument == "--suite" and index + 1 < len(sys.argv):
+            suite = sys.argv[index + 1]
+            explicit_suite = True
+            break
+    if not explicit_suite and "--epoch" in sys.argv:
+        number = int(sys.argv[sys.argv.index("--epoch") + 1])
+        if number not in av_registry.SELECTABLE and number in registry.SELECTABLE:
+            suite = "voice"
+    found = registry if suite == "voice" else av_registry
+    if "--epoch" in sys.argv:
+        number = int(sys.argv[sys.argv.index("--epoch") + 1])
+        if number != found.SELECTED.number:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]],
+                      {**os.environ, found.VARIABLE: str(number)})
+    return found
 
 
 def pointer(suite, description: dict, held: dict | None) -> dict | None:
@@ -158,13 +184,14 @@ def measured(run_id: str) -> str:
 
 
 def main():
+    selected = selected_registry()
     parser = argparse.ArgumentParser(prog="python3 -m publish", description=__doc__)
-    registry.choose(parser)
+    selected.choose(parser)
     commands = parser.add_subparsers(dest="command", required=True)
 
     def add(name, text, *, suite=True):
         command = commands.add_parser(name, help=text)
-        registry.choose(command)
+        selected.choose(command)
         if suite:
             command.add_argument("--suite", choices=SUITES, default="av", help="what the bundle measured (default: %(default)s)")
         return command

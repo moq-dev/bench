@@ -192,7 +192,7 @@ def main():
         return module.main()
     parser = argparse.ArgumentParser(description=__doc__)
     registry.choose(parser)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("output", type=Path, nargs="?", default=Path(f"runs/{registry.SELECTED.number}/new-run"))
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--adapter", action="append", choices=ROWS, help="diagnostic only, repeatable, omits index.json")
     parser.add_argument("--scenario", action="append", choices=sum(GROUPS.values(), ()),

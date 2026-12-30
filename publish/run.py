@@ -27,8 +27,7 @@ SUITE, LATEST = "av", "latest.json"
 # The schema that each epoch's runs have.
 EPOCHS = {epoch.number: epoch.schema_version for epoch in registry.EPOCHS.values()}
 CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
-if SCHEMA_VERSION > 14:
-    CATALOG["metrics"] = {key: registry.describe(metric) for key, metric in registry.METRICS.items()}
+CATALOG["metrics"] = {key: registry.describe(metric) for key, metric in registry.METRICS.items()}
 BITRATE = "link.bitrate_bps"
 OFFERED = "link.offered_bitrate_bps"
 KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE, OFFERED,
@@ -298,4 +297,5 @@ def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_
                                                decoupled_latency=row.can_decoupled),
                              versions=versions.get(name)) for name, row in ROWS.items()},
         notes=CATALOG["notes"],
-        cells=cells)
+        cells=cells,
+        **({"tables": registry.tables(), "columns": registry.columns(SCHEMA_VERSION)} if SCHEMA_VERSION > 14 else {}))

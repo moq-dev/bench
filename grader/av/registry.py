@@ -26,10 +26,7 @@ def choose(parser):
 
 
 def policy(epoch=SELECTED):
-    found = tomllib.loads((ROOT / epoch.policy).read_text())
-    found.setdefault("epoch", epoch.number)
-    found.setdefault("schema_version", epoch.schema_version)
-    return found
+    return tomllib.loads((ROOT / epoch.policy).read_text())
 
 
 def readable_epoch(number, kind):

@@ -1,12 +1,10 @@
 """Summaries are computed only over complete, validated three-seed cells."""
 
 import json
-import math
 import re
 from collections import Counter
 from pathlib import Path
 
-from grader import perceptual
 from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
 from grader.av import registry
 from .common import Diagnostic, POLICY, SEEDS, diagnostic_flags, diagnostic_source_identity, fingerprint, regular, reports, selected_seeds, selectors, staged, summarize
@@ -18,7 +16,7 @@ EVIDENCE = (*TRANSPORT, "report.json", "timeline.jsonl", "comparison.mp4")
 MAY_BE_EMPTY = ("timeline.jsonl", "voice-timeline.jsonl")
 
 METRICS = {}
-for _key in registry.METRICS:
+for _key in registry.SCORES:
     _section, *_path = _key.split(".")
     if _section in ("startup", "video", "audio", "av_sync"):
         METRICS.setdefault(_section, []).append(".".join(_path))
@@ -34,18 +32,7 @@ def metrics(report, dynamic=False):
               dnsmos_model_sha256=report.get("dnsmos_model_sha256"))
     if report["startup"].get("warmup_s") != POLICY["warmup_s"]:
         raise ValueError("incompatible warmup_s")
-    result = {}
-    for section, paths in METRICS.items():
-        for path in paths:
-            if path.startswith("recovery.") and not dynamic:
-                continue
-            value = report[section]
-            for field in path.split("."):
-                if value is not None:
-                    value = value[field]
-            if value is not None and (type(value) not in (float, int) or not math.isfinite(value)):
-                raise ValueError(f"invalid {path}")
-            result[f"{section}.{path}"] = value
+    result = registry.validate(report, dynamic)
     if ("recovery" in report["video"]) != dynamic:
         raise ValueError("recovery metrics required only on dynamic profiles")
     return result

@@ -16,27 +16,15 @@ from . import run
 from .store import encode
 
 SITE = "https://bench.moq.dev"
-DELAY, FREEZE, FRAMES = "video.latency_ms.p95", "video.freeze_pct", "video.frames_received_pct"
-RATE, VMAF = run.BITRATE, "video.vmaf.mean"
+DELAY, VMAF = "video.latency_ms.p95", "video.vmaf.mean"
 TURN, REPLY, ADDED = "uplink.end_of_turn_ms", "downlink.speech_coverage_pct", "downlink.added_delay_ms"
-DELIVERY = {DELAY: "Video p95 ms", FREEZE: "Frozen %", FRAMES: "Frames received %"}
-QUALITY = {RATE: "Delivered kb/s", VMAF: "VMAF", run.OFFERED: "Offered kb/s", **DELIVERY}
 CODEC = "codec.bits_per_second"
-AV_SCALE = {RATE: .001, run.OFFERED: .001}
-AV = QUALITY | {
-    "audio.latency_ms.p95": "Audio p95 ms", "audio.audio_coverage_pct": "Audio received %",
-    "audio.silence_pct": "Silence %", "audio.visqol_mos": "ViSQOL",
-    "startup.time_to_first_frame_ms": "First frame ms", "startup.time_to_720p_ms": "First 720p ms",
-    "startup.time_to_first_audio_ms": "First audio ms",
-}
 
 
 def layout(data):
     """List a run's columns. A Voice run carries its own, except one published before they did."""
     if data["suite"] == "av":
-        return ([dict(key=key, label=label, scale=AV_SCALE.get(key, 1)) for key, label in AV.items()]
-                if data["schema_version"] == 14 else
-                [dict(key=column["key"], label=column["label"], scale=AV_SCALE.get(column["key"], column.get("scale", 1))) for column in av_registry.columns(data["schema_version"])])
+        return data.get("columns") or av_registry.columns(data["schema_version"])
     return data["columns"] if "columns" in data else registry.columns(data["schema_version"])
 
 
@@ -304,8 +292,8 @@ def charts(data, root):
             scenario, mode = test.rsplit("/", 1)
             title = f"{scenario} · {mode}"
             slug = f"{scenario.split('/')[-1]}-{mode}"
-            yield f"{slug}-latency-freeze", scatter(data, title + " · delay and freeze", groups, DELIVERY)
-            yield f"{slug}-bitrate-vmaf", scatter(data, title + " · bitrate and VMAF", groups, QUALITY)
+            yield f"{slug}-latency-freeze", scatter(data, title + " · delay and freeze", groups, labels(data, "delivery"))
+            yield f"{slug}-bitrate-vmaf", scatter(data, title + " · bitrate and VMAF", groups, labels(data, "quality"))
             link = data["scenarios"][scenario]["links"][mode]["up" if mode == "sender" else "down"]
             if link["steps"] and (plot := timeline(data, root, scenario, mode, groups, link)):
                 yield f"{slug}-timeline", plot
@@ -411,6 +399,8 @@ def generate(data_dir: Path, out_dir: Path, suites):
         if (data["suite"] != suite.SUITE or data["run_id"] != entry["run_id"] or data["kind"] != pointer["kind"]
                 or (data["epoch"], data["schema_version"]) != (epoch, schema)):
             raise ValueError("run does not match latest pointer")
+        if data["suite"] == "av" and not av_registry.readable_epoch(epoch, data["kind"]):
+            raise ValueError(f"A/V epoch {epoch} is staged, so select it with --epoch and never as a published run")
         if data["suite"] == "voice" and not registry.readable_epoch(epoch, data["kind"]):
             raise ValueError(f"Voice epoch {epoch} is staged, so select it with --epoch and never as a published run")
         for name, body in build_report(data, root, prefix).items():

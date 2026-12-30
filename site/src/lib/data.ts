@@ -51,6 +51,12 @@ export interface Table {
 	label: string;
 	keys: string[];
 }
+export interface Column {
+	key: string;
+	label: string;
+	scale?: number;
+	chart?: string | string[];
+}
 
 export interface Link {
 	delay_ms: number;
@@ -147,6 +153,8 @@ export interface AnyRun<S extends { metrics: Seed["metrics"] } = Pick<Seed, "met
 	contention_reruns?: ContentionRerun[];
 	host: { cpu: string; arch: string; cores: number; kernel: string };
 	metrics: Record<string, Metric>;
+	tables?: Table[];
+	columns?: Column[];
 	adapters: Record<string, Adapter>;
 	cells: Record<string, Cell<S>>;
 	/** Where the evidence lives, with a trailing slash. */
@@ -216,8 +224,12 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 			}
 		}
 	}
-	if ("groups" in run) {
-		run.tables ??= suite === "av" ? avTables(run) : tables(run);
+	if ("groups" in run || "suites" in run) {
+		// Epoch 1 A/V bundles never carried tables. Rebuild them even when a
+		// caller previously parsed the same object and attached derived tables,
+		// so retained bundles can omit metrics added by later schemas.
+		if (suite === "av" && run.epoch === 1) run.tables = avTables(run);
+		else run.tables ??= suite === "av" ? avTables(run) : tables(run);
 		const placed = run.tables.flatMap((table) => table.keys).sort();
 		if (placed.join() !== Object.keys(run.metrics).sort().join())
 			throw new Error(`${path}: the tables do not hold every metric once`);

@@ -192,6 +192,10 @@ class CacheScopes(unittest.TestCase):
                 if Path("grader/voice/registry.py") in seen:
                     # Epoch 99 stands for the next one, which must need no edit to quest.toml.
                     seen.update(map(Path, ("profiles/voice/schema.toml", "profiles/voice/epochs.toml", "profiles/voice-epoch-99/policy.toml")))
+                if Path("grader/av/registry.py") in seen:
+                    # Keep every A/V epoch profile in the cache key, including the next staged epoch.
+                    seen.update(p for p in FILES if p == Path("profiles/av/schema.toml") or p == Path("profiles/av/epochs.toml")
+                                or len(p.parts) > 1 and p.parts[0] == "profiles" and p.parts[1].startswith("epoch-"))
                 self.assertEqual(sorted(str(p) for p in seen if not covers(task, p)), [])
 
     def test_scans(self):
