@@ -243,7 +243,7 @@ run = "python3 -m unittest discover -v -s adapters/moq-native -p test_unit.py"
 [tests.voice-staged-live]
 tier = "gate"
 paths = ["adapters/test_voice_staged.py", "adapters/voice-*/**", "adapters/compile.py", "adapters/moq-js-build", "adapters/moq_relay.py", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py"]
-run = "BENCH_VOICE_EPOCH=4 python3 -m unittest -v adapters.test_voice_staged"
+run = "BENCH_VOICE_EPOCH=4 python3 -m unittest -v adapters.test_voice_staged adapters.voice-moq-js.test_live.Echo"
 
 [tests.publish]
 tier = "pr"

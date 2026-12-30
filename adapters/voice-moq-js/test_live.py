@@ -16,9 +16,10 @@ from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy, voice_p
 
 ROWS = ("moq-js-direct", "moq-js-relay")
 _SWEEP = tuple(name for name in voice_profiles() if name.startswith("blackout-1500-mid-max-"))
+_SHORT_TTS = "tts-blackout-500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-500"
 _LONG_TTS = next(name for name in voice_profiles()
                  if name.startswith("tts-blackout-") and scenario_policy(name)["blackout_ms"] > 500)
-SCENARIOS = ("clean", *_SWEEP, "tts-blackout-500", _LONG_TTS, "nat-rebind", "cold-connect-200", "aec")
+SCENARIOS = ("clean", *_SWEEP, _SHORT_TTS, _LONG_TTS, "nat-rebind", "cold-connect-200")
 
 
 def offset(signal, reference):
@@ -28,15 +29,18 @@ def offset(signal, reference):
     return (peak if peak < size // 2 else peak - size) / 48
 
 
-class MoqJs(Live):
+class MoqJsLive(Live):
     # Eight calls peaked at 4.57 GiB cgroup RSS on x64, while four calls peaked at 2.73 GiB.
     MAX_CAPTURE_CONCURRENCY = 4
-    CELLS = tuple(VoiceCell(row, scenario) for row in ROWS for scenario in SCENARIOS
-                  if (row, scenario) != ("moq-js-relay", "tts-blackout-500"))
     # At 6x, synthesis reaches halfway 458 ms after loss is due and leads playout by <10 s.
     REPLY_S = 11.5
     # The agent is a Bun process.
     RUNTIMES = ("bun",)
+
+
+class MoqJs(MoqJsLive):
+    CELLS = tuple(VoiceCell(row, scenario) for row in ROWS for scenario in SCENARIOS
+                  if (row, scenario) != ("moq-js-relay", _SHORT_TTS))
 
     def test_clean(self):
         def check(folder, manifest, report):
@@ -71,7 +75,7 @@ class MoqJs(Live):
             self.assertGreaterEqual(report["unsent_share"], 0.5)
             self.track(folder, "downlink")
 
-        self.each("tts-blackout-500", check)
+        self.each(_SHORT_TTS, check)
 
     def test_a_long_downlink_blackout_hits_the_reply(self):
         profile = _LONG_TTS
@@ -106,6 +110,11 @@ class MoqJs(Live):
             self.assertGreater(first * 10 + latency, manifest["connect_ms"])
 
         self.each("cold-connect-200", check)
+
+
+class Echo(MoqJsLive):
+    # The staged gate runs just these two cells, independently of the active epoch's other scenarios.
+    CELLS = tuple(VoiceCell(row, "aec") for row in ROWS)
 
     def test_echo_loop(self):
         def check(folder, manifest, _):
