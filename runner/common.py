@@ -12,8 +12,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, NamedTuple
 
+from grader.av import registry
+
 ROOT = Path(__file__).resolve().parents[1]
-POLICY = tomllib.loads((ROOT / "profiles/epoch-1/policy.toml").read_text())
+POLICY = registry.policy()
 MOQ_REV = json.loads((ROOT / "flake.lock").read_text())["nodes"]["moq"]["locked"]["rev"]
 SEEDS = (1, 2, 3)
 
