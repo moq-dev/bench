@@ -287,4 +287,7 @@ at agent hand-off with no device delay (an agent feeds an ASR, not a speaker).
 
 `presentation.json` records both planes, the applied/observed delays, and
 `active_ms` (bounding the resource window from the first turn's origin through
-the last audio sample in either direction).
+the last audio sample in either direction). When the caller hangs up without
+a reply, the resource window ends at the last observed agent hand-off. The
+grader still plays queued speech on the reference clock, which can extend
+past the end of the live call.

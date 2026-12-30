@@ -37,7 +37,10 @@ def present(row: VoiceRow, kind: str, manifest: dict, work: Path, *, nonrecovery
 
     def taken(path, samples):
         found = agent_clock(path, samples, playout_floor(manifest))
-        return found.heard, found.origin_ms
+        # On hang-up, buffered speech can outlast the actual call. Resource
+        # accounting ends at the last observed hand-off, even though the
+        # grader still plays queued samples on the full reference clock.
+        return (found.received if nonrecovery else found.heard), found.origin_ms
 
     caller, heard = _log(work, "agent", "audio.wav", "timestamps.json", window, taken)
     reply, played = _log(work, "caller", "downlink.wav", "downlink_timestamps.json", window)

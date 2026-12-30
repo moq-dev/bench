@@ -1445,6 +1445,22 @@ class StagedRebind(Isolated):
                 with self.assertRaisesRegex(ValueError, "encoded_bytes"):
                     self.verify({**data, "encoded_bytes": dict(up=0, down=0)}, nonrecovery=True)
 
+    def test_queued_speech_after_hangup_is_not_live_cpu_time(self):
+        # Three chunks arrive together 1 ms before the live observation ends.
+        for role in ("agent", "caller"):
+            (self.root / role).mkdir()
+        write_wav(self.root / "agent/audio.wav", np.zeros(3 * 960, "i2"))
+        write_wav(self.root / "caller/downlink.wav", np.zeros(0, "i2"))
+        receipts = [dict(sample=i * 960, received_ms=1999) for i in range(3)]
+        (self.root / "agent/timestamps.json").write_text(json.dumps(dict(origin_ms=1000, received=receipts)))
+        (self.root / "caller/downlink_timestamps.json").write_text(json.dumps(dict(origin_ms=1000, audio=[])))
+        (self.root / "metadata.json").write_text("{}")
+        (self.root / "wire_bytes_series.jsonl").write_text("".join(json.dumps(dict(timestamp_ms=t)) + "\n" for t in (900, 2000)))
+        manifest = dict(agent=dict(min_latency_ms=None, tts_handoff_ms=[]), presentation=SPEAKER)
+        present(matrix.VOICE_ROWS["moq-js-direct"], "nat-rebind", manifest, self.root, nonrecovery=True)
+        self.assertEqual(json.loads((self.root / "presentation.json").read_text())["active_ms"], [1000, 1999])
+        self.assertEqual(json.loads((self.root / "timestamps.json").read_text())["received"], receipts)
+
     def test_a_missing_reply_is_silent_on_both_ends(self):
         self.write_roles(encoded_bytes={"down": 0}, encoder_backend=None)
         with self.assertRaisesRegex(ValueError, "encoded_bytes.down"):
