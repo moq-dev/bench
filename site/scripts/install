@@ -29,3 +29,11 @@ if os.environ.get("CI") in ("true", "1") or (modules.is_dir() and not modules.is
 else:
     version = subprocess.check_output(["bun", "--version"], text=True).strip()
     cached("site-modules", lambda: key(inputs, version), modules, install)
+
+# The bundle report is a separate static artifact. Generate it only from the Nix-pinned inputs.
+if all(os.environ.get(name) for name in ("BENCH_DATA", "BENCH_MOQ_SRC", "BENCH_HLS_JS")):
+    report = Path(os.environ["BENCH_DATA"]) / "bundle-sizes.json"
+    subprocess.run([sys.executable, "-m", "publish.bundle", str(report)], check=True)
+    shutil.copyfile(report, root / "site/public/bundle-sizes.json")
+else:
+    (root / "site/public/bundle-sizes.json").unlink(missing_ok=True)
