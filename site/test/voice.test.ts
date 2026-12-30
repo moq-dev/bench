@@ -5,8 +5,19 @@ import { join } from "node:path";
 import { beside, between, GAPS, readout } from "@/lib/readout";
 import { history, lanes } from "@/lib/trend";
 import { type Band, made, parse, parts, spans } from "@/lib/voice/delay";
-import { canceller, cell as cellOf, middle, notes, page, settings, shown, tests, time } from "@/lib/voice/run";
-import { read, voice as run, site, texts, voices } from "./fixture";
+import {
+	canceller,
+	cell as cellOf,
+	conditions,
+	middle,
+	notes,
+	page,
+	settings,
+	shown,
+	tests,
+	time,
+} from "@/lib/voice/run";
+import { acceptVoice, rawVoice, read, voice as run, site, texts, voices } from "./fixture";
 
 const dist = join(site, "dist");
 const html = await read(dist);
@@ -354,6 +365,12 @@ test("the middle call breaks ties by the next metric, and a null sorts last", ()
 	expect(middle(seeds([0, 7]), [WRONG, LATE])).toBe(1);
 });
 
+test("llms.txt links the chart of the longest reply dropout", async () => {
+	const llms = await Bun.file(join(dist, "llms.txt")).text();
+	expect(llms).toContain(`charts/${run.groups.reply.scenarios.at(-1)}.svg`);
+	expect(llms).toContain("downlink.added_delay_ms");
+});
+
 test("what is not equal is said beside the numbers it touches", () => {
 	const all = at("/voice/data/");
 	const plain = (text: string) => text.replace(/[^\w ]/g, "");
@@ -423,6 +440,54 @@ test("the delay chart keeps what was lost apart from what was late", () => {
 		{ at: 0.03, arrived: 1 / 3, low: 1500, high: 1500 },
 	]);
 	expect(parts(parse(ticks(null), 0.01), 0.03)).toEqual([{ at: 0, arrived: 0, low: null, high: null }]);
+});
+
+test("each seed's dropout is drawn where that seed had it", async () => {
+	const kept = { document: globalThis.document, fetch: globalThis.fetch };
+	const file = (body: string) =>
+		Object.defineProperty(new Response(body), "url", { value: "https://bench.moq.dev/a/seed/log.jsonl" });
+	// Another seed is checked by the time the files arrive, and the page must not be asked.
+	const page = { querySelectorAll: () => [], querySelector: () => ({ value: "3" }) };
+	Object.assign(globalThis, {
+		document: page,
+		fetch: async () => file(JSON.stringify({ agent: { tts_handoff_ms: [0, 20, 40] } })),
+	});
+	try {
+		const { read } = await import("@/scripts/delay");
+		const bands = Object.fromEntries(
+			["1", "2", "3"].map((seed, i) => [seed, [{ from: i / 50, to: (i + 1) / 50, label: `seed ${seed}` }]]),
+		);
+		for (const reply of [false, true]) {
+			const config = { seconds: 0.06, bands, reply };
+			const found = await Promise.all(
+				Object.keys(bands).map((seed) => read(file(ticks(1, 1, 1, 1, 1, 1)), config, seed)),
+			);
+			for (const [i, { describe }] of found.entries())
+				expect([0, 2, 4].map((row) => describe(row)[2])).toEqual(
+					[0, 1, 2].map((at) => (at === i ? `seed ${i + 1}` : undefined)) as string[],
+				);
+			await expect(read(file(ticks(1, 1, 1, 1, 1, 1)), config, "4")).rejects.toThrow("seed 4");
+		}
+	} finally {
+		Object.assign(globalThis, kept);
+	}
+});
+
+test("a test says the whole range of moments its seeds dropped at", () => {
+	const scenario = structuredClone(run.scenarios["blackout-500-mid"]);
+	expect(conditions(scenario)).toContain("100% loss from 2.5 s to 3 s");
+	const moved = (by: number) => {
+		const links = structuredClone(scenario.links);
+		for (const { steps } of [links.up, links.down]) for (const step of steps) step.at_s += by;
+		return links;
+	};
+	scenario.seed_links = { 1: moved(0), 2: moved(0.25), 3: moved(0.5) };
+	expect(conditions(scenario)).toContain("100% loss from 2.5–3 s to 3–3.5 s");
+	const value = rawVoice();
+	value.scenarios["blackout-500-mid"] = scenario;
+	acceptVoice(value);
+	delete scenario.seed_links[2];
+	expect(() => acceptVoice(value)).toThrow("every seed's links");
 });
 
 test("a reply's outage marks the speech made during it, not the same seconds of the clip", () => {

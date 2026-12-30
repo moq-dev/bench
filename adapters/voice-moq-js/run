@@ -109,9 +109,11 @@ def agent(args, work):
     observed = json.loads(result.read_text())
     spoken = await_file(args.control_dir / "utterance_started")["monotonic_ms"]
     write_wav(args.output_dir / "audio.wav", np.frombuffer(pcm.read_bytes(), "<i2"))
-    (args.output_dir / "timestamps.json").write_text(
-        json.dumps({"origin_ms": spoken, "audio": playout(observed["arrivals"]),
-                    "received": [{"sample": i * FRAME, "received_ms": at} for i, at in enumerate(observed["arrivals"])]}))
+    clock = {"origin_ms": spoken,
+             "received": [{"sample": i * FRAME, "received_ms": at} for i, at in enumerate(observed["arrivals"])]}
+    if args.epoch < 4:  # From Epoch 4 the harness plays the agent's speech from its receipts.
+        clock["audio"] = playout(observed["arrivals"])
+    (args.output_dir / "timestamps.json").write_text(json.dumps(clock))
     versions = {"moq": (BUNDLE / "revision").read_text(), "bun": observed["bun"],
                 "web-transport": (BUNDLE / "web-transport.version").read_text()}
     if relay:

@@ -61,7 +61,7 @@ const { jobs, ...bench } = found.value;
 const ci = join(site, "../publish/ci");
 const stages = Object.fromEntries(["measure", "upload"].map((job) => [job, readFileSync(join(ci, job), "utf8")]));
 /** The suite that each cron measures. */
-const SCHEDULED: Record<string, string> = { "0 8 2 * *": "voice" };
+const SCHEDULED: Record<string, string> = { "0 8 1 * *": "av", "0 8 2 * *": "voice" };
 const secrets = (value: unknown) => [
 	...new Set([...JSON.stringify(value ?? null).matchAll(/secrets\.(\w+)/g)].map(([, name]) => name)),
 ];

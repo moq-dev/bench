@@ -171,10 +171,11 @@ that exact commit of `main`:
 - A default `rehearse` is green for **every suite whose cron is enabled**, and for the suite being launched or cut over.
   One suite's rehearsal is never enough while the other suite publishes too, because the branch moves both.
 
-`rehearse` always measures the newest commit of `main`, so list what it measured, then promote from a clean checkout of
-that commit, where the pre-push hook runs `just ci` once more:
+`rehearse` measures the tip of `main` at dispatch. Check that both successful rehearsals show the same `headSha`,
+then promote from a clean checkout of that commit, where the pre-push hook runs `just ci` once more:
 
 ```bash
+gh workflow run bench.yml -R moq-dev/bench -f action=rehearse -f suite=av
 gh workflow run bench.yml -R moq-dev/bench -f action=rehearse -f suite=voice
 gh run list -R moq-dev/bench --workflow bench.yml --status success --json displayTitle,headSha \
   --jq '.[] | select(.displayTitle | startswith("rehearse"))'

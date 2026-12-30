@@ -23,7 +23,7 @@ Decided 2026-12-29 (maintainer, `/quest-plan`):
   narrowband self-bloat only; adding AQM/`fq_codel` now).
 - ✅ Preserve the A/V Epoch 1 pre-launch freeze by gating `runner/netns.py`
   cross-traffic changes behind `/quest/m4/runner-owned-netns-anti-bypass.md`
-  (transitively gated on `/quest/m1/site-and-schedule.md`).
+  (originally gated on the A/V Epoch 1 launch, now published).
 
 Implementation steps:
 

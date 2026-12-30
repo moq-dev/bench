@@ -40,7 +40,8 @@ travels through `--control-dir`. Turns are framed by small JSON text messages.
   lost. Frames spoken while reconnecting are sent afterwards.
 - **Playout.** Both ends log when each frame is handed to a 48 kHz output: on arrival,
   or once everything before it has played. Nothing is buffered first and nothing speeds
-  up, so a stall delays the rest of the turn. The agent's `received` keeps the arrivals. The runner adds the caller's
+  up, so a stall delays the rest of the turn. The agent's `received` keeps the arrivals. From Epoch 4 the agent logs only those, and the
+  [harness](../../runner/voice/README.md#voice-timing) works out its playout. The runner adds the caller's
   [speaker delay](../../runner/voice/README.md#voice-timing). `end_receipt_lag_ms` in the agent's manifest shows how
   late the end of the turn actually arrived.
 

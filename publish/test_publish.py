@@ -25,7 +25,7 @@ from grader.voice import registry
 from grader.voice.normalize import word_errors
 from runner import bundle, host as monitor
 from runner.matrix import GROUPS, POLICY, ROWS
-from runner.voice import bundle as voice_bundle
+from runner.voice import bundle as voice_bundle, matrix
 from runner.voice.matrix import VOICE_ROWS, voice_profiles
 from . import __main__ as main
 from . import diff, report, run, synthetic, synthetic_voice, voice
@@ -292,6 +292,41 @@ class Reports(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "unknown epoch"):
                         report.generate(root, root / "out", [voice])
 
+    def test_epoch_4_reports_what_a_dropout_adds_at_each_place(self):
+        script = """if True:
+            import json, sys
+            from pathlib import Path
+            from unittest.mock import patch
+            from publish import report, synthetic_voice, voice
+            from runner.voice import bundle
+            cells = [cell for cell in voice.matrix() if cell.adapter in ("ws-opus", "webrtc-pion-p2p") and (cell.profile == "clean" or cell.profile.startswith("tts-"))]
+            root = Path(sys.argv[1])
+            with patch.object(bundle, "voice_matrix", lambda: cells), patch.object(voice, "matrix", lambda: cells), patch.object(synthetic_voice, "matrix", lambda: cells):
+                synthetic_voice.bundle(root, marked=False)
+                data = voice.describe(voice.check(root)[0], {}, "2020-01-01T0000Z-abcdef0", "abcdef0", "published", dict(cpu="", arch="", cores=1, kernel=""))
+            print(json.dumps(dict(data=data, files={name: body.decode() for name, body in report.build_report(data, root, "runs/x").items()})))"""
+        with tempfile.TemporaryDirectory() as temp:
+            made = subprocess.run([sys.executable, "-c", script, temp], cwd=registry.ROOT, env={**os.environ, registry.VARIABLE: "4"},
+                                  text=True, capture_output=True)
+        self.assertEqual(made.returncode, 0, made.stderr)
+        data, files = json.loads(made.stdout).values()
+        self.assertEqual(data["groups"]["reply"]["scenarios"], [f"tts-blackout-{at}" for at in ("500-start", "500-mid", "1500-start", "1500-mid")])
+        self.assertEqual(len({scenario["label"] for scenario in data["scenarios"].values()}), 32)
+        for path, cell in data["cells"].items():
+            added = [seed["metrics"]["downlink.added_delay_ms"] for seed in cell["seeds"].values()]
+            self.assertEqual(any(added), "/clean/" not in path, path)
+        self.assertEqual([name for name in files if "tts-" in name], ["charts/tts-blackout-1500-start.svg", "charts/tts-blackout-1500-mid.svg"])
+        for place, axes, others in (("start", ["TTFA ms", "Reply heard %"], ["Reply added ms", "Silence %", "Reply audio %", "Reply gaps"]),
+                                    ("mid", ["Reply added ms", "Reply heard %"], ["Reply audio %", "Reply gaps"])):
+            with self.subTest(place=place):
+                chart = files[f"charts/tts-blackout-1500-{place}.svg"]
+                found = [re.search(rf'<text x="{x}" y="{y}"[^>]*>([^<]*)<', chart)[1] for x, y in ((498, 433), (86, 98))]
+                heads = [text.text for text in ET.fromstring(chart).iter("{http://www.w3.org/2000/svg}text") if text.get("y") == "469"]
+                self.assertEqual((found, heads), (axes, ["Stack / seed range", *axes, *others]))
+                self.assertIn(f"{place}-of-reply" if place == "start" else "mid-reply", chart)
+        header = next(line for line in files["results.md"].splitlines() if line.startswith("| Stack"))
+        self.assertIn("| TTFA ms | Reply heard % | Reply added ms | Silence % | Reply audio % | Reply gaps | Reply ViSQOL |", header)
+
     def test_only_a_selected_rehearsal_reports_a_staged_epoch(self):
         staged = registry.STAGED or registry.ACTIVE
         data = retained_voice(3) | dict(epoch=staged, schema_version=registry.EPOCHS[staged].schema_version)
@@ -375,6 +410,40 @@ quick = { label = "made up" }
         self.assertEqual(data["columns"][-1], dict(key=key, label="Made up ms"))
         self.assertIn("| Reply ViSQOL | Made up ms | Evidence |", found["results"])
         self.assertEqual(found["quick"][-1], ["made up", key])
+
+    def test_the_staged_epoch_gates_every_clean_limit(self):
+        if registry.STAGED is None:
+            self.skipTest("no epoch is staged")
+        script = """if True:
+            import json, sys
+            from pathlib import Path
+            from unittest.mock import patch
+            from publish import synthetic_voice, voice
+            from runner.voice import bundle
+            cells = [cell for cell in voice.matrix() if cell.adapter == "moq-js-direct" and cell.profile in ("clean", "clean-max-100", "clean-max-5000")]
+            root = Path(sys.argv[1])
+            with patch.object(bundle, "voice_matrix", lambda: cells), patch.object(voice, "matrix", lambda: cells), patch.object(synthetic_voice, "matrix", lambda: cells):
+                synthetic_voice.bundle(root, marked=False)
+            refused = {}
+            for cell in cells:
+                voice.capture(root, cell, 1)
+                path = root / cell.path / "1/report.json"
+                report = json.loads(path.read_text())
+                report["uplink"]["speech_coverage_pct"] = 97
+                path.write_text(json.dumps(report))
+                try:
+                    voice.capture(root, cell, 1)
+                except ValueError as error:
+                    refused[cell.profile] = str(error)
+            print(json.dumps(refused))"""
+        with tempfile.TemporaryDirectory() as temp:
+            done = subprocess.run([sys.executable, "-c", script, str(Path(temp) / "bundle")], cwd=registry.ROOT, text=True, capture_output=True,
+                                  env=os.environ | {registry.VARIABLE: str(registry.STAGED)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        refused = json.loads(done.stdout)
+        self.assertEqual(refused.keys(), {"clean", "clean-max-100", "clean-max-5000"})
+        for error in refused.values():
+            self.assertIn("insufficient Voice speech coverage", error)
 
     def test_both_suites(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -708,7 +777,7 @@ class Cases:
             "missing adapter": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / self.impaired.adapter)),
             "unfinished matrix": ("no index.json", lambda root: (root / "index.json").unlink()),
             "voided: changed version": ("changed versions", self.edit(cell / "adapter.json", lambda value: value["versions"].update({"agent.bun" if self.suite is voice else "extra": "1.2.3"}))),
-            "other schema": ("schema", lambda root: self.rewrite(root / cell / "report.json", lambda value: value.update(schema_version=self.suite.SCHEMA_VERSION + 1))),
+            "other schema": ("schema", lambda root: self.rewrite(root / cell / "report.json", lambda value: value.update(schema_version=self.suite.SCHEMA_VERSION - 1))),
             "extra symlink": ("unsafe bundle path", lambda root: (root / "other").symlink_to(root / self.impaired.adapter)),
             "fifo": ("regular file", lambda root: os.mkfifo(root / "pipe")),
             "extra file": ("unexpected files", lambda root: (root / "notes.txt").write_text("hello")),
@@ -1028,6 +1097,25 @@ class Voice(Cases, unittest.TestCase):
         self.rewrite(path / "impairment.report.json", lambda data: data["raw"]["pids"].update(agent=88))
         with self.assertRaisesRegex(ValueError, "host.jsonl.*roots"):
             voice.capture(root, cell, 1)
+
+    def test_only_epoch_4_says_when_each_seed_dropped(self):
+        for name in voice_profiles():
+            scenario = voice.scenario(name)
+            self.assertFalse({"seed_links", "seed_start_offsets_ms", "seed_after_ttfa_offsets_ms"} & scenario.keys(), name)
+            if scenario["kind"] == "downlink-blackout":
+                self.assertTrue(scenario["about"].endswith("starting half a second in."))
+        with patch.object(matrix, "POLICY", registry.policy(registry.EPOCHS[4])):
+            up, down, first, clean = (voice.scenario(name) for name in ("blackout-500-mid", "tts-blackout-500-mid", "tts-blackout-500-start", "clean"))
+        self.assertNotIn("seed_links", clean)
+        self.assertEqual((up["seed_start_offsets_ms"], down["seed_after_ttfa_offsets_ms"]), ([0, 150, 350], [-150, 0, 100]))
+        self.assertEqual((first["seed_after_ttfa_offsets_ms"], first["placement"]), ([0, 0, 0], "start"))
+        self.assertTrue(first["about"].endswith("starting with its first speech."))
+        self.assertIn("starts 2.5 to 2.85 s in", up["about"])
+        self.assertIn("starting 0.35 to 0.6 s in", down["about"])
+        for scenario, starts in ((up, [2.5, 2.65, 2.85]), (down, [0.35, 0.5, 0.6])):
+            self.assertEqual(scenario["links"], scenario["seed_links"]["1"])
+            for way in ("up", "down"):
+                self.assertEqual([scenario["seed_links"][seed][way]["steps"][0]["at_s"] for seed in "123"], starts)
 
     def test_catalog_covers_the_matrix(self):
         catalog = voice.CATALOG

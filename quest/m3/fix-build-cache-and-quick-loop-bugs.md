@@ -8,11 +8,21 @@ introduced across the recent worktree-cache, MoQ-override, live-slot, and
 ([#261](https://github.com/moq-dev/bench/pull/261),
 [#264](https://github.com/moq-dev/bench/pull/264),
 [#265](https://github.com/moq-dev/bench/pull/265),
-[#266](https://github.com/moq-dev/bench/pull/266)) without altering published
-Epoch 1 schemas or profiles, gated behind the A/V Epoch 1 launch so the
-pre-launch A/V rehearsal stays clean.
+[#266](https://github.com/moq-dev/bench/pull/266)), plus isolate
+`runner/test_build.py` from the real host benchmark lock
+([#303](https://github.com/moq-dev/bench/issues/303),
+[#311](https://github.com/moq-dev/bench/issues/311)), without altering
+published Epoch 1 schemas or profiles.
 
 ## Plan
+
+Decided 2026-12-30 (maintainer, `/quest-plan` 24-hour PR audit):
+
+- ✅ Fold duplicate host-lock test issues
+  [#303](https://github.com/moq-dev/bench/issues/303) and
+  [#311](https://github.com/moq-dev/bench/issues/311) (`runner/test_build.py`
+  taking real `/tmp/moq-bench.lock`) into this quest since it already modifies
+  `runner/test_build.py` (rejected: create a separate CI-flakiness quest).
 
 Grounded in direct code inspection of `HEAD` during the 2026-12-29 24-hour PR
 audit:
@@ -62,11 +72,11 @@ audit:
 - **Fix `runner/quick.py`, `runner/stamped.py`, and diagnostic grading threads
   (#264)**:
   - Derive `runner/quick.py`'s Voice reply dropout scenario from the selected
-    epoch's policy instead of hardcoding `"tts-blackout-2000"`
-    (`runner/quick.py:26`, which crashes under `BENCH_VOICE_EPOCH=4`), wire
-    `registry.choose(parser)` (`--epoch`) and `--cache`, and call
-    `check_support()`, `perceptual.prefetch()`, and `model_dir()` upfront
-    before building adapters or stamping multi-GB inputs.
+    epoch's policy instead of branching on a hardcoded `registry.SELECTED.number >= 4`
+    ternary (`runner/quick.py:26`, updated from the earlier `"tts-blackout-2000"`
+    literal in PR `#309`), wire `registry.choose(parser)` (`--epoch`) and
+    `--cache`, and call `check_support()`, `perceptual.prefetch()`, and
+    `model_dir()` upfront before building adapters or stamping multi-GB inputs.
   - In `runner/stamped.py`, include `runner/stamped.py` and Voice policy
     stamping parameters in `_key()`, and store A/V stamped clips per duration
     (so `smoke` `[40]`, `quick` `[40, 60, 70]`, and `av` `[40, 60, 65, 70]`
@@ -81,16 +91,28 @@ audit:
     than raw `os.cpu_count()`, enforce `value.isascii() and value.isdecimal()`,
     and use `os.fstat(directory)` with a numeric-UID fallback instead of
     `pwd.getpwuid(os.stat(root).st_uid)` (`adapters/live_slots.py:31,35,89`).
+- **Isolate `runner/test_build.py:Build.test_av` from `/tmp/moq-bench.lock`
+  (#303, #311)**:
+  - `Build.test_av` (`runner/test_build.py:135`) calls `av.run()`, which takes
+    the real host-wide `/tmp/moq-bench.lock` via `runner/host.py:exclusive()`,
+    causing parallel worktrees running `just ci` on a shared host to fail
+    immediately with `BlockingIOError`.
+  - Patch `host.LOCK` to a private path under `self.root` inside `Build.test_av`
+    (matching `runner/test_runner.py` and `runner/test_voice.py`) while keeping
+    the shared nonblocking lock untouched for real measurements.
 - **Validation**:
   - Add unit tests in `runner/test_build.py`, `adapters/test_build.py`,
     `adapters/test_live_slots.py`, `runner/test_runner.py`,
-    `runner/test_batch.py`, and `site/test/` covering every fix above.
+    `runner/test_batch.py`, and `site/test/` covering every fix above
+    (including proving `Build.test_av` succeeds while another process holds
+    `host.LOCK`).
   - Run `just check` and `just ci` on Linux.
-
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - freezes A/V adapter/runner/build paths until Epoch 1 launches
 
 ## Hosts
 
 - linux - build cache, `moq-js-build`, stamped cache, live slots, and site tests run on Linux
+
+## Closes
+
+- [moq-dev/bench#303](https://github.com/moq-dev/bench/issues/303)
+- [moq-dev/bench#311](https://github.com/moq-dev/bench/issues/311)
