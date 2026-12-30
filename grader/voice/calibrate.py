@@ -284,7 +284,9 @@ def alignment_row(job):
                        credited=int(found[fake].sum()), limit=0)
             if kind in ("opus PLC", "repeat"):
                 # Concealment extends real voicing, so any waveform matcher credits some of it.
-                row["limit"] = sum(bool(fake[sample // audio.STEP]) for sample in full_band_locate(reference, capture, np.arange(len(capture)) / MS))
+                baseline = full_band_locate(reference, capture, np.arange(len(capture)) / MS,
+                                            round_wait=registry.SELECTED.number >= 4)
+                row["limit"] = sum(bool(fake[sample // audio.STEP]) for sample in baseline)
             losses.append(row)
     return dict(asset=name, stretched=stretched, quality=quality, losses=losses)
 
