@@ -97,7 +97,6 @@ Implementation steps:
 
 - [Add MoQ JS QMux WebSocket playback arm](/quest/m4/moq-js-qmux-websocket-arm.md) - QMux WebSocket arm must land before end-to-end verification
 - [Add LL-HLS and classic HLS playback arms](/quest/m4/hls-and-ll-hls-arms.md) - LL-HLS and classic HLS arms must land before end-to-end verification
-- [Add static consumer JS bundle-size comparison](/quest/m4/js-bundle-size-comparison.md) - bundle-size comparison must land before end-to-end verification
 - [Render A/V latency-budget frontiers on bench.moq.dev](/quest/m4/av-latency-frontier-site.md) - latency-budget sweeps and frontier site views must land before unified Epoch 2 cutover
 - [Add A/V Epoch 2 competing-TCP bufferbloat scenario (tcp-bloat)](/quest/m4/av-epoch-2-tcp-bloat.md) - competing-TCP bufferbloat scenario must land before unified Epoch 2 cutover
 
