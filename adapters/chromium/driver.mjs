@@ -56,23 +56,6 @@ export function writeWav(path, pcm) {
 	writeFileSync(path, Buffer.concat([header, pcm]));
 }
 
-// The local end of Chromium's QUIC socket, as the kernel lists it in this network namespace.
-export function localHop(endpoint, accepted, table = readFileSync('/proc/net/udp', 'utf8')) {
-	const [host, port] = endpoint.split(':');
-	const hex = (number, width) => number.toString(16).toUpperCase().padStart(width, '0');
-	const remote = `${host.split('.').reverse().map((byte) => hex(Number(byte), 2)).join('')}:${hex(Number(port), 4)}`;
-	const found = [];
-	for (const line of table.split('\n').slice(1)) {
-		const [, from, to] = line.trim().split(/\s+/);
-		if (to !== remote) continue;
-		const [ip, bound] = from.split(':');
-		const local = `${ip.match(/../g).reverse().map((byte) => parseInt(byte, 16)).join('.')}:${parseInt(bound, 16)}`;
-		if (accepted.includes(local)) found.push(local);
-	}
-	if (found.length !== 1) throw Error(`expected one socket to ${endpoint} accepted from ${accepted}, got ${found}`);
-	return found[0];
-}
-
 // Start the echo room of a Voice config (room.py), whose sound card replaces the synthetic microphone.
 export async function openRoom(config) {
 	const room = spawn('python3', ['-m', 'adapters.chromium.room', config], { cwd: join(HERE, '../..'), stdio: ['pipe', 'pipe', 'inherit'] });
@@ -130,7 +113,7 @@ export async function open({ role, page: script, sdk, files = {}, uploads = {}, 
 			response.destroy();
 		}
 	});
-	server.listen(0, '127.0.0.1');
+	server.listen(Number(process.env.BENCH_PAGE_PORT ?? 0), '127.0.0.1');
 	await once(server, 'listening');
 	let browser;
 	const close = async () => {

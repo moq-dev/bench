@@ -17,8 +17,8 @@ export function mintToken(key, identity, grants = {}, lifetime = 300) {
 	return body + '.' + createHmac('sha256', key).update(body).digest('base64url');
 }
 
-// Voice signals over the veth and gathers only that address for media.
-// A/V proxies signaling to loopback and allows the local client to use either address.
+// A/V proxies signaling to loopback. Advertise only the server's veth IP for
+// media in both suites, so the impaired browser never probes its own loopback.
 export async function startLiveKit({ resources, ip, voice, fail = () => {}, command = 'livekit-server' }) {
 	const key = randomBytes(32).toString('hex');
 	const settings = {
@@ -26,8 +26,8 @@ export async function startLiveKit({ resources, ip, voice, fail = () => {}, comm
 		logging: { json: true, level: voice ? 'debug' : 'info' },
 		rtc: {
 			udp_port: UDP, tcp_port: 0, use_external_ip: false,
-			...(!voice && { use_ice_lite: true, enable_loopback_candidate: true }),
-			ips: { includes: (voice ? [ip] : [HOST, ip]).map((address) => address + '/32') },
+			...(!voice && { use_ice_lite: true }),
+			ips: { includes: [ip + '/32'] },
 		},
 		...(!voice && { room: {
 			// Separate streams disable WebRTC lip sync.

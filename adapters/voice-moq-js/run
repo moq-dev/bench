@@ -19,7 +19,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
-from evidence import FRAME, RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
+from evidence import FRAME, RATE, playout, receipt_lag  # noqa: E402
 from adapters.control import await_file, publish, record_event  # noqa: E402
 from grader.audio import write_wav  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
@@ -50,7 +50,6 @@ def certificate(work, ip):
 
 def agent(args, work):
     ip = args.bind_ip
-    peers = Peers(ip)
     result, pcm = work / "result.json", work / "uplink.pcm"
     config = dict(control=str(args.control_dir), result=str(result), pcm=str(pcm), bitrate=BITRATE,
                   reply=str(args.input_audio), max_latency_ms=args.max_latency_ms,
@@ -68,15 +67,16 @@ def agent(args, work):
         endpoint = subprocess.Popen(["bun", BUNDLE / "agent.js", json.dumps(config)], stdout=subprocess.PIPE, text=True)
         try:
             for line in endpoint.stdout:
-                if line == "listening\n":
+                if line.startswith("listening "):
+                    local = line.removeprefix("listening ").strip()
                     break
                 print(line, file=sys.stderr, end="")
             else:
                 raise RuntimeError("agent failed to start")
             threading.Thread(target=lambda: [print(line, file=sys.stderr, end="") for line in endpoint.stdout],
                              daemon=True).start()
-            local = relay.address if relay else bound(ip)
-            peers.watch(int(local.rpartition(":")[2]))
+            if relay and local != relay.address:
+                raise ValueError("agent dialed the wrong relay")
             publish(args.control_dir / "server", {"pin": pin})
             print(json.dumps({"ready": local}), flush=True)
             if endpoint.wait() != 0 and not result.exists():
@@ -99,7 +99,7 @@ def agent(args, work):
     transport, = {session["transport"] for session in observed["sessions"]}
     rendition = observed["rendition"]
     manifest = {
-        "mode": "agent", "transport": transport, "local": local, "peer_history": peers.finish(),
+        "mode": "agent", "transport": transport, "local": local,
         "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
         "channels": rendition["numberOfChannels"], "bitrate_bps": rendition["bitrate"],
         "min_latency_ms": None, "max_latency_ms": observed["max_latency_ms"],
@@ -137,8 +137,6 @@ def caller(args, work):
     config = work / "caller.json"
     config.write_text(json.dumps(dict(control=str(args.control_dir), result=str(result), pcm=str(pcm),
                                       page=str(BUNDLE / "page.js"), endpoint=args.impairment_endpoint, call=call)))
-    hops = Hops(args.impairment_endpoint)
-    hops.start()
     with subprocess.Popen(["node", HERE / "caller.mjs", config], stdout=sys.stderr) as browser:
         try:
             record_event(args.events_out, "utterance_started",
@@ -147,7 +145,6 @@ def caller(args, work):
                 raise subprocess.CalledProcessError(browser.returncode, "caller.mjs")
         finally:
             browser.kill()
-    seen = hops.finish()
     # The render tap dates when the reply became audible, which only the caller knows.
     record_event(args.events_out, "first_playout", await_file(args.control_dir / "first_playout", deadline_s=20))
     observed = json.loads(result.read_text())
@@ -168,12 +165,9 @@ def caller(args, work):
     publish(args.control_dir / "done", {})
     heard = await_file(args.control_dir / "budget", deadline_s=20)
     rendition = observed["rendition"]
-    interfaces = {hop["interface"] for hop in seen}
-    if len(interfaces) != 1:
-        raise ValueError(f"media left through {interfaces}")
     manifest = {
-        "mode": "sender", "transport": transport, "hop": {"local": seen[0]["local"], "remote": observed["remote"]},
-        "hop_history": seen, "media_interface": interfaces.pop(), "aec_mode": "browser-baseline",
+        "mode": "sender", "transport": transport, "hop": {"remote": observed["remote"]},
+        "aec_mode": "browser-baseline",
         "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
         "channels": rendition["numberOfChannels"], "bitrate_bps": observed["up"]["bitrate"],
         "min_latency_ms": None, "max_latency_ms": heard["max_latency_ms"], "lookahead_ms": observed["lookahead_ms"],

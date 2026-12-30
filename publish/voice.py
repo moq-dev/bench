@@ -13,7 +13,7 @@ from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_erro
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from runner import host
 from runner.voice.bundle import clean, fingerprint, index
-from runner.voice.contract import rebound_ms, verify_adapter
+from runner.voice.contract import rebound_ms, verify_adapter, verify_flows
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
     POLICY as VOICE_POLICY, TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
@@ -103,6 +103,7 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         verdict = verify_impairment(path / "backend.json", direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
                                     profile=cell.profile, seed=seed, require_rebind=rebind,
                                     require_live_reply=kind == "downlink-blackout")
+        verify_flows(manifest, backend, row, policy)
         if verdict.as_dict() != impairment:
             raise ValueError("impairment.report.json does not support its verdict")
         # In `aec` a browser may play into the simulated room, whose sound its microphone hears.

@@ -12,10 +12,12 @@ from chromium.browser import leave, parse, webrtc  # noqa: E402
 
 def main():
     args = parse(__doc__)
-    # In the SFU's namespace either address may win at each end.
-    own = ["127.0.0.1", args.local_ip] if args.role == "peer" else None
+    # The peer reaches the advertised address inside the SFU's own namespace.
+    peer = args.role == "peer"
     with tempfile.TemporaryDirectory(dir=args.manifest_out.parent) as work:
-        manifest = webrtc(args, HERE / "driver.mjs", Path(work), "sfu", local=own, remote=own)
+        manifest = webrtc(args, HERE / "driver.mjs", Path(work), "sfu",
+                          local=["127.0.0.1", args.local_ip] if peer else None,
+                          remote=[args.local_ip] if peer else None)
     leave(args, {"adapter": "webrtc-livekit-sfu", **manifest})
 
 

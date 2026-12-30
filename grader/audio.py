@@ -1,6 +1,7 @@
 """Locate speech in captured PCM independently of the video clock."""
 
 import csv
+import math
 import subprocess
 import wave
 from pathlib import Path
@@ -59,11 +60,14 @@ def similarity(reference, chunk):
 
 
 def pilot(samples, corpus=None):
-    """Return the deterministic 6 kchip/s pilot sequence used by both stampers."""
+    """Return the deterministic pilot sequence recorded in the corpus metadata."""
     config = corpus if isinstance(corpus, dict) else {}
     seed = int(config.get("pilot_seed", 1))
     amplitude = int(config.get("pilot_amplitude", VOICE_PILOT_AMPLITUDE))
-    return np.random.default_rng(seed).choice([-amplitude, amplitude], (samples + 7) // 8).repeat(8)[:samples]
+    chip_samples = int(config.get("pilot_chip_samples", 8))
+    if chip_samples <= 0 or (math.gcd(chip_samples, 128) != 1 and chip_samples != 8):
+        raise ValueError("invalid pilot chip length")
+    return np.random.default_rng(seed).choice([-amplitude, amplitude], (samples + chip_samples - 1) // chip_samples).repeat(chip_samples)[:samples]
 
 
 def cancel_matches(capture, reference, matches, corpus=None, *, fit_gain=False):

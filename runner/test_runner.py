@@ -66,11 +66,13 @@ class Runner(Folder):
                              video_codec="h264", audio_codec="opus", encoder="OpenH264", decoder="libavcodec", decoded_sizes={"1280x720": 300},
                              h264_profile="42e01f", audio_bitrate_bps=32000, opus_mode=None,
                              versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR,
+                             peer=dict(ice_pair=dict(local=PAIR["remote"], remote=PAIR["local"])),
                              quality_limitation_reason="none", cpu_limited_pct=0,
                              quality_limitation_durations=dict(bandwidth=0, cpu=0, none=1, other=0))
         queues = dict(qdiscs=[dict(bytes=0, backlog=0, drops=0), dict(options=dict(seed=1), drops=0)])
         self.impaired = dict(backend="linux-netem", profile="low-bw", seed=1, origin_ms=5000, steps=[],
                              pids=dict(impaired=2, peer=3),
+                             flows=[dict(PAIR, interface="veth-a", protocol="udp", up=101, down=9999)],
                              snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999),
                              scored=self.scored("low-bw"))
 
@@ -185,7 +187,7 @@ class Runner(Folder):
     def test_diagnostic_accepts_active_local_moq_revision_only(self):
         cell = Cell("moq-native-direct", "livetok-parity", "low-bw", "sender")
         self.manifest.update(adapter=cell.adapter, transport="quic", topology="direct", versions={"moq": "unpinned"},
-                             hop={"local": "10.231.0.1:1", "remote": "10.231.0.2:2"})
+                             hop=PAIR)
         with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}):
             with self.assertRaisesRegex(ValueError, "moq|pin"):
                 transport.verify(cell, 1, self.manifest, self.impaired, {"origin_ms": 5000})
@@ -197,6 +199,7 @@ class Runner(Folder):
             transport.verify(SENDER, 1, self.manifest, self.impaired, {"origin_ms": 5000}, diagnostic=True)
 
     def test_quick_plan_and_paired_summary(self):
+        self.assertTrue(set(quick.VOICE_PROFILES) <= set(voice_profiles()))
         self.assertEqual(select_plan("av", baseline=True).av, ("moq-native-direct", "webrtc-chrome-p2p"))
         self.assertEqual(select_plan("voice", baseline=True).voice, ("moq-js-direct", "webrtc-chrome-tuned"))
         av = self.root / "quick/av/moq-native-direct/bufferbloat/cellular-step/sender/1/report.json"
@@ -287,6 +290,15 @@ class Runner(Folder):
                         self.verify()
             with patch.dict(self.manifest), self.assertRaisesRegex(ValueError, key):
                 del self.manifest[key]
+                self.verify()
+
+    def test_selected_ice_pair_requires_media_on_the_exact_flow(self):
+        flow, = self.impaired["flows"]
+        with patch.dict(self.manifest["peer"], ice_pair=PAIR), self.assertRaisesRegex(ValueError, "different ICE pairs"):
+            self.verify()
+        for flows in (None, [], [dict(flow, local="10.231.0.1:1")], [dict(flow, remote="10.231.0.2:2")],
+                      [dict(flow, up=100)], [dict(flow, up=1), dict(flow, local="10.231.0.1:2")]):
+            with self.subTest(flows=flows), patch.dict(self.impaired, flows=flows), self.assertRaises(ValueError):
                 self.verify()
 
     def test_bad_impairment(self):
@@ -870,6 +882,9 @@ class Runner(Folder):
         self.manifest.update(adapter=cell.adapter, topology="direct-browser-server", transport="webtransport",
                              hop={"remote": PAIR["remote"]}, versions={"moq": transport.MOQ_REV, "chromium": "1.2.3"})
         del self.manifest["ice_pair"]
+        with self.assertRaisesRegex(ValueError, "expected media endpoint"):
+            self.verify(cell)
+        self.manifest["hop"]["local"] = PAIR["local"]
         self.verify(cell)
         self.manifest["hop"]["local"] = "192.0.2.1:1234"
         with self.assertRaisesRegex(ValueError, "expected media endpoint"):
@@ -1547,6 +1562,90 @@ while os.read(0, 1):
         self.assertEqual(self.longest((ready, 12), *[(ready, 12)] * 9, (ready, 24)), 12)
 
 
+class FlowEvidence(unittest.TestCase):
+    @on_linux
+    def test_browser_upload_is_excluded_before_queueing(self):
+        in_netns("-c", """
+import socket, struct
+from runner import netns, transport
+netns.PhaseSupervisor(transport.LINKS)
+with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as tap:
+    netns.exclude_page_socket(tap, 8000)
+    def post(port):
+        with socket.socket() as server, socket.socket() as client:
+            server.bind(("127.0.0.1", port))
+            server.listen()
+            client.connect(server.getsockname())
+            with server.accept()[0] as other:
+                for sender, receiver in [(client, other), (other, client)]:
+                    sender.sendall(b"post")
+                    assert receiver.recv(4) == b"post"
+    post(8000)
+    assert struct.unpack("=II", tap.getsockopt(263, 6, 8)) == (0, 0)
+    post(8001)
+    assert struct.unpack("=II", tap.getsockopt(263, 6, 8))[0] > 0
+""")
+
+    def test_tcp_requires_the_same_established_tuple_in_both_namespaces(self):
+        flow = dict(PAIR, interface="veth-c", protocol="tcp", up=20, down=10, established=True)
+        for name in ("websocket", "websocket-tcp", "hls-tcp", "ll-hls-tcp"):
+            self.assertEqual(netns.media_flows([flow], name, "veth-c"), [flow])
+        for bad in (dict(protocol="udp"), dict(interface="lo"), dict(local="10.231.0.3:1"),
+                    dict(remote="127.0.0.1:1"), dict(up=0), dict(down=True), dict(established=1)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                netns.media_flows([flow | bad], "websocket", "veth-c")
+
+    @on_linux
+    def test_raw_udp_peers_and_namespace_isolation(self):
+        """No connect(), adapter or socket table. Even an extra local send must invalidate the capture."""
+        rows = json.loads(in_netns("-c", """
+import json, os, socket
+from runner import netns, transport
+supervisor = netns.PhaseSupervisor(transport.LINKS)
+observer = supervisor.observer("quic")
+def udp(ip):
+    sock = socket.socket(type=socket.SOCK_DGRAM)
+    sock.bind((ip, 0))
+    return sock
+def exchange(caller, peer):
+    caller.sendto(b"hello", peer.getsockname())
+    message, addr = peer.recvfrom(10)
+    peer.sendto(message, addr)
+    assert caller.recvfrom(10) == (b"hello", peer.getsockname())
+with open("/proc/thread-self/ns/net") as here, open("/run/netns/peer") as there:
+    os.setns(there.fileno(), os.CLONE_NEWNET)
+    peer, relay = udp(netns.PEER_IP), udp("127.0.0.1")
+    os.setns(here.fileno(), os.CLONE_NEWNET)
+caller, loopback = udp(netns.IMPAIRED_IP), udp("127.0.0.1")
+with observer.observe():
+    try:
+        socket.getaddrinfo("no-resolver.invalid", 443)
+    except socket.gaierror:
+        pass  # A lookup must fail locally without sending a loopback DNS packet.
+    else:
+        raise AssertionError("unexpected DNS resolution")
+    exchange(relay, relay)
+    exchange(caller, peer)
+rows = [observer.evidence(), [caller.getsockname(), peer.getsockname()]]
+for transport, target in (("quic", loopback), ("websocket", peer)):
+    observer = supervisor.observer(transport)
+    try:
+        with observer.observe():
+            exchange(caller, peer)
+            if target is loopback:
+                exchange(loopback, loopback)
+    except ValueError as error:
+        rows.append(str(error))
+print(json.dumps(rows))
+"""))
+        flows, sockets, bypass, fallback = rows
+        self.assertEqual(netns.flow_pair(flows[0]), dict(zip(("local", "remote"), ("%s:%d" % tuple(s) for s in sockets))))
+        self.assertEqual(netns.media_flows(flows, "quic", "veth-a"), flows)
+        self.assertEqual(flows[0]["up"], 14 + 20 + 8 + len(b"hello"))
+        self.assertIn("off-veth udp on lo", bypass)
+        self.assertIn("unexpected media protocol", fallback)
+
+
 class Phases(unittest.TestCase):
     """Advance a capture clock independently of the host scheduler."""
 
@@ -1710,6 +1809,45 @@ class Launch(Folder):
               supervisor.clean_env(self.root / "role") as env):
             host_tmp.rename(self.root / "hidden")
             subprocess.run(["go", "version"], env=env, check=False)
+
+    def test_compiler_trap_reports_missing_runtime(self):
+        with patch.object(supervisor.shutil, "which", return_value=None), \
+             self.assertRaisesRegex(RuntimeError, "cannot find runtime bun"), \
+             supervisor.clean_env(self.root / "role", runtimes=("bun",)):
+            pass
+
+    def test_early_child_exit_is_reported_as_called_process_error(self):
+        source, evidence = self.root / "source", self.root / "evidence"
+        source.mkdir()
+        evidence.mkdir()
+        (evidence / "profile.toml").touch()
+        command = [sys.executable, "-c", "import os; os._exit(7)"]
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            supervisor.launch(command, source, evidence, 0, config={"payload": "x" * 131072})
+        self.assertEqual(failure.exception.returncode, 7)
+
+    def test_capture_outputs_reject_symlinks(self):
+        output = self.root / "output"
+        saved = self.root / "saved"
+        saved.write_text("capture")
+        output.symlink_to(saved)
+        with self.assertRaisesRegex(ValueError, "symlinked"):
+            transport.move_regular(output, self.root / "moved", "video.y4m")
+
+    def test_failed_capture_preserves_adapter_error_when_evidence_exists(self):
+        source, work = self.root / "source", self.root / "work"
+        source.mkdir()
+        work.mkdir()
+
+        def failed(*args, **kwargs):
+            evidence = Path(kwargs["config"]["work"], "evidence")
+            evidence.mkdir()
+            (evidence / "adapter.log").write_text("adapter started")
+            raise RuntimeError("adapter primary error")
+
+        cell = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
+        with patch.object(transport, "launch", failed), self.assertRaisesRegex(RuntimeError, "adapter primary error"):
+            transport.capture(cell, 1, source, work)
 
     def test_relay_log_survives_a_killed_adapter_without_keep_failed(self):
         source, evidence = self.root / "source", self.root / "evidence"
@@ -2037,13 +2175,15 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
                     yield children
                 yield []
 
-            with (patch.object(transport, "LINKS", links), patch.object(transport, "now", return_value=0) as now,
+            observer = Mock(environment={}, evidence=lambda: [], observe=nullcontext)
+            with (patch.object(netns.PhaseSupervisor, "observer", return_value=observer),
+                  patch.object(transport, "LINKS", links), patch.object(transport, "now", return_value=0) as now,
                   patch.object(netns, "now", now),
                   patch.object(transport, "read_origin", return_value=0), patch.object(netns, "watch", watch),
                   patch.object(netns, "check_support"), patch.object(netns, "setup"), patch.object(netns, "impair"),
                   patch.object(netns, "process", side_effect=[nullcontext(Mock(pid=2)), nullcontext(Mock(pid=3))])):
                 transport.supervise("fixture", "sender", 0, 1, work, work, work, work / "evidence",
-                                    profile, {"impaired": {}, "peer": {}})
+                                    profile, {"impaired": {}, "peer": {}}, SENDER.adapter)
             report = json.loads((work / "evidence/impairment.json").read_text())
             self.assertEqual(report["pids"], {"peer": 2, "impaired": 3})
             self.assertEqual([step["applied_ms"] for step in report["steps"]], [1000, 1000])
