@@ -17,7 +17,7 @@ from .store import encode
 SITE = "https://bench.moq.dev"
 DELAY, FREEZE, FRAMES = "video.latency_ms.p95", "video.freeze_pct", "video.frames_received_pct"
 RATE, VMAF = run.BITRATE, "video.vmaf.mean"
-TURN, REPLY = "uplink.end_of_turn_ms", "downlink.speech_coverage_pct"
+TURN, REPLY, ADDED = "uplink.end_of_turn_ms", "downlink.speech_coverage_pct", "downlink.added_delay_ms"
 DELIVERY = {DELAY: "Video p95 ms", FREEZE: "Frozen %", FRAMES: "Frames received %"}
 QUALITY = {RATE: "Delivered kb/s", VMAF: "VMAF", run.OFFERED: "Offered kb/s", **DELIVERY}
 CODEC = "codec.bits_per_second"
@@ -39,7 +39,11 @@ def layout(data):
 
 def labels(data, chart=None):
     """Name each column, or only those under one chart, whose first two are its axes."""
-    return {column["key"]: column["label"] for column in layout(data) if chart is None or column.get("chart") == chart}
+    def shown(column):
+        found = column.get("chart", [])
+        return chart is None or chart in ([found] if isinstance(found, str) else found)
+
+    return {column["key"]: column["label"] for column in layout(data) if shown(column)}
 
 
 def factors(data):
@@ -303,22 +307,35 @@ def charts(data, root):
             if link["steps"] and (plot := timeline(data, root, scenario, mode, groups, link)):
                 yield f"{slug}-timeline", plot
     else:
-        sweeps = defaultdict(lambda: defaultdict(list))
+        sweeps, starts = defaultdict(lambda: defaultdict(list)), {}
         # Epoch 1 kept its sweep of max latencies in a group of its own.
         for name in data["groups"].get("budget", data["groups"]["dropout"])["scenarios"]:
             scenario = data["scenarios"][name]
             drop = scenario["blackout_ms"], scenario["start_ms"]
+            found = {scenario["start_ms"] + offset for offset in scenario.get("seed_start_offsets_ms", [0])}
+            starts[drop] = "–".join(str(at) for at in sorted({min(found), max(found)}))
             for adapter, paths in by_test.get(f"{name}/sender", {}).items():
                 sweeps[drop][adapter].extend(paths)
         for (length, start), groups in sweeps.items():
-            title = f"WER and end of turn · {length} ms dropout at {start} ms"
+            title = f"WER and end of turn · {length} ms dropout at {starts[length, start]} ms"
             yield f"budget-{length}-{start}", scatter(data, title, groups, labels(data, "caller"))
-        # How long it lasts depends on the epoch.
-        reply = data["groups"].get("reply")
-        if reply:
-            gone, longest = max((data["scenarios"][name]["blackout_ms"], name) for name in reply["scenarios"])
-            if groups := by_test.get(f"{longest}/sender"):
-                yield longest, scatter(data, f"Reply speech and TTFA · {gone / 1000:g} s dropout", groups, labels(data, "answer"))
+        # Draw the longest dropout at each place. How long it lasts depends on the epoch, and epochs 1 to 3 name no place.
+        longest = {}
+        for name in data["groups"].get("reply", {}).get("scenarios", ()):
+            scenario = data["scenarios"][name]
+            place = scenario.get("placement")
+            longest[place] = max(longest.get(place, (0, "")), (scenario["blackout_ms"], name))
+        for place, (gone, name) in longest.items():
+            if not (groups := by_test.get(f"{name}/sender")):
+                continue
+            subject, chart, where = {
+                None: ("TTFA", "answer", ""), "start": ("TTFA", "reply-start", "start-of-reply "), "mid": ("added delay", "reply-mid", "mid-reply "),
+            }[place]
+            columns = labels(data, chart)
+            if place == "mid":
+                # The delay goes across, as in every other chart.
+                columns = {ADDED: columns[ADDED], **columns}
+            yield name, scatter(data, f"Reply speech and {subject} · {gone / 1000:g} s {where}dropout", groups, columns)
 
 
 def markdown(data, base, pins):

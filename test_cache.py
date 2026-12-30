@@ -105,6 +105,8 @@ def dependencies(path):
 def entries(command):
     for step in command.split(" && "):
         args = shlex.split(step)
+        while re.match(r"[A-Z_]+=", args[0]):
+            del args[0]
         if args[:3] == ["python3", "-m", "unittest"]:
             if "discover" in args:
                 folder = Path(args[args.index("-s") + 1])
@@ -160,6 +162,9 @@ def runtime_inputs(name):
                 "voice-webrtc-pion-live", "voice-websocket-tcp-netem", "voice-moq-native-netem"):
         adapter = name.removesuffix("-live").removesuffix("-netem")
         yield from (p for p in FILES if p.parent == Path("adapters") / adapter)
+    if name == "voice-staged-live":
+        yield Path("adapters/moq-js-build")
+        yield from (p for p in FILES if p.parts[0] == "adapters" and p.parts[1].startswith("voice-") and p.name in ("run", "build"))
     if name == "build-live":
         yield from (p for p in FILES if p.parts[0] == "adapters" and not p.parts[1].startswith("voice-")
                     and (p.name == "run" or p.suffix in (".js", ".mjs")))
