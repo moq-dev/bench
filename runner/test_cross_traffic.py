@@ -1,6 +1,5 @@
 """Unit and Linux-kernel checks for runner-owned competing TCP traffic."""
 
-import os
 import select
 import unittest
 
@@ -71,7 +70,6 @@ class CrossTrafficCounters(unittest.TestCase):
 
 
 @on_linux
-@unittest.skipUnless(os.environ.get("BENCH_CROSS_TRAFFIC_LIVE"), "set BENCH_CROSS_TRAFFIC_LIVE for the live kernel probe")
 class LiveCrossTraffic(unittest.TestCase):
     def test_cubic_fills_a_byte_bounded_fifo(self):
         script = r'''
@@ -95,7 +93,43 @@ while netns.now() < stop:
     select.select([], [], [], .05)
 traffic.stop()
 traffic.sample({"up": up.counters(), "down": down.counters()})
-print(traffic.peak_backlog_bytes)
+snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
+print(traffic.peak_backlog_bytes, netns.cross_traffic_counter(snapshot["up"]["egress_filters"])["bytes"],
+      netns.cross_traffic_counter(snapshot["down"]["ingress_filters"])["bytes"])
 '''
-        peak = int(in_netns("-c", script).strip())
+        peak, offered, delivered = map(int, in_netns("-c", script).strip().split())
         self.assertGreaterEqual(peak, 400_000)
+        self.assertGreater(offered, 0)
+        self.assertGreater(delivered, 0)
+
+    def test_downlink_cubic_uses_the_peer_namespace(self):
+        script = r'''
+import select
+from runner import netns
+netns.check_support()
+up, down = netns.Link("veth-a"), netns.Link("veth-b", "peer")
+links = {"up": up, "down": down}
+netns.setup("peer", "veth-a", "veth-b")
+profile = {"delay": "0ms", "rate": {"bits_per_second": 1_000_000, "burst": 1500, "queue": "1.5s"},
+           "cross_traffic": {"start": "0s", "stop": "10s", "min_peak_backlog_ratio": 0}}
+netns.impair(up, {}, 1)
+netns.impair(down, profile, 1)
+up.count_egress(cross_traffic=True)
+down.count_egress(cross_traffic=True)
+traffic = netns.CrossTraffic("peer", "down", profile, links)
+start, stop = netns.now() + 100, netns.now() + 10100
+traffic.start(start, stop)
+while netns.now() < stop:
+    traffic.sample({"up": up.counters(), "down": down.counters()})
+    select.select([], [], [], .05)
+traffic.stop()
+snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
+print(traffic.peak_backlog_bytes, traffic._sender_report["offered_bytes"],
+      netns.cross_traffic_counter(snapshot["down"]["egress_filters"])["bytes"],
+      netns.cross_traffic_counter(snapshot["up"]["ingress_filters"])["bytes"])
+'''
+        peak, offered, sent, delivered = map(int, in_netns("-c", script).strip().split())
+        self.assertGreaterEqual(peak, 150_000)
+        self.assertGreater(offered, 0)
+        self.assertGreater(sent, 0)
+        self.assertGreater(delivered, 0)

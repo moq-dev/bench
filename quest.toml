@@ -167,7 +167,8 @@ paths = ["runner/__init__.py", "runner/netns.py", "runner/testing.py", "runner/t
 run = "python3 -m unittest -v runner.test_netem_oracle"
 
 [tests.cross-traffic]
-tier = "pr"
+tier = "gate"
+phase = "fast"
 paths = ["runner/__init__.py", "runner/netns.py", "runner/testing.py", "runner/test_cross_traffic.py"]
 run = "python3 -m unittest -v runner.test_cross_traffic"
 
