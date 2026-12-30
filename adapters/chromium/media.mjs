@@ -250,12 +250,23 @@ async function tapSpeaker(root) {
 			audio.push({ sample: sample + skip - cut, capture_ms: start + skip / perMs });
 		}
 		const body = new Blob(blocks).slice((cut ?? samples) * 2);
+		const start = cut ?? samples;
+		let non_silent = false;
+		let seen = 0;
+		for (const block of blocks) {
+			const from = Math.max(0, start - seen);
+			for (let i = from; i < block.length; i++) {
+				if (Math.abs(block[i]) > 32) { non_silent = true; break; }
+			}
+			if (non_silent) break;
+			seen += block.length;
+		}
 		const response = await fetch('pcm', { method: 'POST', body });
 		if (!response.ok) throw Error('pcm: ' + response.status);
 		const speaker_withdrawn_ms = clock.withdrawals
 			.filter(({ at }) => base + at >= origin_ms)
 			.reduce((total, { ms }) => total + ms, 0);
-		return { audio, audio_output_ms, speaker_withdrawn_ms };
+		return { audio, audio_output_ms, speaker_withdrawn_ms, non_silent };
 	}
 	return { stop, save };
 }

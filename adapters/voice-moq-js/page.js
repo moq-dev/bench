@@ -131,7 +131,7 @@ async function converse(options, watch) {
 	watch(encoder.out.error);
 	watch(player.audio.out.error);
 
-	const speaker = { blocks: [], clock: new SpeakerClock(), missing: 0, closed: false };
+	const speaker = { blocks: [], clock: new SpeakerClock(), missing: 0, closed: false, started: false };
 	const backend = (used, name, idle) => {
 		if (used) return name;
 		if (idle) return null;
@@ -143,7 +143,6 @@ async function converse(options, watch) {
 		const { context } = root;
 		await context.audioWorklet.addModule(worklet(TAP));
 		const tap = new AudioWorkletNode(context, "tap", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
-		let started = false;
 		let samples = 0;
 		const { clock } = speaker;
 		const heard = (time) => clock.heard(time);
@@ -155,15 +154,15 @@ async function converse(options, watch) {
 			if (context.state === "running" && context.outputLatency > 0) speaker.output = context.outputLatency;
 			if (!clock.running) return;
 			recording.resolve();
-			if (!started && data.samples.some((x) => Math.abs(x) > 0.001)) {
-				started = true;
+			if (!speaker.started && data.samples.some((x) => Math.abs(x) > 0.001)) {
+				speaker.started = true;
 				const first = heard(data.time);
 				speaking.resolve(data.time);
 				// The tap runs ahead of the speaker. Report the sample once it is audible.
 				void wait(first - performance.now()).then(() => window.report("first_playout", first));
 			}
 			speaker.end = data.time + data.samples.length / context.sampleRate;
-			if (started) speaker.missing += data.missing;
+			if (speaker.started) speaker.missing += data.missing;
 			samples += data.samples.length;
 			speaker.blocks.push(Int16Array.from(data.samples, (x) => Math.max(-32768, Math.min(32767, Math.round(x * 32768)))));
 		};
@@ -306,7 +305,7 @@ async function converse(options, watch) {
 			playout: { bytes: player.audio.out.stats.peek()?.bytes ?? 0, speaker_withdrawn_ms: speaker.clock.withdrawn_ms },
 			speaker: { marks: [], rate: player.audio.out.sampleRate.peek(), pcm: "" },
 			encoder_backend: backend(encoder.out.stats.peek()?.frames > 0, encoding, true),
-			decoder_backend: backend(speaker.blocks.length > 0, decoding, true),
+			decoder_backend: backend(speaker.started, decoding, true),
 			aec_mode,
 		};
 	}
@@ -363,7 +362,7 @@ async function converse(options, watch) {
 		},
 		speaker: { marks: speaker.clock.marks, rate: player.audio.out.sampleRate.peek(), pcm: new Uint8Array(await blob.arrayBuffer()).toBase64() },
 		encoder_backend: backend(encoder.out.stats.peek()?.frames > 0, encoding, false),
-		decoder_backend: backend(speaker.blocks.length > 0, decoding, false),
+		decoder_backend: backend(speaker.started, decoding, false),
 		capture_settings: captureSettings,
 		aec_mode,
 	};

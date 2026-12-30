@@ -366,9 +366,9 @@ let speaking: ReturnType<typeof reply> | undefined;
 const heard = await listen(() => {
 	if (config.overlap) speaking ??= received("recording").then(reply);
 });
-if (heard.timed_out) {
+if (heard.outage || heard.timed_out) {
 	const origin = (await received("utterance_started")).monotonic_ms;
-	signal("abort", { event: "abort", monotonic_ms: origin });
+	if (heard.timed_out) signal("abort", { event: "abort", monotonic_ms: origin });
 	await received("done");
 	writeFileSync(config.pcm, Buffer.concat(heard.blocks.map((block) => Buffer.from(block.buffer))));
 	writeFileSync(config.result, JSON.stringify({
@@ -379,7 +379,7 @@ if (heard.timed_out) {
 		subscriptions: heard.subscriptions,
 		rendition: heard.rendition,
 		max_latency_ms: heard.max_latency_ms,
-		timed_out: true,
+		timed_out: heard.timed_out,
 		reply: { origin, delivered_ms: 0, handoffs: [], bytes: 0, frames: 0 },
 		sessions,
 		encoder_backend: null,

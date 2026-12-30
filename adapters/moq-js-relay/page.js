@@ -104,7 +104,7 @@ window.publish = async (ladder) => {
 			clearInterval(timer);
 			report();
 			const stats = Object.fromEntries(layers.map(({ name, out }) => [name, out.stats.peek()]));
-			if (!Object.values(stats).some((entry) => entry?.frames > 0 && entry?.bytes > 0))
+			if (!Object.entries(stats).some(([name, entry]) => name.startsWith("video/") && entry?.frames > 0 && entry?.bytes > 0))
 				throw Error("no encoded video rung");
 			return { ...session(), encoder, reports };
 		};
@@ -142,9 +142,9 @@ window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
 		await wait(TAIL_MS + (fixed ?? 0));
 		unsubscribe();
 		if (player.audio.out.root.peek() !== speaker) throw Error("the player replaced its audio graph");
-		const { timestamps, presentation } = await output.stop(origin_ms, offset);
+		const { timestamps, presentation, non_silent } = await output.stop(origin_ms, offset);
 		if (presentation.decoded_frames < 1) throw Error("no decoded video frames");
-		if (!timestamps.audio.length) throw Error("no audio playout samples");
+		if (!non_silent) throw Error("no decoded audio samples");
 		const { accelerated, trimmed, ...audio } = player.audio.out.stats.peek();
 		const { delay, maxDelay } = player.sync.out;
 		const latencyBudget =
