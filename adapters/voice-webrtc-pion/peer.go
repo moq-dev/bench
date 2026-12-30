@@ -36,6 +36,8 @@ type peer struct {
 	incoming  chan arrival
 	connected chan struct{}
 	failed    chan error
+	// The interface that media was bound to.
+	interfaceName string
 
 	sync.Mutex
 	routes    []route
@@ -68,6 +70,7 @@ func newPeer(ctx context.Context, bind string, mux ice.UDPMux, floor time.Durati
 	if err != nil {
 		return nil, err
 	}
+	p.interfaceName = interfaceName
 	if p.net, err = stdnet.NewNet(); err != nil {
 		return nil, err
 	}

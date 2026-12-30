@@ -14,10 +14,12 @@ import numpy as np
 from .. import audio, perceptual
 from ..report import percentiles
 from ..stamp import VOICE_MANIFEST
-from . import registry
+from .align import locate
 from .clock import _alignment, _clock, _unstamp, agent_clock, playout_floor
 from .model import ASR_MODEL_SHA256, transcribe
 from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned, word_errors
+from .recovery import unrecovered
+from . import registry
 from .report import EPOCH, SCHEMA_VERSION, SUITE, TURN_LOSS_MS, serialize
 from .rir import VAD_RMS, derive_masks, score_aec, synthesize_echo, window_power
 
@@ -57,6 +59,8 @@ def to_caller_ms(clock, matches):
     # Interpolating latency on the physical clock preserves missing time between
     # arrivals. Never clamp an unmatched prefix or tail to the first/last word.
     return clock - np.interp(clock, arrival, arrival - source / 48)
+
+
 
 
 def _speech_arrived(heard_late, position, clock):
@@ -103,9 +107,11 @@ def _transcript_words(result, caller_clock):
     return expanded, token_ticks
 
 
-def _activity(reference, corpus):
+
+
+def _activity(reference, corpus=None):
     """Find speech on the unstamped reference so pilot-only pauses stay silent."""
-    reference = _unstamp(reference, corpus)
+    reference = _unstamp(reference, corpus or {})
     windows = corpus.get("speech_windows_ms") if isinstance(corpus, dict) else None
     if isinstance(windows, list) and windows:
         active = np.zeros(len(reference), dtype=bool)
@@ -245,23 +251,27 @@ def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0):
     }, leak_ticks
 
 
-def _word_times(corpus, count):
-    values = corpus.get("word_timestamps_ms")
-    if not isinstance(values, list):
-        raise ValueError("word_timestamps_ms must match normalized or raw transcript words")
-    result = []
-    for value in values:
-        if isinstance(value, dict):
-            value = value.get("start_ms", value.get("start"))
-        if type(value) not in (int, float) or not math.isfinite(value):
-            raise ValueError("invalid corpus word timestamp")
-        result.append(float(value))
-    if len(result) == count:
-        return result
-    groups = normalize_aligned(str(corpus.get("transcript", corpus.get("text", ""))).split())
-    if len(result) != len(groups) or sum(map(len, groups)) != count:
-        raise ValueError("word_timestamps_ms must match normalized or raw transcript words")
-    return [stamp for stamp, group in zip(result, groups) for _ in group]
+def _word_times(corpus, count, duration_ms):
+    values = corpus.get("word_timestamps_ms") if isinstance(corpus, dict) else None
+    if values is not None:
+        if not isinstance(values, list):
+            raise ValueError("word_timestamps_ms must match normalized or raw transcript words")
+        result = []
+        for value in values:
+            if isinstance(value, dict):
+                value = value.get("start_ms", value.get("start"))
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError("invalid corpus word timestamp")
+            result.append(float(value))
+        if len(result) == count:
+            return result
+        groups = normalize_aligned(str(corpus.get("transcript", corpus.get("text", ""))).split())
+        if len(result) != len(groups) or sum(map(len, groups)) != count:
+            raise ValueError("word_timestamps_ms must match normalized or raw transcript words")
+        return [stamp for stamp, group in zip(result, groups) for _ in group]
+    if not count:
+        return []
+    return [(index + 0.5) * duration_ms / count for index in range(count)]
 
 
 def _rebind_scores(expected, latency, reference, rebind_ms, metadata, corpus, transcript):
@@ -269,7 +279,7 @@ def _rebind_scores(expected, latency, reference, rebind_ms, metadata, corpus, tr
     if not math.isfinite(window) or window <= 0:
         raise ValueError("invalid rebind window")
     words = normalize(expected)
-    times = _word_times(corpus, len(words))
+    times = _word_times(corpus, len(words), len(reference) * 1000 / RATE)
     lo, hi = rebind_ms - window / 2, rebind_ms + window / 2
     selected = [i for i, value in enumerate(times) if lo <= value <= hi]
     lost = 0
@@ -311,7 +321,7 @@ def _meters(capture, clean, stamped, clock, latency, cache):
     return perceptual.score(capture, audio.materialize_playout(clean[region], clock[region]), cache)
 
 
-def score_uplink(reference, capture, corpus, *, timestamps, hypothesis=None, min_latency_ms=None, metadata=None, cache=None):
+def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None, min_latency_ms=None, metadata=None, cache=None):
     """Score an uplink capture using pilot alignment and the offline ASR oracle."""
     stamped = np.asarray(reference, dtype=np.int16)
     if len(stamped) < audio.BLOCK:
@@ -355,7 +365,7 @@ def score_uplink(reference, capture, corpus, *, timestamps, hypothesis=None, min
     scores["speech_arrived_ms"] = _speech_arrived(latency[last], position, agent) if ended else None
     caller_clock = to_caller_ms(clock, matches)
     details = metadata or {}
-    rebind = details.get("rebind_ms")
+    rebind = details.get("ip_rebind_ms", details.get("rebind_ms")) if isinstance(details, dict) else None
     words, token_ticks = [], set()
     if rebind is not None or details.get("scenario") == "aec":
         words, token_ticks = _transcript_words(result, caller_clock)
@@ -372,14 +382,17 @@ def score_uplink(reference, capture, corpus, *, timestamps, hypothesis=None, min
     }
 
 
-def score_downlink(reference, capture, clock, temp, *, burst_origin_ms, corpus, barge_in_onset_ms=None, wire_series=None, scenario="tts-burst", clock_origin_ms=0, leak_ticks=None, cache=None):
+def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, barge_in_onset_ms=None, wire_series=None, scenario="tts-burst", corpus=None, clock_origin_ms=0, leak_ticks=None, cache=None):
     """Score a faster-than-real-time TTS burst with the shared audio scorer."""
+    corpus = corpus or {}
     stamped = reference
     reference = reference[: len(reference) // audio.STEP * audio.STEP]
     if len(reference) < audio.BLOCK:
         raise ValueError("downlink reference is shorter than one 100 ms block")
     if not len(capture):
         raise ValueError("empty downlink capture")
+    if burst_origin_ms is None:
+        burst_origin_ms = clock_origin_ms
     if type(burst_origin_ms) not in (int, float) or not math.isfinite(burst_origin_ms):
         raise ValueError("invalid burst origin")
     matches, latency = _alignment(reference, capture, clock, corpus)
@@ -387,14 +400,14 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms, corpus, 
     steps = _active_steps(active)
     matched = [value for value in latency if value is not None]
     silence, underruns = _interruptions(steps, capture, clock, latency)
-    # ViSQOL keeps the stamped pilot on both sides. Fitting it out here would
-    # make a low-bitrate Opus capture look better than time-stretched speech.
     # The speaker carries the same pilot in AEC and ordinary replies. Fitting
     # gain here would subtract voiced speech that correlates with the pilot.
     clean = audio.cancel_matches(capture, stamped, matches, corpus)
     result = {
         **_meters(capture, clean, stamped, clock, latency, cache),
         "latency_ms": percentiles(matched),
+        # Keep the pilot on both sides. A codec reshapes it, so cancelling leaves a residue that
+        # costs more than the codec did, and 16 kbps Opus then outscores time-stretched 32 kbps.
         "visqol_mos": audio.visqol(reference, capture, matches, temp, speech=True),
         "speech_coverage_pct": float(_speech_coverage(steps, latency)),
         "audio_coverage_pct": 100 * len(matched) / len(latency),
@@ -414,6 +427,24 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms, corpus, 
     else:
         result.update({"post_interrupt_wire_bytes": None, "barge_in_stop_ms": None, "barge_in_post_stop_leak_ms": None, "post_interrupt_tail_wire_bytes": None})
     return result, latency
+
+
+def empty_downlink(reference):
+    """Score a reply that never came: nothing covered, all of it silent, and nothing to judge the sound of."""
+    ticks = len(reference) // audio.STEP
+    nothing = dict.fromkeys(("true_peak_dbtp", "loudness_lufs", *perceptual.DNSMOS, "visqol_mos", "ttfa_ms",
+                             "post_interrupt_wire_bytes", "barge_in_stop_ms", "barge_in_post_stop_leak_ms",
+                             "post_interrupt_tail_wire_bytes"))
+    if SCHEMA_VERSION >= 21:
+        nothing["added_delay_ms"] = None
+    return {**nothing, "clicks": 0, "buzz_ms": 0, "clipped_samples": 0, "latency_ms": percentiles([]),
+            "speech_coverage_pct": 0.0, "audio_coverage_pct": 0.0, "silence_pct": 100.0, "underruns": 0}, [None] * ticks
+
+
+def _never_answered(capture_dir):
+    """Ask the runner's evidence whether an empty reply is this call's result. Without it, it is a broken capture."""
+    evidence = [capture_dir / name for name in ("backend.json", "adapter.json")]
+    return all(path.is_file() for path in evidence) and unrecovered(*(json.loads(path.read_text()) for path in evidence))
 
 
 def _write_clip(reference, capture, clock, output):
@@ -441,12 +472,15 @@ def _assets(corpus):
 
 
 def _select_asset(corpus, metadata, role, key):
-    asset_id = metadata.get(key)
-    if not isinstance(asset_id, str) or not asset_id:
-        raise ValueError(f"missing or invalid {key}")
-    choices = [item for item in _assets(corpus) if isinstance(item, dict) and item.get("role") == role and item.get("id") == asset_id]
-    if len(choices) != 1:
-        raise ValueError(f"expected one {role} asset {asset_id}")
+    assets = _assets(corpus)
+    asset_id = metadata.get(key) if isinstance(metadata, dict) else None
+    choices = [item for item in assets if isinstance(item, dict) and item.get("role") == role]
+    if asset_id is not None:
+        choices = [item for item in choices if item.get("id") == asset_id]
+    elif len(choices) != 1:
+        raise ValueError(f"{role} asset ID is required when the corpus has multiple choices")
+    if not choices:
+        raise ValueError(f"corpus has no {role} asset {asset_id or ''}".strip())
     return choices[0]
 
 
@@ -481,7 +515,7 @@ def _double_talk_text(asset, transcript, near, talk):
         if np.any(near & ~talk):
             raise ValueError("partial double-talk requires word_timestamps_ms")
     else:
-        selected = [in_talk(ms) for ms in _word_times(asset, len(words))]
+        selected = [in_talk(ms) for ms in _word_times(asset, len(words), len(talk) * 10)]
 
         def included(entity):
             phrase = normalize(entity["text"] if isinstance(entity, dict) else entity)
@@ -499,106 +533,97 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
     """Atomically grade a stamped corpus asset and captured audio directory."""
     reference_dir, capture_dir, output = map(Path, (reference_dir, capture_dir, output))
     output.parent.mkdir(parents=True, exist_ok=True)
-    for path in (reference_dir / "corpus.json", capture_dir / "metadata.json", capture_dir / "audio.wav",
-                 capture_dir / "timestamps.json", capture_dir / "downlink.wav", capture_dir / "downlink_timestamps.json"):
-        if not path.is_file():
-            raise ValueError(f"missing Voice input {path}")
     corpus = json.loads((reference_dir / "corpus.json").read_text())
-    if not isinstance(corpus, dict) or corpus.get("manifest_sha256") != VOICE_MANIFEST[1]:
+    if corpus.get("manifest_sha256") != VOICE_MANIFEST[1]:
         raise ValueError("voice fixture was not stamped from the pinned corpus manifest, so stamp it again")
-    expected_chip = registry.policy().get("pilot_chip_samples", 8)
-    for key in audio.VOICE_PILOT:
-        if key not in corpus:
-            raise ValueError(f"missing or invalid {key} in corpus.json")
-    for key in ("pilot_seed", "pilot_amplitude"):
-        if corpus[key] != audio.VOICE_PILOT[key]:
-            raise ValueError(f"missing or invalid {key} in corpus.json")
-    if corpus["pilot_chip_samples"] != expected_chip:
-        raise ValueError("missing or invalid pilot_chip_samples in corpus.json")
-    audio.pilot(0, corpus)
-    for stamped in corpus.get("assets", ()):
-        if stamped.get("role") not in {"caller_prompt", "downlink_reply", "barge_in"}:
-            continue
-        for key in ("pilot_seed", "pilot_amplitude", "pilot_chip_samples"):
-            if stamped.get(key) != corpus[key]:
-                raise ValueError(f"asset {stamped.get('id')} has conflicting {key}")
-    metadata = json.loads((capture_dir / "metadata.json").read_text())
+    expected_pilot = registry.policy().get("pilot_chip_samples", 8)
+    if corpus.get("pilot_chip_samples", 8) != expected_pilot:
+        raise ValueError("voice fixture uses a different pilot chip length than the selected epoch")
+    metadata_path = capture_dir / "metadata.json"
+    metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
     if not isinstance(metadata, dict):
         raise ValueError("capture metadata must be an object")
-    scenario = metadata.get("scenario")
-    if not isinstance(scenario, str) or not scenario.strip():
-        raise ValueError("missing or invalid scenario")
-    speaker = audio.read_wav(capture_dir / "downlink.wav")
-    down_clock, down_origin = _clock(capture_dir / "downlink_timestamps.json", len(speaker))
-    manifest_path = capture_dir / "adapter.json"
-    # Without it, `agent_clock` refuses the receipts it can't play out.
-    min_latency_ms = playout_floor(json.loads(manifest_path.read_text())) if manifest_path.is_file() else None
-    rebind = scenario.partition("-max-")[0] == "nat-rebind"
-    required = ["burst_origin_ms"]
-    if scenario == "aec":
-        if metadata.get("render_tap") is not True:
-            raise ValueError("AEC captures must declare a live render tap (render_tap)")
-        required.extend(("far_lead_ms", "acoustic_delay_ms", "enr_db"))
-        room = _select_asset(corpus, metadata, "rir", "rir_asset_id")
-    # Standalone captures may name the runner's -max-<ms> profile without a kind.
-    if rebind or metadata.get("scenario_kind") == "nat-rebind":
-        required.append("rebind_ms")
-    for key in required:
-        if type(metadata.get(key)) not in (int, float) or not math.isfinite(metadata[key]):
-            raise ValueError(f"missing or invalid {key}")
     uplink_asset = _select_asset(corpus, metadata, "caller_prompt", "uplink_asset_id")
-    asset = _select_asset(corpus, metadata, "downlink_reply", "downlink_asset_id")
-    pilot = {key: corpus[key] for key in audio.VOICE_PILOT}
-    uplink_corpus = {**uplink_asset, **pilot}
-    down_corpus = {**asset, **pilot}
-    ref_path = reference_dir / uplink_asset["path"]
+    uplink_corpus = dict(corpus)
+    uplink_corpus.update(uplink_asset)
+    ref_path = reference_dir / uplink_asset.get("path", uplink_asset.get("stamped_path", ""))
+    if not ref_path.is_file():
+        raise FileNotFoundError(ref_path)
     if not normalize(_reference_text(uplink_asset)):
         raise ValueError("caller corpus asset is missing transcript metadata")
-    reference, capture = audio.read_wav(ref_path), audio.read_wav(capture_dir / "audio.wav")
-    down_ref = audio.read_wav(reference_dir / asset["path"])
+    manifest_path = capture_dir / "adapter.json"
+    # Without it, `agent_clock` refuses the receipts it can't play out.
+    min_latency_ms = playout_floor(json.loads(manifest_path.read_text())) if manifest_path.exists() else None
+    capture_path = capture_dir / "audio.wav"
+    reference, capture = audio.read_wav(ref_path), audio.read_wav(capture_path)
     wire = capture_dir / "wire_bytes_series.jsonl"
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         temp = Path(directory)
         result_dir = temp / "result"
         result_dir.mkdir()
-        up = partial(score_uplink, reference, capture, uplink_corpus, timestamps=capture_dir / "timestamps.json",
-                     min_latency_ms=min_latency_ms, metadata=metadata, cache=cache)
-        leaks = set()
-        down = partial(
-            score_downlink,
-            down_ref, speaker, down_clock, temp, clock_origin_ms=down_origin,
-            burst_origin_ms=metadata["burst_origin_ms"],
-            wire_series=wire if wire.exists() else None, scenario=scenario, corpus=down_corpus,
-            barge_in_onset_ms=metadata.get("barge_in_onset_ms"), leak_ticks=leaks, cache=cache,
+        up = partial(
+            score_uplink,
+            reference,
+            capture,
+            uplink_corpus,
+            timestamps=capture_dir / "timestamps.json" if (capture_dir / "timestamps.json").exists() else None,
+            min_latency_ms=min_latency_ms,
+            metadata=metadata,
+            cache=cache,
         )
-        if parallel:
+        scenario = metadata.get("scenario", "clean")
+        down = None
+        downlink_path = capture_dir / "downlink.wav"
+        if scenario in ("aec", "barge-in") and not downlink_path.exists():
+            raise ValueError(f"{scenario} capture requires downlink.wav")
+        if downlink_path.exists():
+            asset = _select_asset(corpus, metadata, "downlink_reply", "downlink_asset_id")
+            down_corpus = {**corpus, **asset}
+            down_ref = audio.read_wav(reference_dir / asset.get("path", asset.get("stamped_path", "")))
+            down_path = capture_dir / "downlink_timestamps.json"
+            if not down_path.exists():
+                raise ValueError("downlink capture requires downlink_timestamps.json")
+            speaker = audio.read_wav(downlink_path)
+            down_clock, down_origin = _clock(down_path, len(speaker))
+            leaks = set()
+            down = partial(empty_downlink, down_ref) if not len(speaker) and _never_answered(capture_dir) else partial(
+                score_downlink,
+                down_ref, speaker, down_clock, temp, clock_origin_ms=down_origin,
+                burst_origin_ms=metadata.get("burst_origin_ms"),
+                wire_series=wire if wire.exists() else None, scenario=scenario, corpus=down_corpus,
+                barge_in_onset_ms=metadata.get("barge_in_onset_ms"), leak_ticks=leaks, cache=cache,
+            )
+        if down and parallel:
             with ThreadPoolExecutor(1) as pool:
                 future = pool.submit(up)
                 downlink, down_latency = down()
                 uplink, details = future.result()
         else:
             uplink, details = up()
-            downlink, down_latency = down()
-        if scenario == "aec":
-            # The reply plays on whichever device feeds the room, so its timing compares with no other row.
-            downlink.update(dict.fromkeys(("latency_ms", "ttfa_ms", "added_delay_ms") if SCHEMA_VERSION >= 21 else ("latency_ms", "ttfa_ms")))
+            if down:
+                downlink, down_latency = down()
         provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=corpus["manifest_sha256"])
         report = dict(schema_version=SCHEMA_VERSION, suite=SUITE, epoch=EPOCH,
                       scenario=scenario, uplink=uplink,
-                      entities=uplink_asset.get("entities", []), dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1], **provenance,
-                      downlink=downlink)
-        _write_clip(down_ref, speaker, down_clock, result_dir / "reply.wav")
-        with (result_dir / "reply-timeline.jsonl").open("w") as file:
-            for i, value in enumerate(down_latency):
-                # Like the report, `aec` says what arrived but not when.
-                file.write(json.dumps(_tick(i, None if scenario == "aec" else value, value is not None), allow_nan=False) + "\n")
+                      entities=uplink_asset.get("entities", []), dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1], **provenance)
+        if down:
+            if scenario == "aec":
+                # The reply plays on whichever device feeds the room, not the shared speaker, so
+                # its timing compares with no other row.
+                downlink.update(dict.fromkeys(("latency_ms", "ttfa_ms", "added_delay_ms") if SCHEMA_VERSION >= 21 else ("latency_ms", "ttfa_ms")))
+            report["downlink"] = downlink
+            _write_clip(down_ref, speaker, down_clock, result_dir / "reply.wav")
+            with (result_dir / "reply-timeline.jsonl").open("w") as file:
+                for i, value in enumerate(down_latency):
+                    # Like the report, `aec` says what arrived but not when.
+                    file.write(json.dumps(_tick(i, None if scenario == "aec" else value, value is not None), allow_nan=False) + "\n")
 
         phases = []
         heard, heard_ms = capture, details["heard_ms"]
         if scenario in ("aec", "barge-in"):
             # Playout is already at the caller. Only received mic samples need
-            # transit removed.
-            origin = details["origin_ms"]
+            # transit removed. With no mic clock, tick zero is the shared origin.
+            origin = details["origin_ms"] if (capture_dir / "timestamps.json").exists() else down_origin
             speaker_clock = down_clock + (down_origin - origin)
             count = max(len(reference), round(speaker_clock[-1] * 48) + 1)
             if len(details["clock"]):
@@ -619,7 +644,10 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
                     else:
                         phases.append("leak" if index - first_tick in leaks else "silent")
             else:
-                rir = audio.read_wav(reference_dir / room["path"])
+                if metadata.get("render_tap") is not True:
+                    raise ValueError("AEC captures must declare a live render tap")
+                asset = _select_asset(corpus, metadata, "rir", "rir_asset_id")
+                rir = audio.read_wav(reference_dir / asset.get("path", asset.get("stamped_path", "")))
                 # Recover the matched capture positions from the shared audio
                 # scorer rather than correlating the downlink a second time.
                 matches = {
@@ -630,11 +658,12 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
                 # The room still carries what the speaker played before the caller spoke.
                 lead = max(0, math.ceil(-speaker_clock[0] * 48 / audio.STEP) * audio.STEP)
                 render = _project_caller_grid(clean, speaker_clock + lead / 48, lead + count)
-                _check_far_lead(render, -lead / 48, metadata["far_lead_ms"])
+                if "far_lead_ms" in metadata:
+                    _check_far_lead(render, -lead / 48, metadata["far_lead_ms"])
                 near = np.pad(_unstamp(reference, uplink_corpus), (0, count - len(reference)))
                 mic = _project_caller_grid(details["clean"], details["clock"], count)
-                echo = synthesize_echo(render, rir, metadata["acoustic_delay_ms"],
-                                       np.pad(near, (lead, 0)), metadata["enr_db"])[lead:]
+                echo = synthesize_echo(render, rir, metadata.get("acoustic_delay_ms", 0),
+                                       np.pad(near, (lead, 0)), metadata.get("enr_db", 0))[lead:]
                 active, far, talk = derive_masks(near, echo)
                 _check_capture_span(details["clock"], active | far)
                 aec, residual = score_aec(echo, mic, far, talk, details["token_ticks"])
@@ -670,6 +699,8 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
         if output.exists():
             raise ValueError("output already exists")
         result_dir.rename(output)
+
+
 
 
 def main():

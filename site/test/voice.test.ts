@@ -2,10 +2,12 @@
 
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { cards } from "@/lib/method";
 import { beside, between, GAPS, readout } from "@/lib/readout";
 import { history, lanes } from "@/lib/trend";
 import { type Band, made, parse, parts, spans } from "@/lib/voice/delay";
 import {
+	addressChange,
 	canceller,
 	cell as cellOf,
 	conditions,
@@ -46,6 +48,44 @@ test("the Voice matrix drops cellular scenarios and blackouts cover both directi
 		}
 		expect(at(page(name))).toContain("Both directions");
 	}
+});
+
+test("a Voice card names an idle decoder on an unanswered call", () => {
+	const local = structuredClone(run);
+	const [{ adapter, scenario }] = measured.filter(({ scenario }) => scenario === "nat-rebind");
+	const cell = local.cells[`${adapter}/${scenario}/sender`];
+	if (cell.status !== "ok") throw Error("missing call");
+	const seed = cell.seeds[local.seeds[0]];
+	seed.decoder = null;
+	expect(cards(local, scenario).find(({ id }) => id === adapter)?.facts).toContainEqual([
+		"Audio encoder / decoder",
+		`${seed.encoder} / Never ran`,
+	]);
+});
+
+test("a call says what became of its address, if its epoch asked", () => {
+	const moved = { rebinds: 1, rebind_ms: 5001.63, rebind_detected_ms: 5027.3 };
+	expect(addressChange(moved)).toEqual([
+		["Address changed", "5.00\u00a0s into the turn"],
+		["Stack noticed", "5.03\u00a0s into the turn"],
+		["Agent saw the new address", "Yes"],
+	]);
+	// Noticing is not following.
+	expect(
+		addressChange({ ...moved, rebinds: 0 })
+			.map(([, says]) => says)
+			.slice(1),
+	).toEqual(["5.03\u00a0s into the turn", "Never"]);
+	expect(
+		addressChange({ ...moved, rebinds: 0, rebind_detected_ms: null })
+			.map(([, says]) => says)
+			.slice(1),
+	).toEqual(["Not detected", "Never"]);
+	expect(addressChange({})).toEqual([]);
+	// Epoch 3 never recorded it.
+	const [cell] = measured.filter(({ scenario }) => scenario === "nat-rebind");
+	const recorded = "rebinds" in Object.values(cell.cell.seeds)[0];
+	expect(at(cell.href).includes("Agent saw the new address")).toBe(recorded);
 });
 
 test("words, lateness and quality always come with what they cost or do not cover", () => {

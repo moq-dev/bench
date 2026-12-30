@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import tomllib
+import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
@@ -16,6 +17,7 @@ import tomli_w
 
 from grader.stamp import VOICE_ROLES
 from grader.voice import registry
+from grader.voice.recovery import graded_outages
 from .testing import in_netns, on_linux
 from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, fixture_inputs, graded_by, stamp_reply
 from . import netns
@@ -403,3 +405,43 @@ print(info[1], struct.unpack_from("I", info, 24)[0])
         # A local drop would enter TCP_CA_CWR (2) and leave the data unsent.
         self.assertNotEqual(state, 2)
         self.assertGreater(unacked, 1)
+
+
+@unittest.skipUnless(graded_outages("nat-rebind"), "only Epoch 4 and later grade a call that never recovers")
+class StagedRebind(Isolated):
+    calls = VoiceNetem.calls
+
+    @on_linux
+    def test_live_calls_with_and_without_recovery(self):
+        cases = [(Early(name, "nat-rebind"), {"stay": stuck, "detect": name != "ws-opus"}) for name in ("moq-native-direct", "ws-opus") for stuck in (False, True)]
+        for (cell, options), result in zip(cases, self.calls(cases, seconds=1.5), strict=True):
+            with self.subTest(cell=cell, **options):
+                folder = result.result()
+                backend, manifest = (json.loads((folder / name).read_text()) for name in ("backend.json", "adapter.json"))
+                self.assertIs(backend["rebind_verified"], True)
+                self.assertAlmostEqual(backend["rebind_ms"], 500, delta=500)
+                self.assertEqual(backend["rebinds"], int(not options["stay"]))
+                self.assertEqual(len(manifest["agent"]["peer_history"]), 1 + backend["rebinds"])
+                self.assertEqual(manifest["agent"]["tts_handoff_ms"] == [], options["stay"])
+                # Only the UDP fixture checks for the new address as a detection signal.
+                if options["stay"] and cell.adapter == "ws-opus":
+                    self.assertIsNone(backend["rebind_detected_ms"])
+                else:
+                    self.assertGreater(backend["rebind_detected_ms"], backend["rebind_ms"] - 100)
+
+    @on_linux
+    @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
+    @blame_host()
+    def test_resume_accepts_what_capture_accepted(self):
+        output, cell = self.root / "diagnostic", Early("ws-opus", "nat-rebind")
+        grades = []
+
+        def grade(source, work, destination):
+            grades.append(cell)
+            fixture_grade(source, work, destination)
+
+        with (patch.object(run, "voice_matrix", return_value=[cell]), graded_by(grade),
+              patch.object(VoiceRow, "executable", self.fixture(stay=True, seconds=1.5))):
+            run.run_voice(output, seeds=[1])
+            run.run_voice(output, seeds=[1], resume=True)
+            self.assertEqual(len(grades), 1)

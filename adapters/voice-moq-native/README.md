@@ -38,9 +38,10 @@ and the flake pin the same moq commit, and a test holds them together.
   keeps the arrivals. From Epoch 4 the agent logs only those, and the
   [harness](../../runner/voice/README.md#voice-timing) works out its playout. The runner adds the caller's
   [speaker delay](../../runner/voice/README.md#voice-timing).
-- **Address change.** The caller moves its live QUIC session to a new socket when
-  its interface's address changes. The session stays open and carries the same
-  broadcasts, so speech resumes where it stopped without a redial.
+- **Address change.** In Epoch 3 the caller moves its live QUIC session to a new
+  socket and keeps the same broadcasts. From Epoch 4 the adapter leaves migration
+  to the stack. The pinned client stays on its old address, so the call times out
+  and the grader records an outage.
 - **Relay.** The last hop to the agent stays on the agent's veth address and
   never crosses netem. `peer_history` comes from the relay's session list.
 

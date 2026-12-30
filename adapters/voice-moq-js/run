@@ -108,15 +108,17 @@ def agent(args, work):
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "moq_versions": sorted({session["version"] for session in observed["sessions"]}),
         # The playout clock hides how promptly a stalled turn's end arrived.
-        "end_receipt_lag_ms": receipt_lag(observed["arrivals"], observed["timestamps"]),
+        "end_receipt_lag_ms": receipt_lag(observed["arrivals"], observed["timestamps"]) if observed["arrivals"] else None,
         "sessions": len(observed["sessions"]), "subscriptions": observed["subscriptions"], "gaps": observed["gaps"],
         "reply": {key: observed["reply"][key] for key in ("frames", "delivered_ms")},
         "tts_handoff_ms": observed["reply"]["handoffs"], "versions": versions,
     }
     if relay:
         manifest["server_pid"] = relay.child.pid
-    return manifest, {"burst_origin_ms": observed["reply"]["origin"],
-                      "first_uplink_ms": observed["arrivals"][0] - spoken}
+    metadata = {"first_uplink_ms": observed["arrivals"][0] - spoken} if observed["arrivals"] else {}
+    if observed["reply"]["handoffs"]:
+        metadata["burst_origin_ms"] = observed["reply"]["origin"]
+    return manifest, metadata
 
 
 def echo(args):
@@ -129,7 +131,8 @@ def echo(args):
 def caller(args, work):
     server = await_file(args.control_dir / "server", deadline_s=20)
     call = {"url": f"https://{args.impairment_endpoint}/", "pin": server["pin"], "near": encode(args.input_audio),
-            "bitrate": BITRATE, "lookahead_ms": LOOKAHEAD_MS, "cold": args.call_mode == "cold-connect"}
+            "bitrate": BITRATE, "lookahead_ms": LOOKAHEAD_MS, "cold": args.call_mode == "cold-connect",
+            "recovery_ms": args.recovery_timeout_ms}
     metadata = {}
     if args.call_mode == "aec":
         call["echo"], metadata = echo(args)
@@ -162,20 +165,24 @@ def caller(args, work):
             record_event(args.events_out, "utterance_started", stamp)
             if browser.wait() != 0:
                 raise subprocess.CalledProcessError(browser.returncode, "caller.mjs")
+            observed = json.loads(result.read_text())
+            if observed["outage"]:
+                # A reply that never came has no origin of its own.
+                burst = observed["origin"]
+            else:
+                # The render tap dates when the reply became audible, which only the caller knows.
+                stamp = await_file(args.control_dir / "first_playout", deadline_s=20)
+                delay = stamp["monotonic_ms"] - time.monotonic() * 1000
+                if delay > 0:
+                    time.sleep(delay / 1000)
+                record_event(args.events_out, "first_playout", stamp)
+                burst = await_file(args.control_dir / "reply", deadline_s=20)["monotonic_ms"]
         finally:
             browser.kill()
-    # The render tap dates when the reply became audible, which only the caller knows.
-    stamp = await_file(args.control_dir / "first_playout", deadline_s=20)
-    delay = stamp["monotonic_ms"] - time.monotonic() * 1000
-    if delay > 0:
-        time.sleep(delay / 1000)
-    record_event(args.events_out, "first_playout", stamp)
-    observed = json.loads(result.read_text())
     transport, = observed["transports"]
     # A slow dial is hedged with a second one, and either may win.
     if not any(observed["dials"]):
         raise ValueError("Chromium never established WebTransport")
-    burst = await_file(args.control_dir / "reply", deadline_s=20)["monotonic_ms"]
     if room:
         # room.py owns the played sink capture and its clock in the Epoch 4 browser baseline.
         audio = observed["room"]["audio"]
@@ -194,7 +201,7 @@ def caller(args, work):
     rendition = observed["rendition"]
     manifest = {
         "mode": "sender", "transport": transport, "hop": {"remote": observed["remote"]},
-        "aec_mode": observed.get("aec_mode", "browser-baseline"),
+        "aec_mode": observed["aec_mode"],
         "capture_settings": observed.get("capture_settings"),
         "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
         "channels": rendition["numberOfChannels"], "bitrate_bps": observed["up"]["bitrate"],
@@ -207,6 +214,8 @@ def caller(args, work):
         "presentation": {"device": "room"} if room else observed["presentation"],
         "versions": {"moq": (BUNDLE / "revision").read_text(), "chromium": observed["chromium"]},
     }
+    if args.epoch >= 4:
+        manifest["rebind_detected_monotonic_ms"] = observed["interrupted"]
     return manifest, metadata
 
 

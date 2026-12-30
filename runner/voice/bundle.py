@@ -10,6 +10,7 @@ from pathlib import Path
 
 from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
+from grader.voice.recovery import unrecovered
 from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUITE, validate
 from .. import common as evidence
 from .contract import VoiceManifest, read_json, rebound_ms, verify_adapter, verify_flows, verify_handoffs
@@ -74,7 +75,8 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
         path / "adapter.json", VOICE_ROWS[cell.adapter], mode=cell.mode, max_latency_ms=latency, min_latency_ms=floor,
         expected_remote=report["endpoint"], expected_interface="veth-c",
         require_rebind=rebind, rebind_at_ms=rebound_ms(report) if rebind else None,
-        scenario_kind=policy["kind"], epoch=POLICY["epoch"], diagnostic=diagnostic)
+        scenario_kind=policy["kind"], epoch=POLICY["epoch"],
+        diagnostic=diagnostic, nonrecovery=unrecovered(report, read_json(path / "adapter.json", "adapter manifest")))
     verified = verify_impairment(
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
         profile=cell.profile, seed=seed, require_rebind=rebind,
@@ -203,10 +205,17 @@ def verify_seed(path: Path, cell: VoiceCell, seed: int, *, min_latency_ms=None, 
     rows = verify_timeline(path / "voice-timeline.jsonl", report["uplink"], kind=kind, caller=True)
     reply = verify_timeline(path / "reply-timeline.jsonl", report["downlink"], kind=kind, caller=False)
     values = scores(report, kind, rows)
-    verify_handoffs(manifest.raw["agent"].get("tts_handoff_ms"), transport=manifest.transport, reply_ms=10 * len(reply),
-                    speed=TTS_SPEED, window=window)
+    nonrecovery = unrecovered(verdict.raw, manifest.raw)
+    if nonrecovery:
+        down = report["downlink"]
+        if (down["audio_coverage_pct"] != 0 or down["speech_coverage_pct"] != 0 or down["silence_pct"] != 100
+                or down["ttfa_ms"] is not None or down["visqol_mos"] is not None):
+            raise ValueError("an unrecovered call cannot report an audible reply")
+    else:
+        verify_handoffs(manifest.raw["agent"].get("tts_handoff_ms"), transport=manifest.transport, reply_ms=10 * len(reply),
+                        speed=TTS_SPEED, window=window)
     shown = json.loads((path / "presentation.json").read_text())
-    verify_presentation(VOICE_ROWS[cell.adapter], kind, manifest.raw, shown, window)
+    verify_presentation(VOICE_ROWS[cell.adapter], kind, manifest.raw, shown, window, nonrecovery=nonrecovery)
     transcript = json.loads((path / "transcript.json").read_text())
     errors = verify_transcript(transcript, report)
     return VerifiedSeed(hashes, manifest, verdict, shown, values, transcript, errors, len(rows), len(reply))

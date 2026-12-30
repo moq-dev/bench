@@ -1,8 +1,11 @@
 """Drive both MoQ JS rows across two real network namespaces."""
 
+import tomllib
 import unittest
 
-from adapters.voice_live import Live
+import tomli_w
+
+from adapters.voice_live import Live, StagedRebind
 from grader.voice import registry
 from runner.test_voice import blame_host
 from runner.voice.matrix import VoiceCell, scenario_policy, voice_profiles
@@ -93,6 +96,62 @@ class MoqJs(Live):
             self.assertGreater(first * 10 + latency, manifest["connect_ms"])
 
         self.each("cold-connect-200", check)
+
+
+class MoqJsStagedRebind(StagedRebind):
+    CELLS = tuple(VoiceCell(row, "nat-rebind") for row in ROWS)
+    RUNTIMES = ("bun",)
+
+    def test_the_library_reconnects(self):
+        def check(manifest, backend):
+            self.assertGreaterEqual(manifest["sessions"], 2)
+            self.assertIsNotNone(backend["rebind_detected_ms"])
+
+        self.judge_each(True, check)
+
+
+class MoqJsStagedRebindGivesUp(MoqJsStagedRebind):
+    """The library reconnects, but the caller hangs up before the reply can cross the link."""
+
+    # Allow the ~1.5 s reconnect after rotation at 5 s before testing an immediate hang-up.
+    SPEAK_S = 8
+    RECOVERY_MS = 1
+
+    def test_the_library_reconnects(self):
+        def check(manifest, backend):
+            # Reaching the agent from the new address is not enough, and what was noticed still counts.
+            self.assertGreaterEqual(backend["rebinds"], 1)
+            self.assertIsNotNone(backend["rebind_detected_ms"])
+            self.assertIsNone(manifest["agent"]["encoder_backend"])
+
+        self.judge_each(False, check)
+
+
+class Offline(VoiceCell):
+    def profile_text(self, seed):
+        """Force a never-reconnected test call by blacking out the new path at rotation."""
+        profile = tomllib.loads(super().profile_text(seed))
+        rotation, = profile["up"]["steps"]
+        rotation["loss"] = 1.0
+        profile["down"]["steps"] = [dict(at=rotation["at"], loss=1.0)]
+        return tomli_w.dumps(profile)
+
+
+class MoqJsStagedRebindOffline(StagedRebind):
+    CELLS = tuple(Offline(row, "nat-rebind") for row in ROWS)
+    RUNTIMES = ("bun",)
+
+    def test_the_initial_catalog_survives_disconnect(self):
+        def check(manifest, backend):
+            self.assertEqual(backend["phase_evidence"][0]["loss_by_direction"], dict(up=1, down=1))
+            self.assertEqual(backend["rebinds"], 0)
+            self.assertEqual(manifest["sessions"], 1)
+            self.assertEqual(manifest["aec_mode"], "none")
+            self.assertIsNone(manifest["capture_settings"])
+            self.assertIsNone(manifest["agent"]["encoder_backend"])
+            self.assertEqual(manifest["negotiated_codec"], "opus")
+
+        self.judge_each(False, check)
 
 
 if __name__ == "__main__":

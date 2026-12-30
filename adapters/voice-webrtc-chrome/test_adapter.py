@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from adapters.voice_live import UTTERANCE_S, Live, utterance_s
+from adapters.voice_live import UTTERANCE_S, Live, StagedRebind, utterance_s
 from grader.audio import STEP, read_wav
 from grader.voice.rir import VAD_RMS, window_power
 from grader.voice.clock import _clock
@@ -26,7 +26,7 @@ def observation(tuned=True, **changes):
     codec = {"mimeType": "audio/opus", "clockRate": 48000, "sdpFmtpLine": "minptime=10;useinbandfec=1"}
     pair = {"local": "10.231.0.1:6000", "remote": ENDPOINT}
     return {
-        "encoded_bytes": 9000, "received_bytes": 9000, "chromium": "1.2.3.4",
+        "epoch": 3, "encoded_bytes": 9000, "received_bytes": 9000, "chromium": "1.2.3.4",
         "live": {"sent": {"targetBitrate": 32000},
                  "received": {"packetsReceived": 100, "packetsDiscarded": 90 if tuned else 0,
                               "jitterBufferTargetDelay": 750 if tuned else 40, "jitterBufferEmittedCount": 1000},
@@ -210,6 +210,24 @@ class Chrome(Live):
         spoken = max(render_end, UTTERANCE_S * 1000)
         # Both turns, their transit and the room's reverberation fit with margin.
         self.assertGreater(microphone[-1] - min_latency_budget(scenario_policy("aec")), spoken + 500)
+
+
+class ChromeStagedRebind(StagedRebind):
+    CELLS = tuple(VoiceCell(f"webrtc-chrome-{row}", "nat-rebind") for row in ("default", "tuned"))
+
+    def test_a_disconnect_restarts_ice(self):
+        def check(manifest, backend):
+            self.assertGreaterEqual(manifest["ice_restarts"], 1)
+            self.assertIsNotNone(backend["rebind_detected_ms"])
+
+        self.judge_each(True, check)
+
+
+class ChromeStagedRebindGivesUp(ChromeStagedRebind):
+    RECOVERY_MS = 1
+
+    def test_a_disconnect_restarts_ice(self):
+        self.judge_each(False, lambda manifest, backend: self.assertEqual((backend["rebinds"], manifest["ice_restarts"]), (0, 0)))
 
 
 if __name__ == "__main__":

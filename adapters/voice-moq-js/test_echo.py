@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from adapters.voice_live import ROOM, Live
-from grader.audio import read_wav
+from grader.audio import RATE, read_wav
 from grader.stamp import VOICE_ROLES
 from grader.voice import registry
 from grader.voice.rir import VAD_RMS, convolve_rir, window_power
@@ -58,13 +58,29 @@ class Echo(Live):
             self.assertAlmostEqual(spoke_at - reply_ms - played[onset], AEC["far_lead_ms"], delta=10)
             # The room hears the reply when the caller does, and nothing cancels it.
             # Use what the speaker played, because the player may stretch the reply onto a new delay.
-            _, origin = _clock(folder / "downlink_timestamps.json", len(speaker))
-            echo = offset(microphone, convolve_rir(speaker, rir, AEC["acoustic_delay_ms"]))
-            self.assertAlmostEqual(spoke_at - offset(microphone, near) + echo, origin + played[0], delta=10)
+            echo = convolve_rir(speaker, rir, AEC["acoustic_delay_ms"])
+            room_start = reply_ms + played[0]
+            if registry.SELECTED.number >= 4:
+                # Chromium resamples the room microphone. Its clock can drift by 2 ms/s, so
+                # whole-call correlations can peak on unrelated parts of the recording.
+                # Match each full synthetic syllable (three per second in synthetic_corpus)
+                # and the simultaneous reflection independently against the entire microphone.
+                first = round((spoke_at - room_start) * 48)
+                width = RATE // 3
+                self.assertGreaterEqual(len(near), width)
+                self.assertGreaterEqual(first, 0)
+                self.assertGreaterEqual(len(echo), first + len(near))
+                for i in range(0, len(near) - width + 1, width):
+                    voice_ms = offset(microphone, near[i:i + width])
+                    echo_ms = offset(microphone, echo[first + i:first + i + width])
+                    self.assertAlmostEqual(voice_ms, echo_ms, delta=10, msg=f"near sample {i}")
+            else:
+                self.assertAlmostEqual(spoke_at - offset(microphone, near) + offset(microphone, echo),
+                                       room_start, delta=10)
             # Every recorded reflection has to reach the microphone before it closes.
             heard = self.agent_clock(folder).heard
             room_ms = AEC["acoustic_delay_ms"] + len(rir) / 48
-            self.assertGreaterEqual(spoke_at + heard[-1], origin + played[last_audible] + room_ms)
+            self.assertGreaterEqual(spoke_at + heard[-1], reply_ms + played[last_audible] + room_ms)
 
         self.each("aec", check)
 
