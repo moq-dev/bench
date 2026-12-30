@@ -26,6 +26,7 @@ from .voice import align, calibrate, clock as voice_clock, model, registry, scor
 from .voice.full_band import locate as full_band_locate
 from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
+from .voice.recovery import graded_outages
 from .voice import normalize as normalizer
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
@@ -1709,6 +1710,62 @@ class VoiceCalibration(CorpusFixture):
         self.assertEqual(calibrate.evidence_differences(first, second), [])
         (second / "reply.wav").write_text("diff")
         self.assertEqual(calibrate.evidence_differences(first, second), ["reply.wav"])
+
+
+class Unanswered(CorpusFixture):
+    """A call whose reply never came, as every adapter captures it."""
+
+    def grade(self, backend=dict(profile="nat-rebind", rebinds=0), handoffs=(), samples=0):
+        stamped, capture = self.root / "stamped", self.root / "capture"
+        stamp_voice(self.manifest, self.files, stamped, self.pilot_chip_samples())
+        capture.mkdir()
+        shutil.copy(stamped / "caller-turn-01.wav", capture / "audio.wav")
+        write_wav(capture / "downlink.wav", np.zeros(samples, "i2"))
+        clock = [dict(sample=0, capture_ms=1000)] if samples else []
+        (capture / "timestamps.json").write_text(json.dumps(dict(origin_ms=1000, audio=[dict(sample=0, capture_ms=1000)])))
+        (capture / "downlink_timestamps.json").write_text(json.dumps(dict(origin_ms=1000, audio=clock)))
+        (capture / "metadata.json").write_text(json.dumps(dict(
+            scenario="nat-rebind", uplink_asset_id="caller-turn-01", downlink_asset_id="downlink-reply-01")))
+        if backend:
+            (capture / "backend.json").write_text(json.dumps(backend))
+            (capture / "adapter.json").write_text(json.dumps(dict(agent=dict(tts_handoff_ms=list(handoffs), min_latency_ms=None))))
+        with patch("grader.voice.score.transcribe", return_value=dict(text="", tokens=[], timestamps=[])):
+            grade(stamped, capture, self.root / "result")
+        return json.loads((self.root / "result/report.json").read_text())
+
+    def test_an_empty_reply_is_a_broken_capture_unless_the_evidence_explains_it(self):
+        for change in (dict(backend=None), dict(backend=dict(profile="clean", rebinds=0)),
+                       dict(backend=dict(profile="nat-rebind", rebinds=1), handoffs=[1])):
+            with self.subTest(change), self.assertRaisesRegex(ValueError, "empty downlink"):
+                self.grade(**change)
+            shutil.rmtree(self.root / "stamped")
+            shutil.rmtree(self.root / "capture")
+
+    @unittest.skipIf(graded_outages("nat-rebind"), "this epoch grades it")
+    def test_epoch_3_voids_a_call_that_never_recovers(self):
+        with self.assertRaisesRegex(ValueError, "empty downlink"):
+            self.grade()
+
+
+@unittest.skipUnless(graded_outages("nat-rebind"), "only Epoch 4 and later grade a call that never recovers")
+class StagedRebind(Unanswered):
+    def test_an_unanswered_call_scores_as_total_silence(self):
+        # The last 5 ms are no whole step, in the score or in the timeline.
+        write_wav(self.files["downlink-reply-01"], np.resize(np.arange(4800, dtype="<i2"), 5040))
+        report = self.grade()
+        validate(report)
+        down = report["downlink"]
+        self.assertEqual([down[key] for key in ("speech_coverage_pct", "audio_coverage_pct", "silence_pct", "underruns", "clicks")],
+                         [0, 0, 100, 0, 0])
+        for key in ("ttfa_ms", "added_delay_ms", "visqol_mos", "loudness_lufs", "true_peak_dbtp", *perceptual.DNSMOS):
+            self.assertIsNone(down[key], key)
+        rows = [json.loads(line) for line in (self.root / "result/reply-timeline.jsonl").read_text().splitlines()]
+        self.assertEqual([(row["sample_10ms"], row["matched"], row["latency_ms"]) for row in rows], [(i, False, None) for i in range(10)])
+        with wave.open(str(self.root / "result/reply.wav")) as clip:
+            pcm = np.frombuffer(clip.readframes(clip.getnframes()), "<i2").reshape(-1, 2)
+        # The reply that was due is on the left. Nothing was heard on the right.
+        self.assertTrue(pcm[:, 0].any())
+        self.assertFalse(pcm[:, 1].any())
 
 
 if __name__ == "__main__":
