@@ -6,6 +6,6 @@ export default defineConfig({
 	output: "static",
 	trailingSlash: "always",
 	devToolbar: { enabled: false },
-	cacheDir: "./.astro/cache",
-	vite: { cacheDir: "./.astro/vite" },
+	cacheDir: process.env.BENCH_ASTRO_CACHE_DIR ?? "./.astro/cache",
+	vite: { cacheDir: process.env.BENCH_ASTRO_VITE_CACHE_DIR ?? "./.astro/vite" },
 });

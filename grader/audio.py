@@ -1,6 +1,7 @@
 """Locate speech in captured PCM independently of the video clock."""
 
 import csv
+import math
 import subprocess
 import wave
 from pathlib import Path
@@ -40,9 +41,14 @@ def write_wav(path: Path, samples: np.ndarray):
         file.writeframes(samples.astype("<i2").tobytes())
 
 
-def unbroken(clock, position):
+def unbroken(clock, position, *, round_wait: bool = False):
     """Return whether the 10 ms step at each position plays without a stall. Both suites use this rule."""
-    return clock[position + STEP - 1] - clock[position] - (STEP - 1) * 1000 / RATE < MAX_WAIT_MS
+    wait = clock[position + STEP - 1] - clock[position] - (STEP - 1) * 1000 / RATE
+    # A/V Epoch 1 and Voice Epochs 1–3 compared the raw float. New epochs
+    # use the same nanosecond precision as materialize_playout.
+    if round_wait:
+        wait = np.round(wait, 6)
+    return wait < MAX_WAIT_MS
 
 
 def similarity(reference, chunk):
@@ -54,11 +60,14 @@ def similarity(reference, chunk):
 
 
 def pilot(samples, corpus=None):
-    """Return the deterministic 6 kchip/s pilot sequence used by both stampers."""
+    """Return the deterministic pilot sequence recorded in the corpus metadata."""
     config = corpus if isinstance(corpus, dict) else {}
     seed = int(config.get("pilot_seed", 1))
     amplitude = int(config.get("pilot_amplitude", VOICE_PILOT_AMPLITUDE))
-    return np.random.default_rng(seed).choice([-amplitude, amplitude], (samples + 7) // 8).repeat(8)[:samples]
+    chip_samples = int(config.get("pilot_chip_samples", 8))
+    if chip_samples <= 0 or (math.gcd(chip_samples, 128) != 1 and chip_samples != 8):
+        raise ValueError("invalid pilot chip length")
+    return np.random.default_rng(seed).choice([-amplitude, amplitude], (samples + chip_samples - 1) // chip_samples).repeat(chip_samples)[:samples]
 
 
 def cancel_matches(capture, reference, matches, corpus=None, *, fit_gain=False):
@@ -104,13 +113,15 @@ def materialize_playout(clean, clock):
     return np.concatenate([*pieces, clean[start:]])
 
 
-def locate(reference, captured, clock):
+def locate(reference, captured, clock, full_scan_blocks: int | None = None, *, round_wait: bool = False):
     """Track the stamped signal, checking pitch splices against speech without the pilot."""
     # Voice also depends on this module for PCM and playout primitives.
     from .voice.align import locate as track
     from .voice.clock import _unstamp
 
-    return track(reference, _unstamp(reference, {}), captured, clock) if len(captured) else {}
+    if not len(captured):
+        return {}
+    return track(reference, _unstamp(reference, {}), captured, clock, full_scan_blocks, round_wait=round_wait)
 
 
 def window(latency, clock, first=0):
@@ -201,12 +212,12 @@ def visqol(reference, captured, matches, temp: Path, speech=False):
     return mos
 
 
-def align(reference, captured, clock):
+def align(reference, captured, clock, *, round_wait: bool = False):
     """Match the whole reference, warmup included, and time each 10 ms interval."""
     if len(reference) < BLOCK or len(reference) % STEP:
         raise ValueError("reference must span at least 100 ms in whole 10 ms intervals")
     latency = [None] * (len(reference) // STEP)
-    matches = locate(reference, captured, clock)
+    matches = locate(reference, captured, clock, round_wait=round_wait)
     for sample, pos in matches.items():
         latency[sample // STEP] = float(clock[pos] - sample / 48)
     return matches, latency
@@ -236,7 +247,7 @@ def score(reference, captured, clock, matches, latency, temp: Path, warmup_s=0):
     }
 
 
-def measure(reference, captured, clock, temp: Path, warmup_s=0):
+def measure(reference, captured, clock, temp: Path, warmup_s=0, *, round_wait: bool = False):
     """Align and score audio, returning the metrics and every interval's latency."""
-    matches, latency = align(reference, captured, clock)
+    matches, latency = align(reference, captured, clock, round_wait=round_wait)
     return score(reference, captured, clock, matches, latency, temp, warmup_s), latency

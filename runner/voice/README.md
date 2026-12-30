@@ -91,10 +91,20 @@ passed to each role. The roles still share the host filesystem.
      ordered `peer_history` on every call, and `server_pid` when hosting a relay
      or SFU.
    - Caller reports `encoded_bytes.up`, `hop` (or `ice_pair`), `media_interface`
-     (`veth-c`), `aec_mode`, and playout settings.
+     (`veth-c`), `aec_mode`, and playout settings. Epoch 4 browser `aec` rows
+     also report the complete `capture_settings` object from
+     `MediaStreamTrack.getSettings()`, including boolean
+     `echoCancellation`, `noiseSuppression`, `autoGainControl`, and
+     `voiceIsolation`, plus positive integer `sampleRate` and `channelCount`.
+   - The runner checks each selected tuple against the observed veth flows.
+     For MoQ JS, Chromium reports the dial target and the supervisor supplies
+     the local socket, interface and both histories, including on Clean. TCP
+     media must also be established at both ends. WebRTC signaling carries
+     no weight toward the media byte floor.
    - WebRTC-UDP roles report a non-empty `signaling` list of
      `{local, remote, monotonic_ms}` live-socket observations (both roles for
-     P2P; including a post-rebind entry at or after `rebound_ms` on `nat-rebind`).
+     P2P). Epoch 3 and recovered Epoch 4 calls require a post-rebind entry at or after `rebound_ms`
+     on `nat-rebind`. An Epoch 4 stack may never reconnect.
      Both roles report matching `sdp_features`. Each tuned Chrome endpoint
      provides `red_media` showing redundancy on at least half the media packets,
      excluding padding.
@@ -102,9 +112,31 @@ passed to each role. The roles still share the host filesystem.
      `first_audio` for every row) carry host `CLOCK_MONOTONIC` timestamps in ms
      (convert browser `performance.now()` first) and must fall within the run.
 5. **NAT rebind.** On `nat-rebind`, the supervisor rotates the caller's veth IP
-   mid-turn. Transports with connection migration rebind their live session;
-   others reconnect from the new address. The caller finishes its turn (after
-   recovering) before the agent replies.
+   mid-turn. The runner reads back the assigned address and counts migration
+   only when a bidirectional media flow moves to the new caller IP. The caller
+   finishes its turn before the agent replies.
+   - **Epoch 3** requires a positive live-flow transition count (`rebinds >= 1`),
+     so a stack that never reaches the agent from the new address voids its run.
+     The caller waits for recovery however long it takes.
+   - **Epoch 4** grades the shipped stack's recovery. Adapters do not watch the
+     interface or run reconnect loops. When Pion or Chromium reports an ICE
+     disconnect, the P2P adapter invokes WebRTC's standard ICE restart.
+     The runner passes the policy's
+     `recovery_timeout_ms` as `--recovery-timeout-ms`, counted from the end of the
+     caller's turn. If the turn has not reached the agent by then, the caller gives
+     up, the agent never replies (`tts_handoff_ms: []`), and `downlink.wav` is
+     empty. The grader scores that reply as 0% covered and 100% silent.
+     - `rebinds` may be `0` when the agent never sees the new address. A stack can
+       also move (`rebinds >= 1`) but get there too late.
+     - `caller.json` reports `rebind_detected_monotonic_ms`, when the stack itself
+       noticed the change, or `null`. `backend.json` publishes it as
+       `rebind_detected_ms` from the start of the turn, whether or not the call
+       recovered.
+     - `rebind_verified` and `rebind_ms` hold the kernel's own proof of the change,
+       and every run needs them.
+     - Only what the reply would have shown may be missing: the caller's decoder
+       backend, the agent's encoder backend and `encoded_bytes.down`. An empty reply
+       without this evidence still voids the run.
 
 ## Synthesis and blackouts
 
@@ -139,8 +171,11 @@ bytes must still be sent after loss begins (`unsent_share` and `raw.blackout` in
 `impairment.report.json`).
 
 `aec` runs only on browser rows (`VoiceRow.aec`, where `presentation == "browser"`).
-Chrome and LiveKit use libwebrtc's AEC3; MoQ JS runs uncancelled as the
-`aec_mode: "browser-baseline"` reference. Non-browser rows reject `aec`.
+Chrome and LiveKit use libwebrtc's AEC3. MoQ JS runs uncancelled as the
+`aec_mode: "off"` reference in staged Epoch 4, with its complete
+`MediaStreamTrack.getSettings()` object recorded in `capture_settings`.
+Active Epoch 3 bundles retain `aec_mode: "browser-baseline"`. Non-browser rows
+reject `aec`.
 
 Each profile step records due and applied times and is voided if `>= 1 s` late.
 
@@ -183,6 +218,8 @@ because they have no skip ceiling to set. The runner refuses duplicate
   is `0` for an unbroken reply, and `null` when no speech arrives and on `aec`.
   A stack that skips late speech adds little and loses more, so it is never
   shown without reply coverage and gaps, and it gates nothing.
+- Voice schema 22 (staged epoch 4) rounds each step’s total wait to nanoseconds
+  so an exact 2 ms wait always breaks that step during alignment.
 
 Clean gates apply to the `clean` scenario in Epochs 2 and 3. From Epoch 4 they also
 apply to `clean-max-*`, and every Clean cell of a run passes before an impaired one starts.
@@ -259,4 +296,7 @@ at agent hand-off with no device delay (an agent feeds an ASR, not a speaker).
 
 `presentation.json` records both planes, the applied/observed delays, and
 `active_ms` (bounding the resource window from the first turn's origin through
-the last audio sample in either direction).
+the last audio sample in either direction). When the caller hangs up without
+a reply, the resource window ends at the last observed agent hand-off. The
+grader still plays queued speech on the reference clock, which can extend
+past the end of the live call.

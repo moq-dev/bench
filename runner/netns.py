@@ -1,12 +1,17 @@
 """Unprivileged Linux namespace pair joined by one veth, with tc netem impairment."""
 
+import ctypes
 import json
 import platform
 import re
+import select
+import socket
+import struct
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from functools import cached_property, wraps
 from pathlib import Path
@@ -25,6 +30,10 @@ LINE_RATE = "100gbit"
 LINE_LIMIT = 100_000
 # Coarse, because the host monitor already voids a supervisor that waited for the CPU.
 STEP_LATE_MS = 1000
+# Wire-series readers run more frequently than impairment steps.  Keep the
+# cadence and the accepted gap in one place for every harness using the veth.
+WIRE_MS = 100
+WIRE_GAP_MS = 150
 
 
 def netem_seed(profile: dict, direction: str) -> int:
@@ -116,6 +125,19 @@ def offered(filters):
     return {key: action["stats"][key] for key in ("bytes", "packets")}
 
 
+def netem_qdisc(queues):
+    """Select the installed netem qdisc from a raw `tc -j` response."""
+    queue, = [item for item in queues if item.get("kind") == "netem"]
+    return queue
+
+
+def qdisc_counters(link: Link) -> dict:
+    """Return the shared raw interface and netem counters for one veth end."""
+    raw = link.counters()
+    return {"tx_bytes": raw["link"]["stats64"]["tx"]["bytes"],
+            "qdisc": netem_qdisc(raw["qdiscs"])}
+
+
 def check_support():
     """Require a tc and kernel that seed netem, and a kernel that counts a tbf backlog right.
 
@@ -143,6 +165,11 @@ def setup(namespace, near, far):
             mount -t tmpfs tmpfs /run
             mkdir -p /run/netns
         fi
+        # All endpoints are numeric. With /run private, a dangling resolv.conf
+        # would make libc send DNS to a nonexistent resolver on loopback.
+        echo 'hosts: files' > /run/netns/nsswitch.conf
+        mount --bind /run/netns/nsswitch.conf /etc/nsswitch.conf
+        rm /run/netns/nsswitch.conf
         mount -t sysfs sysfs /sys
         ip netns add "$1"
         ip link add "$2" type veth peer name "$3" netns "$1"
@@ -304,6 +331,193 @@ def on_clock(stamp_ms, started_ms):
     return type(stamp_ms) in (int, float) and started_ms <= stamp_ms <= now()
 
 
+def read_origin(control: Path, started: float):
+    """Read an adapter's frame-zero announcement on the supervisor clock."""
+    try:
+        text = (Path(control) / "origin.json").read_text()
+    except FileNotFoundError:
+        return None
+    origin = json.loads(text)["origin_ms"]
+    if not on_clock(origin, started):
+        raise ValueError(f"origin.json is not on the capture's monotonic clock: {origin}")
+    return origin
+
+
+def read_event_anchor(work: Path, anchor_name: str | None, started: float, offsets: dict[str, int]):
+    """Read the first requested endpoint event from append-only JSONL logs."""
+    event_names = {
+        "utterance": {"utterance_started", "speech_started"},
+        "first-audio": {"first_audio", "tts_first_audio"},
+    }.get(anchor_name, {"utterance_started", "speech_started", "first_audio", "tts_first_audio"})
+    roles = ("agent",) if anchor_name == "first-audio" else ("caller", "agent")
+    for role in roles:
+        path = Path(work) / role / f"{role}.events.jsonl"
+        try:
+            events = path.open("rb")
+        except FileNotFoundError:
+            continue
+        with events:
+            events.seek(offsets.get(role, 0))
+            for line in events:
+                # An append may still be in progress, even inside a UTF-8 character.
+                if not line.endswith(b"\n"):
+                    break
+                offsets[role] = events.tell()
+                event = json.loads(line)
+                if event.get("event") not in event_names:
+                    continue
+                stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
+                if not on_clock(stamp, started):
+                    raise ValueError(f"{event['event']} is not on the capture's monotonic clock")
+                return stamp
+    return None
+
+
+def read_ready(child: subprocess.Popen, expected_ip: str, timeout_ms: float = 20_000) -> str:
+    """Read and validate a newline-delimited endpoint announcement once."""
+    if child.stdout is None:
+        raise ValueError("ready announcement requires a piped stdout")
+    deadline = now() + timeout_ms
+    limit = len('{"ready": "10.231.0.2:65535"}')
+    line = bytearray()
+    while len(line) <= limit:
+        if not select.select([child.stdout], [], [], max(0, deadline - now()) / 1000)[0]:
+            raise TimeoutError("Voice agent did not bind")
+        byte = child.stdout.read(1)
+        if byte == b"\n":
+            break
+        if not byte:
+            raise ValueError("agent exited before binding")
+        line.extend(byte)
+    else:
+        raise ValueError("oversized Voice agent announcement")
+    try:
+        target = json.loads(line)["ready"]
+    except (json.JSONDecodeError, KeyError, TypeError) as error:
+        raise ValueError("invalid ready announcement") from error
+    if not re.fullmatch(rf"{re.escape(expected_ip)}:[1-9][0-9]{{0,4}}", str(target)) or int(str(target).split(":")[1]) > 65535:
+        raise ValueError(f"agent failed to bind: {target}")
+    # Keep draining after the ready line so verbose adapters cannot block on
+    # their stdout pipe while the capture is running.
+    threading.Thread(target=child.stdout.read, daemon=True).start()
+    return target
+
+
+def qdisc_sample(reading: dict, origin: float, directions=("up", "down")) -> dict:
+    """Project cumulative qdisc counters into a relative wire-series row."""
+    sample = dict(time_ms=reading["time_ms"] - origin)
+    for direction in directions:
+        queue = reading[direction]["qdiscs"][0]
+        sample[direction] = dict(bytes=queue.get("bytes", 0), backlog=queue.get("backlog", 0),
+                                 drops=queue.get("drops", 0))
+    return sample
+
+
+def verify_wire_series(path: Path, boundaries: dict, directions=("up", "down"), gap_ms: int = WIRE_GAP_MS) -> None:
+    """Verify A/V qdisc samples and exact readings at score boundaries."""
+    samples = [json.loads(line) for line in Path(path).read_text().splitlines()]
+    if not samples:
+        raise ValueError("wire series is empty")
+    previous = None
+    previous_at = None
+    for sample in samples:
+        at = sample.get("time_ms")
+        if type(at) not in (int, float) or (previous is not None and at <= previous_at):
+            raise ValueError("wire series is not monotonic")
+        if previous is not None and at - previous_at > gap_ms:
+            raise ValueError("wire series has an excessive gap")
+        for direction in directions:
+            counters = sample.get(direction, {})
+            for key in ("bytes", "backlog", "drops"):
+                value = counters.get(key)
+                if type(value) is not int or value < 0:
+                    raise ValueError(f"invalid wire {direction} {key}")
+                if previous and key != "backlog" and value < previous[direction][key]:
+                    raise ValueError(f"decreasing wire {direction} {key}")
+        previous, previous_at = sample, at
+    for due, boundary in boundaries.items():
+        match = next((sample for sample in samples if sample["time_ms"] >= due), None)
+        if match is None or match["time_ms"] > due + STEP_LATE_MS:
+            raise ValueError(f"wire series has no scored sample near {due} ms")
+        if match != boundary:
+            raise ValueError("wire series disagrees with scored counters")
+
+
+def verify_phase_schedule(phases: list[dict], *, timestamp_key: str = "timestamp_ms",
+                          schedule_key: str = "scheduled_ms", counter_key: str | None = "counter",
+                          phase_key: str | None = "phase",
+                          label: str = "impairment step") -> None:
+    """Verify ordered phase evidence and its kernel-clock schedule."""
+    previous = -1
+    for index, phase in enumerate(phases):
+        number = phase.get(phase_key) if phase_key is not None and isinstance(phase, dict) else index
+        if not isinstance(phase, dict) or type(number) is not int or number <= previous:
+            raise mismatch("phase", f"> {previous}", phase, "invalid Linux netem phase evidence")
+        if counter_key is not None and type(phase.get(counter_key)) is not int:
+            raise mismatch("phase", "counter and timestamp", phase, "incomplete Linux netem phase evidence")
+        suffix = f" {number} requested_ms={phase.get('requested_ms')}" if phase_key is not None else f" {index}"
+        check_schedule(f"{label}{suffix}", phase.get(schedule_key), phase.get(timestamp_key), STEP_LATE_MS)
+        previous = number
+
+
+def interface_wire(interface: str) -> dict:
+    """Return cumulative veth byte counters on the supervisor's clock."""
+    stats = Path("/sys/class/net") / interface / "statistics"
+    return {"timestamp_ms": now(),
+            "up_bytes": int((stats / "tx_bytes").read_text()),
+            "down_bytes": int((stats / "rx_bytes").read_text())}
+
+
+class WireSeries(threading.Thread):
+    """Record a cumulative wire reader at fixed absolute deadlines."""
+
+    PERIOD_S = 0.01
+
+    def __init__(self, path: Path, read=None, *, drain_ms=0):
+        super().__init__(daemon=True)
+        self._read = read or (lambda: interface_wire("veth-c"))
+        self.row = self._read()
+        self.error = None
+        self._path = Path(path)
+        self._drain_ms = drain_ms
+        self._end_ms = None
+        self._done = threading.Event()
+
+    def run(self):
+        try:
+            with self._path.open("x") as stream:
+                print(json.dumps(self.row), file=stream)
+                deadline = time.monotonic()
+                while not self._done.is_set():
+                    deadline = max(deadline + self.PERIOD_S, time.monotonic())
+                    self._done.wait(deadline - time.monotonic())
+                    row = self._read()
+                    if (row["timestamp_ms"] <= self.row["timestamp_ms"]
+                            or any(row[key] < self.row[key] for key in row if key != "timestamp_ms")):
+                        raise ValueError("wire counters regressed")
+                    print(json.dumps(row), file=stream)
+                    self.row = row
+                    if self._end_ms is not None and row["timestamp_ms"] >= self._end_ms:
+                        break
+        except Exception as error:
+            self.error = error
+
+    def check(self):
+        if self.error is not None:
+            raise self.error
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, error, *_):
+        if error is None and self._drain_ms:
+            self._end_ms = now() + self._drain_ms
+        else:
+            self._done.set()
+        self.join()
+
+
 def check_schedule(label, due_ms, actual_ms, limit_ms):
     """Keep the lower edge inclusive and the lateness limit exclusive."""
     delta = actual_ms - due_ms if all(type(v) in (float, int) for v in (due_ms, actual_ms)) else None
@@ -384,6 +598,232 @@ BIND_MS = 20_000
 STARTUP_MS = 2 * BIND_MS
 
 
+def protocol(transport):
+    """L4 expected on the impaired media leg, irrespective of signaling."""
+    if transport in {"quic", "webtransport", "webrtc-udp"}:
+        return "udp"
+    if transport in {"websocket", "websocket-tcp", "hls-tcp", "ll-hls-tcp"}:
+        return "tcp"
+    raise ValueError(f"unknown media transport {transport}")
+
+
+def established(namespace=None):
+    """Read SOCK_DIAG via iproute2. Keep both ports, including on IPv4-mapped sockets."""
+    args = ["-N", namespace] if namespace else []
+    rows = subprocess.check_output(["ss", *args, "-Hnt", "state", "established"], text=True)
+    return {tuple(row.replace("[::ffff:", "").replace("]", "").split()[-2:]) for row in rows.splitlines()}
+
+
+def packet_flow(packet):
+    """Decode only the network and transport headers of one cooked IPv4 packet."""
+    if len(packet) < 20:
+        raise ValueError("truncated IPv4 header")
+    header = (packet[0] & 15) * 4
+    if packet[0] >> 4 != 4 or header < 20 or len(packet) < header + 8:
+        raise ValueError("invalid IPv4 header")
+    length, _, flags = struct.unpack_from("!HHH", packet, 2)
+    if flags & 0x3fff:
+        raise ValueError("fragmented media packet")
+    if packet[9] == socket.IPPROTO_TCP:
+        if len(packet) < header + 20:
+            raise ValueError("truncated TCP header")
+        offset = (packet[header + 12] >> 4) * 4
+        if offset < 20 or length < header + offset:
+            raise ValueError("invalid TCP header")
+        if length == header + offset:
+            return None  # A SYN, ACK or refused connection carries no stream data.
+        proto = "tcp"
+    elif packet[9] == socket.IPPROTO_UDP:
+        size, = struct.unpack_from("!H", packet, header + 4)
+        if size < 8 or size + header != length:
+            raise ValueError("invalid UDP length")
+        proto = "udp"
+    elif packet[9] in {socket.IPPROTO_ICMP, socket.IPPROTO_IGMP}:
+        return None  # port unreachable during teardown or multicast membership
+    else:
+        raise ValueError(f"unexpected IP protocol {packet[9]}")
+    src, dst = struct.unpack_from("!HH", packet, header)
+    return (proto, socket.inet_ntoa(packet[12:16]), src, socket.inet_ntoa(packet[16:20]), dst, length + ETHERNET)
+
+
+def exclude_page_socket(tap, port):
+    """Keep the two loopback copies of every raw Chromium frame out of the receive queue."""
+    # Linux classic socket filter, linux/filter.h. The cooked tap starts at IPv4.
+    # Any failed comparison accepts the packet for full validation by record().
+    absolute_word, absolute_half, absolute_byte = 0x20, 0x28, 0x30
+    equal, any_bits, ret = 0x15, 0x45, 0x06
+    tests = [
+        (absolute_word, 0xfffff008, socket.if_nametoindex("lo")),  # SKF_AD_IFINDEX
+        (absolute_word, 0xfffff000, 0x0800),  # SKF_AD_PROTOCOL
+        (absolute_byte, 0, 0x45),  # IPv4 without options
+        (absolute_byte, 9, socket.IPPROTO_TCP),
+        (absolute_word, 12, 0x7f000001),
+        (absolute_word, 16, 0x7f000001),
+    ]
+    instructions = []
+    for op, offset, expected in tests:
+        instructions.append((op, 0, 0, offset))
+        instructions.append((equal, 0, 2 * len(tests) + 6 - len(instructions), expected))
+    instructions.extend([
+        (absolute_half, 0, 0, 6), (any_bits, 5, 0, 0x3fff),  # fragments must fail validation
+        (absolute_half, 0, 0, 20), (equal, 2, 0, port),
+        (absolute_half, 0, 0, 22), (equal, 0, 1, port),
+        (ret, 0, 0, 0), (ret, 0, 0, 120),
+    ])
+    code = ctypes.create_string_buffer(b"".join(struct.pack("=HBBI", *row) for row in instructions))
+    tap.setsockopt(socket.SOL_SOCKET, 26, struct.pack("@HP", len(instructions), ctypes.addressof(code)))  # SO_ATTACH_FILTER
+
+
+class FlowObserver:
+    """Observe traffic in the impaired namespace only, after egress netem and on arrival.
+
+    ETH_P_ALL sees outgoing packets as well as incoming ones. Do not bind to just
+    the expected veth: off-interface traffic must be visible too. No payload is saved.
+    """
+
+    def __init__(self, link, namespace, transport, *, browser=False, report=False, proxy=False):
+        self.link, self.namespace = link, namespace
+        self.protocol = protocol(transport)
+        self.controls = set()
+        self.environment = {}
+        # Dedicated in-namespace services, fixed by the runner, never by a manifest.
+        if browser:
+            self.controls.add(("tcp", 8000))
+            self.environment["BENCH_PAGE_PORT"] = "8000"
+        if report:
+            self.controls.add(("udp", 4444))
+            self.environment["BENCH_REPORT_PORT"] = "4444"
+        if proxy:
+            self.controls.add(("tcp", 7880))
+        self.signaling = None
+        self.rotating = False
+        self.flows = {}
+        self.error = None
+
+    def record(self, packet, address):
+        interface, ethertype, kind = address[:3]
+        if ethertype == 0x0806:  # ARP
+            return
+        if ethertype != 0x0800:
+            raise ValueError(f"unexpected EtherType {ethertype:#x} on {interface}")
+        flow = packet_flow(packet)
+        if flow is None:
+            return
+        proto, src, sport, dst, dport, size = flow
+        if interface != self.link:
+            if (interface == "lo" and src == dst == "127.0.0.1"
+                    and ((proto, sport) in self.controls or (proto, dport) in self.controls)):
+                return
+            raise ValueError(f"off-veth {proto} on {interface}: {src}:{sport} -> {dst}:{dport}")
+        up = kind == socket.PACKET_OUTGOING
+        if not up:
+            src, sport, dst, dport = dst, dport, src, sport
+        local, remote = f"{src}:{sport}", f"{dst}:{dport}"
+        if dst != PEER_IP or not (src == IMPAIRED_IP or self.rotating and src == REBOUND_IP):
+            raise ValueError(f"unexpected {proto} veth route {local} to {remote}")
+        if proto == "tcp" and remote == self.signaling:
+            return  # Voice WebRTC's HTTP signaling shares the impaired path.
+        if proto != self.protocol:
+            raise mismatch("protocol", self.protocol, proto, "unexpected media protocol")
+        pair = local, remote
+        if pair not in self.flows:
+            self.flows[pair] = dict(local=local, remote=remote, protocol=proto, interface=interface, up=0, down=0)
+        seen = self.flows[pair]
+        seen["up" if up else "down"] += size
+        if proto == "tcp" and "established" not in seen:
+            if pair in established() and (remote, local) in established(self.namespace):
+                seen["established"] = True
+
+    def read(self, tap, stop):
+        try:
+            while True:
+                ready, _, _ = select.select([tap, stop], [], [])
+                if tap not in ready:
+                    return
+                # Maximum IPv4 and TCP headers are each 60 bytes.
+                self.record(*tap.recvfrom(120))
+        except Exception as error:
+            self.error = error
+
+    @contextmanager
+    def observe(self):
+        with (socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as tap,
+              ExitStack() as stack):
+            if "BENCH_PAGE_PORT" in self.environment:
+                exclude_page_socket(tap, int(self.environment["BENCH_PAGE_PORT"]))
+            tap.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, int(Path("/proc/sys/net/core/rmem_max").read_text()))
+            stop, wake = socket.socketpair()
+            stack.callback(stop.close)
+            stack.callback(wake.close)
+            worker = threading.Thread(target=self.read, args=(tap, stop))
+            worker.start()
+            try:
+                yield
+            finally:
+                wake.close()
+                worker.join()
+            if self.error:
+                raise self.error
+            # linux/if_packet.h SOL_PACKET, PACKET_STATISTICS, struct tpacket_stats
+            _, dropped = struct.unpack("=II", tap.getsockopt(263, 6, 8))
+            if dropped:
+                raise ValueError(f"lost {dropped} packets from flow observer")
+
+    def evidence(self):
+        return list(self.flows.values())
+
+
+def media_flows(flows, transport, interface, *, rebind=False, restart=False):
+    """Recheck recorded flows at capture, resume and publication. Ignore unanswered probes."""
+    if not isinstance(flows, list) or not flows:
+        raise ValueError("missing kernel media flows")
+    paths = []
+    unique = set()
+    for flow in flows:
+        if not isinstance(flow, dict) or flow.get("protocol") != protocol(transport) or flow.get("interface") != interface:
+            raise ValueError(f"wrong media protocol or interface: {flow}")
+        for key, ips in (("local", (IMPAIRED_IP, REBOUND_IP) if rebind else (IMPAIRED_IP,)), ("remote", (PEER_IP,))):
+            ip, _, port = str(flow.get(key)).partition(":")
+            if ip not in ips or not re.fullmatch("[1-9][0-9]{0,4}", port) or int(port) > 65535:
+                raise ValueError(f"invalid veth {key} endpoint: {flow}")
+        pair = flow["local"], flow["remote"]
+        if pair in unique or any(type(flow.get(way)) is not int or flow[way] < 0 for way in ("up", "down")):
+            raise ValueError(f"invalid kernel flow: {flow}")
+        unique.add(pair)
+        if flow["up"] and flow["down"]:
+            if flow["protocol"] == "tcp" and flow.get("established") is not True:
+                raise ValueError(f"TCP tuple not established in both namespaces: {pair}")
+            paths.append(flow)
+    if not paths or not paths[0]["local"].startswith(IMPAIRED_IP + ":"):
+        raise ValueError("no initial bidirectional impaired media flow")
+    if not restart and any(flow["remote"] != paths[0]["remote"] for flow in flows):
+        raise ValueError("traffic outside the media endpoint")
+    return paths
+
+
+def primary_flow(paths, direction):
+    """A parallel QUIC dial can exchange handshakes without carrying the media."""
+    largest = max(path[direction] for path in paths)
+    selected = [path for path in paths if path[direction] == largest]
+    if len(selected) != 1:
+        raise ValueError("ambiguous media flow")
+    return selected[0]
+
+
+def flow_pair(flow):
+    return {key: flow[key] for key in ("local", "remote")}
+
+
+def check_pair(observed, pair):
+    """A stack may know only its dial target. Every address it supplies must match."""
+    if not isinstance(observed, dict) or observed.get("remote") != pair["remote"] or observed.get("local", pair["local"]) != pair["local"]:
+        raise mismatch("hop", pair, observed, "stack and kernel disagree on the media hop")
+
+
+# Roles cannot change the supervisor's routes or queues, inject packets or join its other namespace.
+ROLE = ("setpriv", "--bounding-set=-net_admin,-net_raw,-sys_admin", "--")
+
+
 class PhaseSupervisor:
     """Run the peer in a new namespace, then the local role across the veth."""
 
@@ -393,14 +833,18 @@ class PhaseSupervisor:
         if not far.namespace:
             raise ValueError("missing peer namespace")
         self.namespace = far.namespace
+        self.interface = links["up"].interface
         setup(self.namespace, links["up"].interface, far.interface)
+
+    def observer(self, transport, **controls):
+        return FlowObserver(self.interface, self.namespace, transport, **controls)
 
     @contextmanager
     def peer(self, command: Command, *, announce: bool = False, env=None) -> Iterator[subprocess.Popen]:
         """Voice binds before the caller can start. A/V starts its clock before either role."""
         options = dict(stdout=subprocess.PIPE, bufsize=0) if announce else {}
         self.started = now()
-        with process(["ip", "netns", "exec", self.namespace, *command], env=env, stdin=subprocess.DEVNULL, **options) as peer:
+        with process(["ip", "netns", "exec", self.namespace, *ROLE, *command], env=env, stdin=subprocess.DEVNULL, **options) as peer:
             yield peer
 
     def run(self, peer: subprocess.Popen, command: Command, *, env=None,
@@ -417,7 +861,7 @@ class PhaseSupervisor:
         started = now() if caller else self.started
         anchor = drain = None
         phase = 0
-        with process(command, env=env, stdin=subprocess.DEVNULL) as local:
+        with process([*ROLE, *command], env=env, stdin=subprocess.DEVNULL) as local:
             for running in watch(peer, local):
                 if caller_budget_ms is not None and now() >= started + caller_budget_ms:
                     raise TimeoutError("Voice capture exceeded its profile deadline")

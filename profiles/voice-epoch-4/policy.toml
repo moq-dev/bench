@@ -1,10 +1,12 @@
 epoch = 4
-schema_version = 21
+schema_version = 22
+pilot_chip_samples = 9
 seeds = [1, 2, 3]
 min_idle_pct = 5
 min_speech_coverage_pct = 98
-# ViSQOL speech mode. Rejects 16 kbps Opus and telephone band, as 2.8 did in audio mode.
-min_visqol_mos = 4.4
+# ViSQOL speech mode, with the pilot on both sides. Clean replies score at least 4.529 (VOIP at 24 kbps).
+# 16 kbps Opus reaches 4.481 and the 300-3400 Hz telephone band 4.402. `grader/voice-calibrate` checks both sides.
+min_visqol_mos = 4.5
 max_wer = 0.2
 min_entity_accuracy_pct = 98
 max_silence_pct = 2
@@ -17,6 +19,10 @@ swept_max_latency_ms = [100, 5000]
 # Kyutai's streaming Pocket TTS reports "~6x real-time on a CPU of MacBook Air M4":
 # https://github.com/kyutai-labs/pocket-tts/blob/796abfa0037a4172e9334566b3cfbf6df8eec240/README.md
 tts_speed = 6
+# How long after the caller's turn ends a stack may take to get it to the agent. A nat-rebind call that is still
+# cut off then is graded as an outage: its reply never came.
+# With the pinned turn, this leaves ~3 s after Chromium's measured ICE restart (moq-dev/bench#312).
+recovery_timeout_ms = 8000
 # Each seed, in order, starts its dropouts this much later or earlier than the scenario says. Otherwise every seed
 # meets TCP's 200 ms retransmission timer at the same point of its backoff, and their spread says nothing.
 # A scenario may hold its own list.
@@ -140,7 +146,10 @@ kind = "aec"
 direction = "up"
 rir_asset_id = "rir-small-room"
 acoustic_delay_ms = 80
-far_lead_ms = 1000
-enr_db = 0
+# Epoch 4 pilot calibration gives Chromium AEC3 a full convergence window while keeping
+# the uncancelled MoQ JS room baseline well outside the Clean floor. Evidence is in
+# calibration.md. These are staged values and do not change active Epoch 3.
+far_lead_ms = 1500
+enr_db = -6
 up = { delay = "1ms" }
 down = { delay = "1ms" }

@@ -6,11 +6,13 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/coder/websocket"
 	"golang.org/x/sys/unix"
@@ -62,6 +64,18 @@ func watch(moved chan<- struct{}) (stop func(), err error) {
 		}
 	}()
 	return func() { file.Close() }, nil
+}
+
+// giveUp hangs up if the turn has not reached the agent by the deadline.
+func (c *caller) giveUp(at float64, hangUp context.CancelCauseFunc) *time.Timer {
+	return time.AfterFunc(time.Duration((at-now())*float64(time.Millisecond)), func() {
+		// Losing to an answer leaves the call alone.
+		if mine, err := c.settle(abandoned); err != nil {
+			hangUp(err)
+		} else if mine {
+			hangUp(errOutage)
+		}
+	})
 }
 
 // address returns the interface's IPv4 address, or nil while it has none.
@@ -152,8 +166,8 @@ func (c *caller) follow(ctx context.Context) (bool, error) {
 // Frames TCP had accepted but not delivered are lost with the old connection.
 func (c *caller) send(ctx context.Context, data []byte) error {
 	err := c.current.ws.Write(ctx, websocket.MessageBinary, data)
-	if err == nil {
-		return nil
+	if err == nil || c.epoch >= outageEpoch {
+		return err
 	}
 	if moved, e := c.follow(ctx); e != nil || !moved {
 		return errors.Join(err, e)
@@ -182,11 +196,13 @@ func runCaller(ctx context.Context, o options) error {
 	if c.iface, err = interfaceOf(net.ParseIP(o.bind)); err != nil {
 		return err
 	}
-	stop, err := watch(c.moved)
-	if err != nil {
-		return err
+	if o.epoch < outageEpoch {
+		stop, err := watch(c.moved)
+		if err != nil {
+			return err
+		}
+		defer stop()
 	}
-	defer stop()
 
 	// A call is normally up before the caller speaks. A cold connect starts with
 	// the user already talking, so the microphone queues until the upgrade.
@@ -217,77 +233,116 @@ func runCaller(ctx context.Context, o options) error {
 			return err
 		}
 	}
-	if err := say(ctx, c.current.ws, "start", origin); err != nil {
-		return err
+	call, hangUp := context.WithCancelCause(ctx)
+	defer hangUp(nil)
+	if o.epoch >= outageEpoch {
+		spoken := origin + float64(len(pcm))*1000/rate
+		defer c.giveUp(spoken+float64(o.recoveryMS), hangUp).Stop()
 	}
-	var sent, frames int
-	for talking := true; talking; {
-		select {
-		case <-c.moved:
-			if _, err := c.follow(ctx); err != nil {
-				return err
-			}
-		case data, ok := <-mic:
-			if talking = ok; !ok {
-				break
-			}
-			if err := c.send(ctx, data); err != nil {
-				return err
-			}
-			sent += len(data)
-			frames++
-		}
-	}
-	if err := <-encoded; err != nil {
-		return err
-	}
-	if err := say(ctx, c.current.ws, "end", now()); err != nil {
-		return err
-	}
-
 	var player speaker
 	var burst float64
-	var received int
-	for done := false; !done; {
-		data, m, err := hear(ctx, c.current.ws)
-		if err != nil {
+	var sent, frames, received int
+	talk := func() error {
+		if err := say(call, c.current.ws, "start", origin); err != nil {
 			return err
 		}
-		switch {
-		case data != nil && burst != 0:
-			pcm, err := codec.decode(data)
+		for talking := true; talking; {
+			select {
+			case <-c.moved:
+				if _, err := c.follow(call); err != nil {
+					return err
+				}
+			case data, ok := <-mic:
+				if talking = ok; !ok {
+					break
+				}
+				if err := c.send(call, data); err != nil {
+					return err
+				}
+				sent += len(data)
+				frames++
+			}
+		}
+		return say(call, c.current.ws, "end", now())
+	}
+	listen := func() error {
+		for {
+			data, m, err := hear(call, c.current.ws)
 			if err != nil {
 				return err
 			}
-			player.play(pcm, now())
-			received += len(data)
-		case m.Type == "reply" && burst == 0:
-			burst = m.At
-		case m.Type == "done" && burst != 0:
-			done = true
-		default:
-			return fmt.Errorf("unexpected %q message", m.Type)
+			switch {
+			case data != nil && burst != 0:
+				pcm, err := codec.decode(data)
+				if err != nil {
+					return err
+				}
+				player.play(pcm, now())
+				received += len(data)
+			case m.Type == "reply" && burst == 0:
+				burst = m.At
+			case m.Type == "done" && burst != 0:
+				return say(call, c.current.ws, "heard", now())
+			default:
+				return fmt.Errorf("unexpected %q message", m.Type)
+			}
 		}
 	}
-	if err := say(ctx, c.current.ws, "heard", now()); err != nil {
+	talked := talk()
+	failed := now()
+	// The user finishes the sentence even on a dead call.
+	if err := <-encoded; err != nil {
 		return err
+	}
+	if talked == nil {
+		talked = listen()
+		failed = now()
+	}
+	var detected any
+	if talked != nil {
+		gaveUp := errors.Is(context.Cause(call), errOutage)
+		if !gaveUp && o.epoch >= outageEpoch && ctx.Err() == nil {
+			// The library lost the connection by itself, and it has no way to resume the call.
+			if gaveUp, err = c.settle(abandoned); err != nil {
+				return errors.Join(talked, err)
+			}
+			detected = failed
+		}
+		if !gaveUp {
+			return talked
+		}
+		log.Printf("%v: %v", errOutage, talked)
+		burst = origin
 	}
 	// The call stays up until the reply has played out.
 	sleepUntil(player.end)
 	stats, err := tcpStats(c.current.tls)
+	if talked != nil {
+		// The library closed the socket, which still knows its addresses.
+		stats, err = map[string]any{"local": c.current.Local, "remote": c.current.tls.RemoteAddr().String()}, nil
+	}
 	if err != nil {
 		return err
 	}
-	if err := c.current.ws.Close(websocket.StatusNormalClosure, ""); err != nil {
-		return err
+	if talked == nil {
+		if err := c.current.ws.Close(websocket.StatusNormalClosure, ""); err != nil {
+			return err
+		}
+		if len(player.pcm) == 0 {
+			return errors.New("no audio received")
+		}
 	}
 	if err := player.write(filepath.Join(o.output, "downlink.wav"), filepath.Join(o.output, "downlink_timestamps.json"), map[string]any{"origin_ms": burst}); err != nil {
 		return err
 	}
-	return o.report(c.current.protocol, c.current.latency, codec.describe(), map[string]any{
+	manifest := map[string]any{
 		"mode": "sender", "hop": map[string]any{"local": stats["local"], "remote": stats["remote"]},
 		"media_interface": c.iface.Name, "aec_mode": "none",
 		"encoded_bytes": map[string]int{"up": sent, "down": received}, "payload_bitrate_bps": observed(sent, frames),
 		"connections": c.history, "tcp": stats,
-	}, map[string]any{})
+	}
+	if o.epoch >= outageEpoch {
+		manifest["rebind_detected_monotonic_ms"] = detected
+	}
+	return o.report(c.current.protocol, c.current.latency, codec.describe(), manifest, map[string]any{})
 }

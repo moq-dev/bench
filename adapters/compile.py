@@ -26,7 +26,7 @@ def compile_adapter(name):
             return [src / "go.mod", src / "go.sum", *(p for p in src.glob("*.go") if not p.name.endswith("_test.go"))]
 
         opus = subprocess.check_output(["pkg-config", "--cflags", "--libs", "opus"], text=True)
-        settings = [tool("go"), tool("pkg-config"), tool(os.environ.get("CC", "cc")), opus]
+        settings = [tool("go"), tool("pkg-config"), tool(os.environ.get("CC") or "cc"), opus]
         settings += [os.environ.get(var) for var in ("GOFLAGS", "GOOS", "GOARCH", "GOAMD64", "GOARM64",
                                                     "CGO_ENABLED", "CGO_CFLAGS", "CGO_LDFLAGS")]
 
@@ -36,14 +36,14 @@ def compile_adapter(name):
 
     elif name == "voice-moq-native":
         def sources():
-            return [Path("flake.lock"), src / "Cargo.toml", src / "Cargo.lock", *(src / "src").rglob("*.rs")]
+            return [src / "Cargo.toml", src / "Cargo.lock", *(src / "src").rglob("*.rs")]
 
-        settings = [tool("cargo"), tool(os.environ.get("RUSTC", "rustc")), tool(os.environ.get("CC", "cc")),
+        settings = [tool("cargo"), tool(os.environ.get("RUSTC") or "rustc"), tool(os.environ.get("CC") or "cc"),
                     os.environ.get("RUSTFLAGS"), os.environ.get("CARGO_ENCODED_RUSTFLAGS")]
 
         def build(output):
             subprocess.run(["cargo", "build", "--quiet", "--locked", "--release"], cwd=src, check=True)
-            target = src / os.environ.get("CARGO_TARGET_DIR", "target")
+            target = src / (os.environ.get("CARGO_TARGET_DIR") or "target")
             shutil.copy2(target / "release" / name, output)
 
     elif name == "webrtc-mediasoup-sfu":

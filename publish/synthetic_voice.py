@@ -1,6 +1,7 @@
 """SYNTHETIC Voice data. Like synthetic.py, every number is drawn from a hash and says nothing about any transport."""
 
 import array
+import hashlib
 import io
 import json
 import math
@@ -10,13 +11,14 @@ from functools import cache
 from pathlib import Path
 
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
-from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
+from grader.voice.recovery import graded_outages
 from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
 from runner.matrix import MOQ_REV
-from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration
-from runner.voice.bundle import fingerprint, index
+from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration, protocol
+from runner.voice.bundle import CALLER_TICKS, index, metric_keys
 from runner.voice.impairment import verify_impairment
+from runner.voice.presentation import SPEAKER
 from runner.voice.matrix import (
     TTS_SPEED, VOICE_ROWS, VoiceCell, impairment_steps, latency_budget, min_latency_budget, scenario_policy,
 )
@@ -28,9 +30,22 @@ SENTENCE = "Made up: book a table for four at seven on Friday, under the name Ba
 ENTITIES = ("four", "seven", "friday", "baker")
 WORDS = normalize(SENTENCE)
 # How long the sentence and the reply last.
-LASTS = dict(up=6, down=8)
+LASTS = dict(up=CALLER_TICKS / 100, down=8)
 ENCODED = 30_000
 RATE = 8000
+
+
+def stuck(cell: VoiceCell) -> bool:
+    """Whether this row never leaves its old address, in an epoch that grades that. The agent then never replies."""
+    return graded_outages(cell.profile) and VOICE_ROWS[cell.adapter].transport in ("websocket", "quic")
+
+
+def noticed(cell: VoiceCell) -> float | None:
+    """When this row's stack noticed that its address had changed, or None if it never did."""
+    if stuck(cell):
+        return None
+    step, = [step for step in tomllib.loads(cell.profile_text(1))[scenario_policy(cell.profile)["direction"]]["steps"] if step.get("rebind")]
+    return 1000 * duration(step["at"]) + 2347.678
 
 
 def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
@@ -48,7 +63,8 @@ def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
     cut = trailing >= TURN_LOSS_MS
 
     def section(share):
-        return dict(sound(1 - share, share == 0), speech_coverage_pct=100 * share, audio_coverage_pct=99.9 * share, silence_pct=100 * (1 - share), underruns=round(9 * (1 - share)))
+        return dict(sound(1 - share, share == 0), speech_coverage_pct=100 * share,
+                    silence_pct=100 * (1 - share), underruns=round(9 * (1 - share)))
 
     value = dict(
         schema_version=SCHEMA_VERSION, suite="voice", epoch=EPOCH, scenario=cell.profile, entities=ENTITIES,
@@ -68,12 +84,15 @@ def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
             # A dropout at the very start adds delay too: the first chunks can beat it.
             value["downlink"]["added_delay_ms"] = 1500 * bad * (0.7 + 0.3 * wobble.random())
         value["downlink"].update(ttfa_ms=100 + 900 * bad * wobble.random(), latency_ms=dict(p50=80 + 500 * bad, p95=90 + 1800 * bad, p99=100 + 2000 * bad))
-    return invent(value, kind, wobble)
+    invent(value, kind, wobble)
+    if stuck(cell):
+        value["downlink"].update(section(0), underruns=0, visqol_mos=None, ttfa_ms=None, added_delay_ms=None, latency_ms=None)
+    return value
 
 
 def invent(value: dict, kind: str, wobble) -> dict:
     """Make up any other metric that this kind of scenario is scored on, within the bounds that the registry gives it."""
-    for key in voice.keys(kind):
+    for key in metric_keys(kind):
         metric = voice.CATALOG["metrics"][key]
         if metric.get("derived"):
             continue
@@ -92,7 +111,7 @@ def aec_mode(cell: VoiceCell) -> str:
     if scenario_policy(cell.profile)["kind"] != "aec":
         return "none"
     if cell.adapter.startswith("moq-js"):
-        return "browser-baseline"
+        return "off" if EPOCH >= 4 else "browser-baseline"
     return "browser-default" if cell.adapter == "webrtc-livekit-sfu" else "libwebrtc-aec3 echoCancellation"
 
 
@@ -111,21 +130,41 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
     versions = {f"{role}.{key}": MOQ_REV if key in ("moq", "moq-relay") else "0.0.0"
                 for role, components in (("caller", row.caller_components), ("agent", row.agent_components))
                 for key in components}
-    endpoint = dict(topology=topology, codec=codec, min_latency_ms=applied_min,
+    endpoint = dict(topology=topology, codec=codec, negotiated_codec=codec, channels=1,
+                    sample_rate_hz=24_000 if codec == "pcm16" else 48_000, bitrate_bps=384_000 if codec == "pcm16" else 32_000,
+                    min_latency_ms=applied_min,
                     max_latency_ms=None if uncapped else latency_budget(policy),
                     encoder_backend="synthetic encoder", decoder_backend="synthetic decoder",
                     opus_mode="voip" if cell.adapter in ("ws-opus", "webrtc-pion-p2p") else None)
     peers = [f"{IMPAIRED_IP}:40000"]
-    if policy["kind"] == "nat-rebind":
+    if policy["kind"] == "nat-rebind" and not stuck(cell):
         peers.append(f"{REBOUND_IP}:40000")
     value = dict(
-        **endpoint, adapter=cell.adapter, mode=cell.mode, transport=transport, negotiated_codec=codec,
-        sample_rate_hz=24_000 if codec == "pcm16" else 48_000, channels=1, bitrate_bps=384_000 if codec == "pcm16" else 32_000,
+        **endpoint, adapter=cell.adapter, mode=cell.mode, transport=transport,
         encoded_bytes=dict(up=ENCODED, down=ENCODED), versions=versions, aec_mode=aec_mode(cell), media_interface="veth-c",
         hop=dict(local=peers[0], remote=f"{PEER_IP}:50000"),
         agent=dict(**endpoint, peer_history=peers, tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
+    if stuck(cell):
+        value["encoded_bytes"]["down"] = 0
+        value["decoder_backend"] = value["agent"]["encoder_backend"] = None
+        value["agent"]["tts_handoff_ms"] = []
+    if graded_outages(cell.profile):
+        value["rebind_detected_monotonic_ms"] = noticed(cell)
+    # Synthetic site fixtures use generated settings to satisfy the same schema. They are marked
+    # synthetic and are never accepted as runtime adapter evidence.
+    if EPOCH >= 4 and row.presentation == "browser" and policy["kind"] == "aec":
+        value["capture_settings"] = {
+            "echoCancellation": not cell.adapter.startswith("moq-js"),
+            "noiseSuppression": not cell.adapter.startswith("moq-js"),
+            "autoGainControl": not cell.adapter.startswith("moq-js"),
+            "voiceIsolation": False,
+            "channelCount": 1,
+            "sampleRate": 48000,
+        }
     if topology in ("relay", "sfu"):
         value["agent"]["server_pid"] = 4
+    if row.presentation == "browser":
+        value["presentation"] = {"device": "room"} if policy["kind"] == "aec" else {"audio_output_ms": SPEAKER["audio_output_ms"]}
     if uncapped and transport == "webrtc-udp":
         value["buffer_wait_ms"] = value["agent"]["buffer_wait_ms"] = [40]
     if transport == "webrtc-udp":
@@ -148,6 +187,11 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
             value["agent"]["red_media"] = red.copy()
     if transport == "webtransport":
         value["playout"] = dict(speaker_withdrawn_ms=0)
+    if transport == "websocket":
+        remote = value["hop"]["remote"]
+        value["hop"]["local"] = peers[-1]
+        value.update(tcp=value["hop"], connections=[dict(local=peer) for peer in peers])
+        value["agent"]["tcp"] = dict(local=remote, remote=peers[-1])
     return value | ({"synthetic": NOTE} if marked else {})
 
 
@@ -159,20 +203,28 @@ def backend(cell: VoiceCell, seed: int) -> dict:
     value = dict(
         backend="linux-netem", verify=True, exit_code=0, seed=seed, profile=cell.profile, endpoint=f"{PEER_IP}:50000",
         pids=dict(caller=2, agent=3),
-        phase_evidence=[dict(phase=at, counter=at, at_s=duration(step["at"]), scheduled_ms=1000 * duration(step["at"]), timestamp_ms=1000 * duration(step["at"]) + 1)
+        phase_evidence=[dict(phase=at, counter=at, at_s=duration(step["at"]), scheduled_ms=1000 * duration(step["at"]),
+                             requested_ms=1000 * duration(step["at"]), timestamp_ms=1000 * duration(step["at"]) + 1)
                         for at, step in enumerate(steps)],
-        rebinds=int(scenario_policy(cell.profile)["kind"] == "nat-rebind"), raw=dict(up=counters, down=counters),
+        rebinds=int(scenario_policy(cell.profile)["kind"] == "nat-rebind" and not stuck(cell)), raw=dict(up=counters, down=counters),
         veth=dict(up_bytes=2 * ENCODED, down_bytes=2 * ENCODED))
     for step, phase in zip(steps, value["phase_evidence"]):
         if step.get("loss") is not None:
             phase["loss_by_direction"] = {"up": step["loss"], "down": step["loss"]}
         if step.get("rebind"):
-            phase.update(rebind=True, rebound_ms=phase["timestamp_ms"] + 1)
+            phase.update(rebind=True, addresses=[REBOUND_IP], rebound_ms=phase["timestamp_ms"] + 1)
+            value.update(anchor_ms=0, rebind_ms=phase["rebound_ms"], rebind_mode="veth-address-rotation")
+            if EPOCH >= 4:
+                value.update(rebind_verified=True, rebind_detected_ms=noticed(cell))
+    proto = protocol(VOICE_ROWS[cell.adapter].transport)
+    value["flows"] = [dict(local=ip + ":40000", remote=value["endpoint"], interface="veth-c", protocol=proto,
+                           up=ENCODED, down=ENCODED, **({"established": True} if proto == "tcp" else {}))
+                      for ip in ([IMPAIRED_IP, REBOUND_IP] if value["rebinds"] else [IMPAIRED_IP])]
     policy = scenario_policy(cell.profile)
     if "start_offsets_ms" in policy:
         lost, restored = value["phase_evidence"]
         value["anchor_ms"], restored["scheduled_ms"] = 0, lost["timestamp_ms"] + policy["blackout_ms"]
-        restored["timestamp_ms"] = restored["scheduled_ms"] + 1
+        restored["requested_ms"], restored["timestamp_ms"] = restored["scheduled_ms"], restored["scheduled_ms"] + 1
     if policy["kind"] == "downlink-blackout":
         value["blackout"] = dict(
             {key: dict(bytes=0, packets=0) for key in ("loss_start_offered", "loss_end_delivered")},
@@ -193,31 +245,33 @@ def gap(profile: str, way: str, speed: float, seed: int) -> tuple[float, float]:
 
 
 @cache
-def timeline(profile: str, way: str, speed: float, seed: int) -> bytes:
+def timeline(profile: str, way: str, speed: float, seed: int, dead: bool) -> tuple[bytes, float]:
     """Make up one story per scenario: the first half of a dropout is lost, and the rest comes late and catches up."""
     (start, end), echo, seconds = gap(profile, way, speed, seed), scenario_policy(profile)["kind"] == "aec", LASTS[way]
-    rows = []
+    rows, matched = [], 0
     # An echo timeline goes on while the reply does.
-    for tick in range(100 * (seconds + (echo and way == "up"))):
+    for tick in range(round(100 * (seconds + (echo and way == "up")))):
         at = tick / 100
-        lost = start <= at < (start + end) / 2 or at >= seconds
+        lost = dead or start <= at < (start + end) / 2 or at >= seconds
+        matched += not lost
         behind = max(0, end - at if at < end else 0, (end - start) / 2 - max(0, at - end) / 4) if at >= start else 0
         rows.append(json.dumps(dict(schema_version=SCHEMA_VERSION, suite="voice", epoch=EPOCH, sample_10ms=tick,
                                     latency_ms=None if lost or (echo and way == "down") else 80 + 1000 * behind, matched=not lost)))
-    return ("\n".join(rows) + "\n").encode()
+    return ("\n".join(rows) + "\n").encode(), 100 * matched / (100 * seconds)
 
 
 @cache
-def conversation(profile: str, way: str, speed: float, seed: int) -> bytes:
+def conversation(profile: str, way: str, speed: float, seed: int, silent: bool = False) -> bytes:
     """Beep once per word on the left. The right hears the same a little later, minus what the dropout took."""
     (start, end), seconds = gap(profile, way, speed, seed), LASTS[way]
-    samples, beat = array.array("h", bytes(4 * RATE * (seconds + 1))), LASTS["up"] / len(WORDS)
-    for sample in range(RATE * seconds):
+    count = round(RATE * seconds)
+    samples, beat = array.array("h", bytes(4 * (count + RATE))), LASTS["up"] / len(WORDS)
+    for sample in range(count):
         at = sample / RATE
         if at % beat < 0.6 * beat:
             level = int(6000 * math.sin(2 * math.pi * (300 + 40 * (at // beat)) * at))
             samples[2 * sample] = level
-            if not start <= at < end:
+            if not silent and not start <= at < end:
                 samples[2 * (sample + RATE // 10) + 1] = level
     output = io.BytesIO()
     with wave.open(output, "wb") as file:
@@ -231,11 +285,15 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
     completed, shared = {}, {}
 
     def write(path: Path, key, make):
-        """Generate each distinct body once, giving each seed its own regular file."""
+        """Generate and hash each distinct body once, giving each seed its own regular file."""
         if (path.name, key) not in shared:
             body = make()
-            shared[path.name, key] = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode()
-        path.write_bytes(shared[path.name, key])
+            body = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
+            shared[path.name, key] = body, hashlib.sha256(body).hexdigest()
+        body, digest = shared[path.name, key]
+        path.write_bytes(body)
+        # index() rereads each file and rejects any mismatch.
+        completed.setdefault((cell, seed), {})[path.name] = digest
 
     # Exercise a completely lost turn on one seed, even as the scenario list changes.
     # Draw the row by hash and keep it separate from the missing, void and failed cells.
@@ -245,31 +303,45 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
     for cell in cells:
         policy, profile = scenario_policy(cell.profile), cell.profile
         row = VOICE_ROWS[cell.adapter]
-        plane, source = ("room", "room") if policy["kind"] == "aec" else ("user", row.presentation)
+        observed = manifest(cell, marked)
+        downlink = dict(plane="user", source=row.presentation, device=SPEAKER)
+        if policy["kind"] == "aec":
+            downlink = dict(plane="room", source="room", observed=observed["presentation"])
+        elif row.presentation == "browser":
+            downlink["observed"] = observed["presentation"]
+        else:
+            downlink.update(applied=dict(audio_output_ms=SPEAKER["audio_output_ms"]),
+                            raw_timestamps=dict(origin_ms=0, audio=[]))
+        end_ms = round(1000 * sum(LASTS.values()))
         for seed in voice.SEEDS:
             path = root / cell.path / str(seed)
             path.mkdir(parents=True)
-            scores = report(cell, seed, salt, dead=cell == outage and seed == voice.SEEDS[0])
-            write(path / "adapter.json", cell, lambda: manifest(cell, marked))
-            write(path / "backend.json", (profile, seed), lambda: backend(cell, seed))
-            write(path / "impairment.report.json", (profile, seed), lambda: verify_impairment(
+            dead = cell == outage and seed == voice.SEEDS[0]
+            scores = report(cell, seed, salt, dead)
+            write(path / "adapter.json", cell, lambda: observed)
+            write(path / "backend.json", (profile, seed, row.transport), lambda: backend(cell, seed))
+            write(path / "impairment.report.json", (profile, seed, row.transport), lambda: verify_impairment(
                 path / "backend.json", direction=policy["direction"], encoded_bytes=ENCODED, profile=profile, seed=seed,
                 require_rebind=policy["kind"] == "nat-rebind", require_live_reply=policy["kind"] == "downlink-blackout").as_dict())
-            write(path / "presentation.json", source, lambda: dict(
-                uplink=dict(plane="agent", source="hand-off"), downlink=dict(plane=plane, source=source),
-                active_ms=[0, 1000 * sum(LASTS.values())]))
-            write(path / "report.json", (cell, seed), lambda: scores)
+            write(path / "presentation.json", downlink["source"], lambda: dict(
+                uplink=dict(plane="agent", source="hand-off"), downlink=downlink, active_ms=[0, end_ms]))
             write(path / "transcript.json", (cell, seed), lambda: dict(
-                reference=SENTENCE, hypothesis=scores["uplink"]["hypothesis"], entities=ENTITIES, text_normalizer_version=TEXT_NORMALIZER_VERSION))
+                reference=SENTENCE, hypothesis=scores["uplink"]["hypothesis"], entities=ENTITIES, text_normalizer_version=TEXT_NORMALIZER_VERSION,
+                asr_model_sha256=scores["asr_model_sha256"], corpus_manifest_sha256=scores["corpus_manifest_sha256"]))
             write(path / "profile.toml", (profile, seed), lambda: cell.profile_text(seed))
             for way, log, sound in (("up", "voice-timeline.jsonl", "conversation.wav"), ("down", "reply-timeline.jsonl", "reply.wav")):
                 speed = pace(cell, way)
                 lost = gap(profile, way, speed, seed)
-                write(path / log, (profile, lost), lambda: timeline(profile, way, speed, seed))
-                write(path / sound, lost, lambda: conversation(profile, way, speed, seed))
+                gone = dead if way == "up" else stuck(cell)
+                rows, coverage = timeline(profile, way, speed, seed, gone)
+                scores[way + "link"]["audio_coverage_pct"] = coverage
+                write(path / log, (profile, lost, gone), lambda: rows)
+                write(path / sound, (lost, gone), lambda: conversation(profile, way, speed, seed, gone))
+            write(path / "report.json", (cell, seed), lambda: scores)
             write(path / "host.jsonl", (cell, seed), lambda: host_log(cell, seed, row.topology, 0, sum(LASTS.values())))
-            write(path / "wire_bytes_series.jsonl", None, lambda: json.dumps(dict(note=NOTE)) + "\n")
-            completed[cell, seed] = fingerprint(path)
+            write(path / "wire_bytes_series.jsonl", None, lambda: "".join(
+                json.dumps(dict(timestamp_ms=at, up_bytes=2 * ENCODED * at // end_ms,
+                                down_bytes=2 * ENCODED * at // end_ms)) + "\n" for at in range(0, end_ms + 1, 10)))
     (root / "index.json").write_text(json.dumps(index(root, completed)))
 
 

@@ -51,8 +51,7 @@ Implementation steps:
 - Because stock `moq` CLI omits peer remote IPs from `--metrics` and
   has no `/sessions` endpoint on direct `--listen` mode, direct-row `nat-rebind`
   source-IP transition verification (`10.231.0.1 -> 10.231.0.3`) relies on
-  [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md)'s
-  runner-owned veth flow observer rather than `adapters/voice-moq-native/src/agent.rs`'s
+  the veth flow observer in `runner/netns.py` rather than `adapters/voice-moq-native/src/agent.rs`'s
   `remote_addr_handle()` `peer_history` polling.
 - Delete `adapters/voice-moq-native/{Cargo.toml,Cargo.lock,build,src/}`,
   migrate its live test onto `adapters/voice_live.py`, and remove its `cargo
@@ -63,10 +62,6 @@ Implementation steps:
   dev-shell note in `AGENTS.md`). Quest supplies the `mbx` shim hook.
 - Run `just check` and `just ci`, including Epoch 4 `nat-rebind` non-recovery
   coverage for both direct and relay rows.
-
-## Required
-
-- [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - provides runner-owned `nat-rebind` source-IP transition verification for direct `moq --listen` Voice rows without `remote_addr_handle()` polling in a custom Rust crate
 
 ## Waiting
 

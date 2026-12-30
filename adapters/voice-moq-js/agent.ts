@@ -4,7 +4,7 @@
  * Direct accepts the caller's WebTransport session itself. Relay dials the relay the caller also
  * dials. Everything after the session is shared, so the hop is the only difference between rows.
  */
-import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readlinkSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Libav } from "@moq/browser";
 import { Duration } from "@moq/clock";
@@ -38,7 +38,34 @@ async function received(name: string) {
 	return JSON.parse(readFileSync(path, "utf8"));
 }
 
-/** Record which WebCodecs implementation actually ran. */
+/**
+ * Settle that the turn ends with a reply, unless the caller already gave up on it. The caller settles the
+ * same link, which is created whole, so a late answer can never cross a hang-up. Epoch 3 has no such end.
+ */
+function answers() {
+	if (config.epoch < 4) return true;
+	try {
+		symlinkSync("reply", join(config.control, "turn"));
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+		throw error;
+	}
+}
+
+/** Resolve once the caller gives up on the call, which may be never. */
+async function abandoned() {
+	for (;;) {
+		try {
+			if (readlinkSync(join(config.control, "turn")) === "abort") return;
+		} catch {
+			// Nobody has settled the turn yet.
+		}
+		await wait(10);
+	}
+}
+
+/** Record which WebCodecs implementation actually ran, or null when none had to. */
 function backend(name: "AudioEncoder" | "AudioDecoder", method: string) {
 	const prototype = globalThis[name].prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
 	const original = prototype[method];
@@ -47,7 +74,8 @@ function backend(name: "AudioEncoder" | "AudioDecoder", method: string) {
 		used = true;
 		return original.apply(this, args);
 	};
-	return () => {
+	return (idle = false) => {
+		if (!used && idle) return null;
 		if (!used) throw new Error(`no ${name}.${method} calls`);
 		return `libav.js ${name}`;
 	};
@@ -85,8 +113,11 @@ new Json.Snapshot.Producer<Catalog.Root>({ track: catalog, deltas: false }).upda
 );
 route.announce();
 
+let local: string;
 if (config.listen) {
 	const server = Server.bind(config.listen, readFileSync(config.cert), readFileSync(config.key));
+	const { host, port } = server.localAddress;
+	local = host + ":" + port;
 	void (async () => {
 		for (;;) {
 			const request = await server.accept();
@@ -101,6 +132,7 @@ if (config.listen) {
 		}
 	})();
 } else {
+	local = new URL(config.connect).host;
 	observe(
 		await Moq.Connection.connect({
 			url: new URL(config.connect),
@@ -111,7 +143,7 @@ if (config.listen) {
 		}),
 	);
 }
-console.log("listening");
+console.log("listening " + local);
 
 /** Start the scripted reply and yield each chunk once the synthesizer hands it over. */
 function synthesize() {
@@ -208,12 +240,23 @@ async function listen(subscribed: () => void) {
 	let last = Number.NEGATIVE_INFINITY;
 	let subscriptions = 0;
 	let config_: Catalog.AudioConfig | undefined;
-	for (;;) {
+	let outage = false;
+	const hangup =
+		config.epoch >= 4 && !config.overlap
+			? abandoned().then(() => {
+					outage = true;
+				})
+			: undefined;
+	/** Wait for the call, or for the caller to give up on it. Check `outage` afterwards. */
+	const orHangup = <T>(event: Promise<T>): Promise<T | undefined> =>
+		hangup ? Promise.race([event, hangup.then(() => undefined)]) : event;
+	while (!outage) {
 		let broadcast = following.active.peek();
-		while (!broadcast) {
-			await following.active.changed();
+		while (!broadcast && !outage) {
+			await orHangup(following.active.changed());
 			broadcast = following.active.peek();
 		}
+		if (outage || !broadcast) break;
 		let finished = false;
 		let root: Json.Snapshot.Consumer<Catalog.Root> | undefined;
 		let track: Moq.Track.Subscriber | undefined;
@@ -226,10 +269,13 @@ async function listen(subscribed: () => void) {
 			});
 			let entry: [string, Catalog.AudioConfig] | undefined;
 			while (!entry) {
-				const next = await root.latest();
+				const next = await orHangup(root.latest());
+				if (outage) break;
 				if (!next) throw new Error("caller catalog ended");
 				entry = Object.entries(next.value.audio?.renditions ?? {})[0];
 			}
+			// The caller gave up before this session's catalog came.
+			if (!entry) break;
 			const [id, rendition] = entry;
 			if (rendition.codec !== "opus" || rendition.container.kind !== "legacy") throw new Error("expected Opus");
 			config_ = rendition;
@@ -247,8 +293,8 @@ async function listen(subscribed: () => void) {
 			// so a constructor failure can close the subscription that was created immediately before it.
 			track = undefined;
 			for (;;) {
-				const next = await consumer.next();
-				if (!next) break;
+				const next = await orHangup(consumer.next());
+				if (!next || outage) break;
 				if (failure) throw failure;
 				if (next.kind === "gap") gaps.push({ after: timestamps.length, ms: next.duration.asMillis() });
 				if (next.kind !== "frame" || !next.frame.payload.byteLength) continue;
@@ -268,7 +314,7 @@ async function listen(subscribed: () => void) {
 				}
 			}
 			// A track that broke off instead of finishing throws from next().
-			finished = true;
+			finished = !outage;
 		} catch (error) {
 			if (failure) throw failure;
 			if (decoder.state === "closed") throw error;
@@ -280,8 +326,11 @@ async function listen(subscribed: () => void) {
 			try { track?.close(); } catch (error) { console.error("failed to close track", error); }
 			try { root?.close(); } catch (error) { console.error("failed to close root", error); }
 		}
-		if (finished) break;
-		if (following.active.peek() === broadcast) await following.active.changed();
+		if (finished) {
+			outage = !config.overlap && !answers();
+			break;
+		}
+		if (!outage && following.active.peek() === broadcast) await orHangup(following.active.changed());
 	}
 	following.close();
 	await decoder.flush();
@@ -289,6 +338,7 @@ async function listen(subscribed: () => void) {
 	if (blocks.length !== timestamps.length || blocks.some((block) => block.length !== FRAME))
 		throw new Error(`decoded ${blocks.length} blocks from ${timestamps.length} packets`);
 	return {
+		outage,
 		blocks,
 		arrivals,
 		timestamps,
@@ -305,7 +355,7 @@ let speaking: ReturnType<typeof reply> | undefined;
 const heard = await listen(() => {
 	if (config.overlap) speaking ??= received("recording").then(reply);
 });
-const spoken = await (speaking ?? reply());
+const spoken = heard.outage ? { origin: null, handoffs: [], frames: 0, bytes: 0, delivered_ms: null } : await (speaking ?? reply());
 await received("done");
 writeFileSync(config.pcm, Buffer.concat(heard.blocks.map((block) => Buffer.from(block.buffer))));
 writeFileSync(
@@ -320,8 +370,8 @@ writeFileSync(
 		max_latency_ms: heard.max_latency_ms,
 		reply: spoken,
 		sessions,
-		encoder_backend: encoding(),
-		decoder_backend: decoding(),
+		encoder_backend: encoding(heard.outage),
+		decoder_backend: decoding(heard.outage),
 		bun: Bun.version,
 	}),
 );

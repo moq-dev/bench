@@ -18,6 +18,8 @@ from .align import locate
 from .clock import _alignment, _clock, _unstamp, agent_clock, playout_floor
 from .model import ASR_MODEL_SHA256, transcribe
 from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned, word_errors
+from .recovery import unrecovered
+from . import registry
 from .report import EPOCH, SCHEMA_VERSION, SUITE, TURN_LOSS_MS, serialize
 from .rir import VAD_RMS, derive_masks, score_aec, synthesize_echo, window_power
 
@@ -404,6 +406,8 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, bar
     result = {
         **_meters(capture, clean, stamped, clock, latency, cache),
         "latency_ms": percentiles(matched),
+        # Keep the pilot on both sides. A codec reshapes it, so cancelling leaves a residue that
+        # costs more than the codec did, and 16 kbps Opus then outscores time-stretched 32 kbps.
         "visqol_mos": audio.visqol(reference, capture, matches, temp, speech=True),
         "speech_coverage_pct": float(_speech_coverage(steps, latency)),
         "audio_coverage_pct": 100 * len(matched) / len(latency),
@@ -423,6 +427,24 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, bar
     else:
         result.update({"post_interrupt_wire_bytes": None, "barge_in_stop_ms": None, "barge_in_post_stop_leak_ms": None, "post_interrupt_tail_wire_bytes": None})
     return result, latency
+
+
+def empty_downlink(reference):
+    """Score a reply that never came: nothing covered, all of it silent, and nothing to judge the sound of."""
+    ticks = len(reference) // audio.STEP
+    nothing = dict.fromkeys(("true_peak_dbtp", "loudness_lufs", *perceptual.DNSMOS, "visqol_mos", "ttfa_ms",
+                             "post_interrupt_wire_bytes", "barge_in_stop_ms", "barge_in_post_stop_leak_ms",
+                             "post_interrupt_tail_wire_bytes"))
+    if SCHEMA_VERSION >= 21:
+        nothing["added_delay_ms"] = None
+    return {**nothing, "clicks": 0, "buzz_ms": 0, "clipped_samples": 0, "latency_ms": percentiles([]),
+            "speech_coverage_pct": 0.0, "audio_coverage_pct": 0.0, "silence_pct": 100.0, "underruns": 0}, [None] * ticks
+
+
+def _never_answered(capture_dir):
+    """Ask the runner's evidence whether an empty reply is this call's result. Without it, it is a broken capture."""
+    evidence = [capture_dir / name for name in ("backend.json", "adapter.json")]
+    return all(path.is_file() for path in evidence) and unrecovered(*(json.loads(path.read_text()) for path in evidence))
 
 
 def _write_clip(reference, capture, clock, output):
@@ -514,6 +536,9 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
     corpus = json.loads((reference_dir / "corpus.json").read_text())
     if corpus.get("manifest_sha256") != VOICE_MANIFEST[1]:
         raise ValueError("voice fixture was not stamped from the pinned corpus manifest, so stamp it again")
+    expected_pilot = registry.policy().get("pilot_chip_samples", 8)
+    if corpus.get("pilot_chip_samples", 8) != expected_pilot:
+        raise ValueError("voice fixture uses a different pilot chip length than the selected epoch")
     metadata_path = capture_dir / "metadata.json"
     metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
     if not isinstance(metadata, dict):
@@ -561,7 +586,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
             speaker = audio.read_wav(downlink_path)
             down_clock, down_origin = _clock(down_path, len(speaker))
             leaks = set()
-            down = partial(
+            down = partial(empty_downlink, down_ref) if not len(speaker) and _never_answered(capture_dir) else partial(
                 score_downlink,
                 down_ref, speaker, down_clock, temp, clock_origin_ms=down_origin,
                 burst_origin_ms=metadata.get("burst_origin_ms"),

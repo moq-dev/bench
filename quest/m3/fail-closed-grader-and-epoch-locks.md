@@ -29,10 +29,9 @@ Grounded in audit of `grader/voice/score.py`, `grader/audio.py`,
   - In `nat-rebind`, missing `word_timestamps_ms` silently fabricates uniform
     word timings, and both `rebind_ms` and legacy `ip_rebind_ms` are accepted.
 - `grader/audio.py:55` (`pilot()`) silently defaults `{}` / `None` to
-  `pilot_seed=1`, `pilot_amplitude=400`, and 8-sample (6 kHz) chips. Once Voice
-  Epoch 4 introduces a coprime pilot (`quest/m3/voice-epoch-4-pilot-and-normalizer.md`),
-  any caller passing `{}` (such as `adapters/voice_live.py:153`) would silently
-  use the wrong epoch's pilot.
+  `pilot_seed=1`, `pilot_amplitude=400`, and 8-sample (6 kHz) chips. Voice
+  Epoch 4 uses a 9-sample pilot, so any caller passing `{}` (such as
+  `adapters/voice_live.py:153`) would silently use the wrong epoch's pilot.
 - `grader/stamp.py:173-199` (`stamp()`) writes A/V `video.y4m` and `audio.wav`
   directly into `output` non-atomically (unlike `stamp_voice()`, which stages in
   a temp directory and atomically renames), so an interrupted stamp leaves
@@ -57,9 +56,8 @@ Decided 2026-12-29 (afk, /quest-afk):
   defaults in production `grade()` for test convenience).
 - ✅ Require `downlink.wav` to exist in `grade()` (supporting an explicit empty
   `downlink.wav` only when Voice Epoch 4 non-recovered `nat-rebind` explicitly
-  opts in through the persisted non-recovery evidence contract defined by
-  [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md),
-  without relying on unpublished `metadata.json`) and
+  opts in through the persisted non-recovery evidence contract in
+  `grader/voice/recovery.py`, without relying on unpublished `metadata.json`) and
   require `uplink` + `downlink` in `grader/voice/report.py:validate()` for
   current schema versions (rejected: allow missing `downlink` silently; depend
   on reverted `#278`'s unpublished `metadata.rebind_outage` flag).
@@ -87,7 +85,7 @@ Implementation steps:
     of fabricating uniformly spaced word times, and canonicalize on `rebind_ms`
     (dropping `ip_rebind_ms` from `runner/voice/run.py` and
     `grader/voice/score.py`).
-  - Require explicit `pilot_seed`, `pilot_amplitude`, and `pilot_chip_rate_hz`
+  - Require explicit `pilot_seed`, `pilot_amplitude`, and `pilot_chip_samples`
     in `corpus.json` for `grader/voice/score.py:grade()` (raising `ValueError`
     when `corpus.json` omits pilot config rather than silently falling back to
     Epoch 1 defaults; update `adapters/voice_live.py` and
@@ -134,8 +132,3 @@ Implementation steps:
 ## Hosts
 
 - linux - Voice/A/V grader, stamper, and profile-lock tests run on Linux
-
-## Related
-
-- [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - relies on explicit pilot metadata from `corpus.json` so Epoch 4 never falls back to Epoch 1's 8-sample pilot
-- [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - defines the persisted non-recovery evidence contract for empty `downlink.wav`

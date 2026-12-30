@@ -101,6 +101,9 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0, threa
         temp = Path(directory)
         result = temp / "result"
         result.mkdir()
+        # VMAF and the comparison encoder run at the same time. Share the
+        # caller's budget between them instead of starting two full pools.
+        threads = max(1, threads // 2) if threads is not None else None
         matches, latency = audio.align(speech, pcm, clock)
         # The renderer needs the timeline, but not the perceptual scores.
         with ThreadPoolExecutor() as pool:

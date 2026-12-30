@@ -37,9 +37,20 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
 - **Cold connect:** the caller speaks as it joins. The SDK sends nothing before its
   connection is up, so those words are lost.
 - **Rebind:** the SDK resumes its session with an ICE restart. The SFU's log supplies the
-  caller's address history.
+  caller's address history. The SDK notices about 15 s after the change, which is too late for
+  Epoch 4's `recovery_timeout_ms`, so that epoch grades an outage.
 
 ## Echo cancellation
 
 `aec` replaces the synthetic microphone with the [shared echo room](../chromium/README.md#echo-room).
 Chromium opens it with the SDK's default echo cancellation, gain control and noise suppression.
+The staged Epoch 4 manifest keeps the complete `MediaStreamTrack.getSettings()` object, including
+`voiceIsolation`, so changes in the browser's capture path remain visible. Its `far_lead_ms` check
+uses the first audible sample in the room's downlink timeline. The SFU hand-off timestamp is recorded
+separately and is not used as the acoustic onset. The full staged measurements, including WER, entity
+accuracy, ERLE, double-talk WER, AECMOS, and `getSettings()` values, live in
+[`profiles/voice-epoch-4/calibration.md`](../../profiles/voice-epoch-4/calibration.md).
+Issue [#250](https://github.com/moq-dev/bench/issues/250) has its single-factor ENR control recorded
+in [`profiles/voice-epoch-4/calibration.md`](../../profiles/voice-epoch-4/calibration.md), which
+identifies the louder echo as the primary failure factor. The remaining pre-cutover gate is the
+three-seed browser sweep in [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md).

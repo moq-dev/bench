@@ -10,9 +10,10 @@ from typing import Literal, NamedTuple
 import tomli_w
 
 from .common import MOQ_REV, POLICY, ROOT, SEEDS
+from grader.av import registry
 PRESETS = POLICY["presets"]
 SCENARIO_PRESET = POLICY.get("scenario_preset", {})
-SCENARIOS = tomllib.loads((ROOT / "profiles/epoch-1/scenarios.toml").read_text())["scenarios"]
+SCENARIOS = tomllib.loads((ROOT / registry.SELECTED.policy).with_name("scenarios.toml").read_text())["scenarios"]
 if SCENARIOS.keys() != POLICY["duration_s"].keys() or not SCENARIO_PRESET.keys() <= SCENARIOS.keys():
     raise ValueError("A/V scenarios and policy disagree")
 GROUPS: dict[str, tuple[str, ...]] = {}

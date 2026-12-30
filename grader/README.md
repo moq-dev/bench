@@ -95,9 +95,10 @@ the same fixtures under `.tmp/sources/40`, `.tmp/sources/60` and so on.
 
 `grader/grade` also accepts `--drop-ms <ms>` and `--recovery-ms <ms>` (both
 relative to source start, inside the scored clip) to compute sustained recovery
-metrics on dynamic scenarios, and `--threads 1` to limit VMAF, FFmpeg filters,
-and x264 to one thread each for parallel grading (omitting it uses four VMAF
-threads and automatic encoder threading; thread count can change encoded bytes
+metrics on dynamic scenarios, and `--threads 1` to set the shared VMAF, FFmpeg
+filter, and x264 budget for parallel grading (the budget is split between the
+concurrent tools, and omitting it uses four VMAF threads and automatic encoder
+threading; thread count can change encoded bytes
 of `comparison.mp4` while preserving its frame count, report, and timeline).
 
 ## Output and formulas
@@ -157,7 +158,10 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   requiring each 10 ms step to have normalized correlation at least 0.5,
   RMS at least 32 and unbroken playout. A late packet breaks playback
   only if the clock waits at least 2 ms in total inside a step. Later
-  steps carry a shorter wait in their latency. The alignment penalizes
+  steps carry a shorter wait in their latency. Voice Epoch 4 (schema 22)
+  rounds the total wait to nanoseconds before comparing, as playout does.
+  A/V Epoch 1 and Voice Epochs 1–3 compare the raw floating-point value,
+  which can fall just below 2 ms for an exact 2 ms wait. The alignment penalizes
   jumps to later repetitions, so repeating a lost packet's preceding
   pitch period is less likely to earn credit. A time-compressed crossfade
   can share playout only when speech without the pilot repeats at the
@@ -255,7 +259,9 @@ Voice shares the tracking and late-packet rules above.
   later one until it arrives and the one before it ends. The agents of Epoch 3 log that clock themselves.
 - **Downlink ViSQOL** uses Google's 16 kHz speech mode for every row. The 48 kHz audio mode
   scored lossless 24 kHz PCM16 below 32 kbps Opus: about 4.65 without the pilot and 2.5 with
-  it, although the replies hold under 0.001% of their energy above 12 kHz.
+  it, although the replies hold under 0.001% of their energy above 12 kHz. Both sides keep the
+  pilot. Cancelling it left a codec residue: on the first reply, 16 kbps Opus then scored 3.56 and clean
+  32 kbps VOIP, played 10% faster, only 3.44.
 - **AEC** builds the echo from everything the speaker played, including before the caller
   speaks. The reply must lead the caller by the policy's `far_lead_ms`, within 100 ms, and
   the microphone recording must span every scored step.
@@ -298,7 +304,8 @@ nix develop --command grader/voice-calibrate --verify --epoch <n>  # a staged on
 It grades the whole pinned corpus with the live recognizer: Clean twice, Opus and
 24 kHz PCM16 round trips, pilot cancellation, and impairments that must lower the scores. Jitter-buffer time
 stretch must keep its coverage and reply quality, while Opus concealment, repeats, noise, silence
-and splices must fail Clean. `just voice-verify` runs it through `quest test`, and the nightly tier
+and splices must fail Clean. Replies through 16 kbps Opus or the 300-3400 Hz telephone band must
+score below the Clean ViSQOL floor. `just voice-verify` runs it through `quest test`, and the nightly tier
 runs it when the Voice graders or corpus pins change.
 
 The verifier also compares real speech with clock jitter, stalls, clipping,

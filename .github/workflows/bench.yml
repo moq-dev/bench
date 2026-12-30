@@ -253,10 +253,13 @@ jobs:
       - name: Build the site, refusing anything unpublished
         env:
           BENCH_PUBLIC: "1"
+          BENCH_BUNDLE_REQUIRED: "1"
         run: |
           source "$RUNNER_TEMP/bench-env"
           bun install --cwd site --frozen-lockfile
+          BENCH_DATA="$RUNNER_TEMP/data" site/scripts/bundle
           BENCH_DATA="$RUNNER_TEMP/data" bun run --cwd site build
+          cp "$RUNNER_TEMP/data/bundle-sizes.json" site/dist/bundle-sizes.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: site
         with:

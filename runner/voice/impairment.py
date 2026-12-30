@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
+from grader.voice.recovery import graded_outages
 from .. import netns
 from ..netns import mismatch
-from .matrix import impairment_steps, scenario_policy
+from .matrix import VOICE_EPOCH, impairment_steps, scenario_policy
 
 
 @dataclass(frozen=True)
@@ -72,6 +74,53 @@ def unsent_share(blackout: dict, encoded_bytes: int) -> float:
     return share
 
 
+def verify_rebind(report: dict) -> None:
+    """Require the kernel's own proof of the address change, whether or not the stack followed it.
+
+    Published times count from the start of the utterance. The host clock appears only in the phase evidence.
+    """
+    def number(value):
+        return type(value) in (int, float) and math.isfinite(value)
+
+    if report.get("rebind_verified") is not True:
+        raise mismatch("rebind_verified", True, report.get("rebind_verified"), "the kernel did not confirm the address change")
+    steps = [phase for phase in report["phase_evidence"] if phase.get("rebind") is True]
+    anchor, at = report.get("anchor_ms"), report.get("rebind_ms")
+    if len(steps) != 1 or not all(map(number, (anchor, at, steps[0].get("rebound_ms"), steps[0].get("requested_ms")))):
+        raise mismatch("rebind_ms", "one timed address change", (anchor, at, steps), "missing NAT rebind timing")
+    if at < 0 or abs(steps[0]["rebound_ms"] - anchor - at) > 1e-3:
+        raise mismatch("rebind_ms", steps[0]["rebound_ms"] - anchor, at, "rebind_ms does not match the address change")
+    if "rebind_detected_ms" not in report:
+        raise mismatch("rebind_detected_ms", "time or null", "missing", "missing the stack's own detection")
+    detected = report["rebind_detected_ms"]
+    # The address is gone from the moment the change is requested. Losing the call sooner is another fault.
+    if detected is not None and (not number(detected) or detected < steps[0]["requested_ms"] - anchor):
+        raise mismatch("rebind_detected_ms", f">= {steps[0]['requested_ms'] - anchor}", detected,
+                       "the stack cannot detect a rebind before it happens")
+
+
+def verify_wire_series(path: Path, report: dict) -> tuple[float, float]:
+    """Recover the capture clock window from cumulative veth samples."""
+    first, last = None, -1
+    totals = dict(up_bytes=0, down_bytes=0)
+    with path.open() as stream:
+        for line in stream:
+            row = json.loads(line)
+            at = row.get("timestamp_ms") if isinstance(row, dict) else None
+            if type(at) not in (int, float) or not 0 <= at < math.inf or at <= last:
+                raise ValueError("invalid wire_bytes_series.jsonl timestamp_ms")
+            if first is None:
+                first = at
+            last = at
+            for key, previous in totals.items():
+                if type(row.get(key)) is not int or row[key] < previous:
+                    raise ValueError(f"invalid or decreasing wire_bytes_series.jsonl {key}")
+                totals[key] = row[key]
+    if first is None or totals != report["veth"]:
+        raise ValueError("wire_bytes_series.jsonl does not match backend.json veth totals")
+    return first, last
+
+
 def verify_offset_schedule(report: dict, phases: list[dict], policy: dict, seed: int) -> None:
     """Require the seed's own blackout from the locked policy, whatever profile the capture was given."""
     anchor = report.get("anchor_ms")
@@ -86,7 +135,8 @@ def verify_offset_schedule(report: dict, phases: list[dict], policy: dict, seed:
 
 
 def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile: str,
-                      seed: int, require_rebind: bool = False, require_live_reply: bool = False) -> ImpairmentReport:
+                      seed: int, require_rebind: bool = False, require_live_reply: bool = False,
+                      epoch: int = VOICE_EPOCH) -> ImpairmentReport:
     """Verify netem counters and enforce the directional byte floor."""
     report = json.loads(Path(path).read_text())
     backend = report.get("backend")
@@ -104,16 +154,7 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     phases = report.get("phase_evidence")
     if not isinstance(phases, list):
         raise mismatch("phase_evidence", "list", phases, "missing impairment phase evidence")
-    previous = -1
-    for phase in phases:
-        if not isinstance(phase, dict) or type(phase.get("phase")) is not int or phase["phase"] <= previous:
-            raise mismatch("phase", f"> {previous}", phase, "invalid Linux netem phase evidence")
-        if type(phase.get("counter")) is not int:
-            raise mismatch("phase", "counter and timestamp", phase, "incomplete Linux netem phase evidence")
-        # A blackout ends on its own schedule from its start, so this also bounds how long it lasts.
-        label = f"impairment step {phase['phase']} for {profile} requested_ms={phase.get('requested_ms')}"
-        netns.check_schedule(label, phase.get("scheduled_ms"), phase.get("timestamp_ms"), netns.STEP_LATE_MS)
-        previous = phase["phase"]
+    netns.verify_phase_schedule(phases, label=f"impairment step for {profile}")
     policy = scenario_policy(profile)
     if "blackout_ms" in policy:
         if [phase.get("loss_by_direction") for phase in phases] != [dict(up=loss, down=loss) for loss in (1, 0)]:
@@ -148,8 +189,12 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     if 2 * impaired < encoded_bytes:
         raise mismatch(f"{direction}.bytes", f">= {encoded_bytes / 2}", impaired, "impaired netem byte floor failed")
     rebinds = report.get("rebinds", 0)
-    if type(rebinds) is not int or rebinds < 0 or (require_rebind and rebinds < 1):
-        raise mismatch("rebinds", f">= {int(require_rebind)}", rebinds, "missing live rebind transition")
+    graded = graded_outages(profile, epoch)
+    least = int(require_rebind and not graded)
+    if type(rebinds) is not int or rebinds < least:
+        raise mismatch("rebinds", f">= {least}", rebinds, "missing live rebind transition")
+    if require_rebind and graded:
+        verify_rebind(report)
     share = unsent_share(report.get("blackout"), encoded_bytes) if require_live_reply else None
     return ImpairmentReport(backend, profile, seed, direction, encoded_bytes, impaired, True, rebinds, report, share)
 

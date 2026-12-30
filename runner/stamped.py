@@ -7,17 +7,19 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from pathlib import Path
 
 from grader import audio, stamp, y4m
+from grader.voice import registry
 from .supervisor import ChangedInputs
 
 
-def _key(corpus, durations):
+def _key(corpus, settings=()):
     # Include the pilot, barcode, file encoders and their constants even when a
     # worktree changes them without changing the epoch or the corpus pins.
-    digest = hashlib.sha256(json.dumps([corpus, durations], sort_keys=True).encode())
+    digest = hashlib.sha256(json.dumps([corpus, settings], sort_keys=True).encode())
+    digest.update(hashlib.sha256(Path(__file__).read_bytes()).digest())
     for module in (stamp, audio, y4m):
         digest.update(hashlib.sha256(Path(module.__file__).read_bytes()).digest())
     return digest.hexdigest()
@@ -86,16 +88,48 @@ def _cached(cache, key, names, build):
 
 def av_inputs(cache, program, durations):
     durations = sorted(set(durations))
-    key = _key((stamp.VIDEO, stamp.SPEECH), durations)
-    names = [f"{seconds}/{name}" for seconds in durations for name in ("video.y4m", "audio.wav")]
+    @contextmanager
+    def inputs():
+        cache.mkdir(parents=True, exist_ok=True)
+        stamped = cache / "stamped"
+        stamped.mkdir(parents=True, exist_ok=True)
+        for stale in stamped.glob(".assembled-*"):
+            if stale.is_dir() and not stale.is_symlink():
+                shutil.rmtree(stale)
+            else:
+                stale.unlink(missing_ok=True)
+        with ExitStack() as stack, tempfile.TemporaryDirectory(dir=stamped, prefix=".assembled-") as assembled:
+            root = Path(assembled)
+            for seconds in durations:
+                key = _key((stamp.VIDEO, stamp.SPEECH), (seconds,))
 
-    def build(path):
-        subprocess.run([program, path, "--durations", *map(str, durations), "--cache", cache], check=True)
+                def build(path, seconds=seconds):
+                    staged = path.parent / f".{path.name}.source"
+                    staged.mkdir()
+                    try:
+                        subprocess.run([program, staged, "--durations", str(seconds), "--cache", cache], check=True)
+                        source = staged / str(seconds)
+                        path.mkdir()
+                        source.joinpath("video.y4m").rename(path / "video.y4m")
+                        source.joinpath("audio.wav").rename(path / "audio.wav")
+                    finally:
+                        shutil.rmtree(staged, ignore_errors=True)
 
-    return _cached(cache, key, names, build)
+                entry = stack.enter_context(_cached(cache, key, ("video.y4m", "audio.wav"), build))
+                target = root / str(seconds)
+                target.mkdir()
+                for name in ("video.y4m", "audio.wav"):
+                    os.link(entry / name, target / name)
+            yield root
+
+    return inputs()
 
 
 def voice_inputs(cache):
-    key = _key((stamp.VOICE_MANIFEST, stamp.VOICE_ASSETS, stamp.VOICE_ROLES), ())
+    policy = registry.policy()
+    settings = (policy.get("epoch"), policy.get("schema_version"), policy.get("uplink_asset_id"),
+                policy.get("downlink_asset_id"), policy.get("rir_asset_id"),
+                policy.get("pilot_chip_samples", 8), stamp.VOICE_PILOT_AMPLITUDE)
+    key = _key((stamp.VOICE_MANIFEST, stamp.VOICE_ASSETS, stamp.VOICE_ROLES), settings)
     names = ["corpus.json", *(name for _, name in stamp.VOICE_ROLES.values())]
     return _cached(cache, key, names, lambda path: stamp.stamp_voice_from_cache(cache, path))
