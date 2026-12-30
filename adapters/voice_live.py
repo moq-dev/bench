@@ -25,12 +25,11 @@ from grader import perceptual
 from grader.stamp import VOICE_MANIFEST, VOICE_ROLES, pilot
 from grader.voice import score
 from grader.voice.recovery import graded_outages, unrecovered
-from grader.voice.report import EVIDENCE
 from grader.voice.clock import _alignment, _clock, agent_clock, playout_floor
 from runner import netns
 from runner.build_test_helpers import built
-from runner.test_voice import Isolated, blame_host, fixture_inputs, good_report, graded_by, idle_sample
-from runner.voice import run
+from runner.test_voice import Isolated, blame_host, fixture_inputs, grade_evidence, graded_by, idle_sample
+from runner.voice import bundle, run
 from runner.voice.matrix import AEC, POLICY, VoiceCell, latency_budget, min_latency_budget, scenario_policy
 
 # The utterance must outlast the 5 s address rotation.
@@ -64,19 +63,6 @@ def synthetic_corpus(cache, source, profile, reply_s, speak_s=None):
     write_wav(source / ROOM, rir)
 
 
-def keep_capture(source, work, destination):
-    """Stand in for the grader, keeping the captures for assertions."""
-    shutil.copytree(work, destination, ignore=shutil.ignore_patterns("evidence"))
-    shutil.copytree(source, destination / "source")
-    report = good_report(json.loads((work / "metadata.json").read_text())["scenario"])
-    (destination / "report.json").write_text(json.dumps(report))
-    for name in EVIDENCE[1:]:
-        (destination / name).write_bytes(b"test-only")
-    # The runner moves its own evidence in after grading.
-    for name in ("adapter.json", "backend.json", "wire_bytes_series.jsonl", "impairment.report.json", "presentation.json"):
-        (destination / name).unlink()
-
-
 def grade_capture(source, work, destination):
     """Grade for real, without the speech recognizer and the perceptual models. Keep the captures for assertions."""
     assets = [dict(id=POLICY[key], role=role, path=VOICE_ROLES[POLICY[key]][1], transcript="hello")
@@ -84,11 +70,6 @@ def grade_capture(source, work, destination):
     corpus = dict(manifest_sha256=VOICE_MANIFEST[1], assets=assets, pilot_chip_samples=POLICY["pilot_chip_samples"])
     (source / "corpus.json").write_text(json.dumps(corpus))
     score.grade(source, work, destination)
-    for name in ("audio.wav", "timestamps.json", "downlink.wav", "downlink_timestamps.json", "metadata.json"):
-        shutil.copy(work / name, destination / name)
-    for role in ("caller", "agent"):
-        shutil.copytree(work / role, destination / role)
-    shutil.copytree(source, destination / "source")
 
 
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
@@ -103,7 +84,7 @@ class Live(Isolated):
     SPEAK_S = None
     # Build tools that the adapter also runs its shipped code with.
     RUNTIMES = ()
-    GRADE = staticmethod(keep_capture)
+    GRADE = staticmethod(grade_evidence)
 
     @classmethod
     def setUpClass(cls):
@@ -120,21 +101,28 @@ class Live(Isolated):
         # Each cell has its own namespaces, so a one-cell matrix per thread runs them together.
         thread = threading.local()
 
+        def keep_capture(source, work, destination):
+            # Keep test-only raw media outside the seed that the runner verifies.
+            shutil.copytree(work, thread.folder, ignore=shutil.ignore_patterns("evidence"))
+            shutil.copytree(source, thread.folder / "source")
+            cls.GRADE(source, work, destination)
+
         def run_cell(cell):
             thread.cell = cell
             output = root / cell.adapter / cell.profile
+            thread.folder = root / "captures" / cell.path
             with live_slot(pool=cls.SLOT_POOL), blame_host():
                 try:
                     run.run_voice(output, adapter=cell.adapter)
                 except Exception as error:
                     error.add_note(str(cell))
                     raise
-            return output / cell.path / "1"
+            return Path(shutil.copytree(output / cell.path / "1", thread.folder, dirs_exist_ok=True))
 
         def stamp(cache, source):
             synthetic_corpus(cache, source, thread.cell.profile, cls.REPLY_S, cls.SPEAK_S)
 
-        with (graded_by(cls.GRADE), built({run.VOICE_ROWS[cell.adapter].executable for cell in cells}, cls.RUNTIMES),
+        with (graded_by(keep_capture), built({run.VOICE_ROWS[cell.adapter].executable for cell in cells}, cls.RUNTIMES),
               patch.multiple(run, voice_matrix=lambda: [thread.cell],
                              voice_inputs=fixture_inputs(stamp)),
               ThreadPoolExecutor(min(len(cells), pool_size(cls.SLOT_POOL), cls.MAX_CAPTURE_CONCURRENCY)) as pool):
@@ -213,12 +201,16 @@ class StagedRebind(Live):
     """Grade the address change on shipped stacks, whether or not they get over it."""
 
     REPLY_S = 3
+    SPEAK_S = bundle.CALLER_TICKS / 100
     # Hang up this long after the turn instead of what the policy says.
     RECOVERY_MS = None
     GRADE = staticmethod(grade_capture)
 
     @classmethod
     def setUpClass(cls):
+        # The forced hang-up fixture may use a longer turn than the pinned asset.
+        if cls.SPEAK_S != bundle.CALLER_TICKS / 100:
+            cls.enterClassContext(patch.object(bundle, "CALLER_TICKS", round(cls.SPEAK_S * 100)))
         if cls.RECOVERY_MS is not None:
             cls.enterClassContext(patch.dict(POLICY, recovery_timeout_ms=cls.RECOVERY_MS))
         for target, name, value in (

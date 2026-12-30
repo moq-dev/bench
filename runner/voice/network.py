@@ -7,6 +7,7 @@ from pathlib import Path
 
 from grader.voice.recovery import FIRST_EPOCH
 from .. import netns
+from ..common import DEVICE
 from ..netns import now
 from .contract import read_json
 from .matrix import VOICE_ROWS
@@ -149,7 +150,9 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
         phase_evidence = []
         times = [netns.duration(step["at"]) * 1000 for step in steps]
         key = f"{direction}_bytes"
-        with WireSeries(runner_dir / "wire_bytes_series.jsonl", wire) as series:
+        # The native caller can exit while its last buffer drains through the reference speaker.
+        drain_ms = DEVICE["audio_output_ms"] if row.presentation == "runner" else 0
+        with WireSeries(runner_dir / "wire_bytes_series.jsonl", wire, drain_ms=drain_ms) as series:
             initial = series.row[key]
 
             def read_anchor(started):

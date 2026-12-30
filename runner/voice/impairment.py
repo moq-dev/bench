@@ -99,6 +99,28 @@ def verify_rebind(report: dict) -> None:
                        "the stack cannot detect a rebind before it happens")
 
 
+def verify_wire_series(path: Path, report: dict) -> tuple[float, float]:
+    """Recover the capture clock window from cumulative veth samples."""
+    first, last = None, -1
+    totals = dict(up_bytes=0, down_bytes=0)
+    with path.open() as stream:
+        for line in stream:
+            row = json.loads(line)
+            at = row.get("timestamp_ms") if isinstance(row, dict) else None
+            if type(at) not in (int, float) or not 0 <= at < math.inf or at <= last:
+                raise ValueError("invalid wire_bytes_series.jsonl timestamp_ms")
+            if first is None:
+                first = at
+            last = at
+            for key, previous in totals.items():
+                if type(row.get(key)) is not int or row[key] < previous:
+                    raise ValueError(f"invalid or decreasing wire_bytes_series.jsonl {key}")
+                totals[key] = row[key]
+    if first is None or totals != report["veth"]:
+        raise ValueError("wire_bytes_series.jsonl does not match backend.json veth totals")
+    return first, last
+
+
 def verify_offset_schedule(report: dict, phases: list[dict], policy: dict, seed: int) -> None:
     """Require the seed's own blackout from the locked policy, whatever profile the capture was given."""
     anchor = report.get("anchor_ms")

@@ -6,11 +6,7 @@ import os
 import sys
 import tempfile
 from contextlib import ExitStack
-
-
-def model_dir(*args, **kwargs):
-    from grader.voice.model import model_dir as load_model_dir
-    return load_model_dir(*args, **kwargs)
+from functools import partial
 from itertools import product
 from pathlib import Path
 
@@ -18,19 +14,17 @@ from grader.stamp import default_cache
 from grader import perceptual
 from grader.voice.recovery import unrecovered
 from grader.voice import registry
-from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
-from .. import host
+from grader.voice.report import EPOCH
 from ..batch import measure
 from ..build import build
-from ..common import Diagnostic, diagnostic_flags, diagnostic_source_identity, selected_seeds, selectors, staged
+from ..common import ROOT, Diagnostic, diagnostic_flags, diagnostic_source_identity, selected_seeds, selectors, staged
 from ..host import exclusive, sample, wait_for_quiet
-from ..common import ROOT
 from ..netns import UNSHARE, check_support, checked, mismatch
 from ..stamped import voice_inputs
 from ..supervisor import clean_env, ctimes, launch
-from .bundle import clean, fingerprint, index
-from .contract import merge_roles, read_json, rebound_ms, verify_adapter, verify_flows, verify_silence, verify_synthesis
-from .impairment import verify_impairment, write_impairment_report
+from .bundle import index, verify_call, verify_seed
+from .contract import merge_roles, read_json, verify_silence, verify_synthesis
+from .impairment import write_impairment_report
 from .inputs import role_inputs
 from .presentation import present
 from .matrix import (
@@ -38,6 +32,11 @@ from .matrix import (
     VOICE_DEFAULT_MIN_LATENCY_MS, VOICE_SEEDS, gated, latency_budget, min_latency_budget,
     scenario_policy, voice_matrix, voice_profiles,
 )
+
+
+def model_dir(*args, **kwargs):
+    from grader.voice.model import model_dir as load_model_dir
+    return load_model_dir(*args, **kwargs)
 
 
 def capture(row, latency, source, work, *, policy, profile, min_latency=VOICE_DEFAULT_MIN_LATENCY_MS, keep_failed=False):
@@ -125,52 +124,22 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int,
         metadata.update(rebind_ms=observed, ip_rebind_ms=observed, rebind_window_ms=500)
     (work / "metadata.json").write_text(json.dumps(metadata))
     manifest, verified = verify_call(work, cell, seed, floor, latency, diagnostic=diagnostic)
-    write_impairment_report(work / "impairment.report.json", verified)
-    present(row, policy["kind"], manifest.raw, work, nonrecovery=nonrecovery)
-
-
-def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
-    policy = scenario_policy(cell.profile)
-    direction = policy["direction"]
-    backend = path / "backend.json"
-    report = read_json(backend, "Voice backend report")
-    rebind = policy["kind"] == "nat-rebind"
-    manifest = verify_adapter(
-        path / "adapter.json", VOICE_ROWS[cell.adapter], mode=cell.mode, max_latency_ms=latency, min_latency_ms=floor,
-        expected_remote=report["endpoint"], expected_interface="veth-c",
-        require_rebind=rebind, rebind_at_ms=rebound_ms(report) if rebind else None,
-        diagnostic=diagnostic, nonrecovery=unrecovered(report, read_json(path / "adapter.json", "adapter manifest")))
     # The publisher also reads marked preview bundles. Live calls and resumes cannot be previews.
     if "synthetic" in manifest.raw:
         raise mismatch("synthetic", "absent", manifest.raw["synthetic"], "synthetic live observation")
-    verified = verify_impairment(
-        backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
-        profile=cell.profile, seed=seed, require_rebind=rebind,
-        require_live_reply=policy["kind"] == "downlink-blackout")
-    verify_flows(manifest, report, VOICE_ROWS[cell.adapter], policy)
-    return manifest, verified
+    write_impairment_report(work / "impairment.report.json", verified)
+    present(row, policy["kind"], manifest.raw, work, nonrecovery=nonrecovery)
+    return manifest.versions
 
 
-def check_report(cell, destination):
-    report = json.loads((destination / "report.json").read_text())
-    validate(report)
-    if (report["epoch"], report["schema_version"], report.get("scenario")) != (EPOCH, SCHEMA_VERSION, cell.profile):
-        raise ValueError("mismatched Voice epoch, schema or scenario")
-    if scenario_policy(cell.profile)["kind"] == "downlink-blackout" and not isinstance(report.get("downlink"), dict):
-        raise ValueError(f"{cell.profile} grading omitted downlink evidence")
-    if gated(cell.profile):
-        clean(report)
-
-
-def accept(cell, work: Path, destination: Path):
-    """Gate a graded call, then move its evidence beside its scores."""
-    check_report(cell, destination)
+def accept(cell, seed, work: Path, destination: Path, **options):
+    """Assemble and verify the complete call before issuing its receipt."""
     for name in ("profile.toml", "host.jsonl"):
         (work / "evidence" / name).rename(destination / name)
     for name in ("adapter.json", "backend.json",
                  "wire_bytes_series.jsonl", "impairment.report.json", "presentation.json"):
         (work / name).rename(destination / name)
-    return fingerprint(destination)
+    return verify_seed(destination, cell, seed, **options).hashes
 
 
 def run_voice(output: Path, *, adapter=None, profile=None,
@@ -202,23 +171,25 @@ def run_voice(output: Path, *, adapter=None, profile=None,
     if not cells:
         raise ValueError(f"no Voice cell for adapter={adapter} profile={profile}")
 
+    options = dict(min_latency_ms=min_latency_ms, max_latency_ms=max_latency_ms,
+                   diagnostic=diagnostic is not None)
+    versions = {}
+
+    def pin(cell, pins):
+        if versions.setdefault(cell.adapter, pins) != pins:
+            raise ValueError(f"changed versions for {cell.adapter}")
+
     def recheck(path, cell, seed):
-        hashes = fingerprint(path)
-        host.verify_log(path / "host.jsonl", POLICY["min_idle_pct"])
-        if (path / "profile.toml").read_text() != cell.profile_text(seed):
-            raise ValueError("wrong diagnostic profile")
-        policy = scenario_policy(cell.profile)
-        _, verified = verify_call(path, cell, seed, min_latency_budget(policy, min_latency_ms),
-                                  latency_budget(policy, max_latency_ms), diagnostic=True)
-        if verified.as_dict() != json.loads((path / "impairment.report.json").read_text()):
-            raise ValueError("wrong impairment verdict")
-        check_report(cell, path)
-        return hashes
+        verified = verify_seed(path, cell, seed, **options)
+        if "synthetic" in verified.manifest.raw:
+            raise mismatch("synthetic", "absent", verified.manifest.raw["synthetic"], "synthetic live observation")
+        return verified
 
     jobs = product(cells, selected_seeds(seeds, VOICE_SEEDS))
     with exclusive(), staged(output, diagnostic=diagnostic, resume=resume) as stage:
         if resume:
-            jobs = list(diagnostic.pending(jobs, recheck))
+            jobs = list(diagnostic.pending(jobs, recheck,
+                                           reused=lambda cell, call: pin(cell, call.manifest.versions)))
             if not jobs:
                 return
             cells = {cell for cell, _ in jobs}
@@ -226,13 +197,14 @@ def run_voice(output: Path, *, adapter=None, profile=None,
         bundle = stage / "bundle"
         with voice_inputs(cache) as source:
             def captured(cell, seed, work):
-                record(cell, seed, source, work, max_latency_ms, min_latency_ms,
-                       keep_failed=keep_failed, diagnostic=diagnostic is not None)
+                pins = record(cell, seed, source, work, max_latency_ms, min_latency_ms,
+                              keep_failed=keep_failed, diagnostic=diagnostic is not None)
+                pin(cell, pins)
                 return source
 
             contention_reruns = []
             completed = measure(stage, jobs, lambda cell: gated(cell.profile), captured,
-                                ROOT / "grader/voice/grade", (), accept, voice=True,
+                                ROOT / "grader/voice/grade", (), partial(accept, **options), voice=True,
                                 diagnostic=diagnostic, contention_reruns=contention_reruns,
                                 settle=lambda: wait_for_quiet(POLICY["min_idle_pct"]))
         if not diagnostic:
