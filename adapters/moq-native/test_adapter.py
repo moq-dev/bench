@@ -261,6 +261,8 @@ class Live(unittest.TestCase):
         # Nothing here is graded, so it needs no benchmark lock, idle host or warmup.
         cls.enterClassContext(patch.dict(POLICY, warmup_s=0, min_idle_pct=0))
         cls.enterClassContext(patch.object(host, "MAX_WAIT_MS", math.inf))
+        # Without the host monitor, supervisor scheduling delays can exceed the wire gap limit.
+        cls.enterClassContext(patch.object(transport, "WIRE_GAP_MS", math.inf))
         cls.root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         for name, seconds in (("source", 2), ("long", 6)):
             raw = cls.root / f"{name}.y4m"
