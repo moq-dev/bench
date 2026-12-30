@@ -28,11 +28,11 @@ def pool_size(pool="browser"):
     name = f"BENCH_LIVE_SLOTS_{pool.upper()}"
     value = os.environ.get(name)
     if value is not None:
-        if not value.isdecimal() or int(value) == 0:
+        if not value.isascii() or not value.isdecimal() or int(value) == 0:
             raise ValueError(f"{name} must be a positive integer")
         return int(value)
     maximum, gib_per_slot = _LIMITS[pool]
-    cores = os.cpu_count() or 1
+    cores = len(os.sched_getaffinity(0))
     ram_gib = psutil.virtual_memory().total // (1 << 30)
     return max(1, min(maximum, cores // 4, ram_gib // gib_per_slot))
 
@@ -86,7 +86,11 @@ def _directory(pool, count):
             _populate(directory, count)
         except PermissionError as error:
             name = f"BENCH_LIVE_SLOTS_{pool.upper()}"
-            owner = pwd.getpwuid(os.stat(root).st_uid).pw_name
+            uid = os.fstat(directory).st_uid
+            try:
+                owner = pwd.getpwuid(uid).pw_name
+            except KeyError:
+                owner = str(uid)
             raise PermissionError(
                 f"cannot grow {root} for {name}={count}: directory is owned by {owner}"
             ) from error

@@ -11,7 +11,7 @@ shell = [
   "adapters/webrtc-livekit-sfu/package.json", "adapters/webrtc-livekit-sfu/bun.lock",
   "adapters/webrtc-mediasoup-sfu/worker.nix", "adapters/webrtc-mediasoup-sfu/package.nix",
   "adapters/webrtc-mediasoup-sfu/package.json", "adapters/webrtc-mediasoup-sfu/package-lock.json",
-  "grader/visqol.nix", "adapters/voice-moq-js/package.nix",
+  "grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/hls-js.nix",
 ]
 
 [tests.cache-scopes]
@@ -263,6 +263,12 @@ tier = "gate"
 paths = ["adapters/test_voice_staged.py", "adapters/voice-*/**", "adapters/compile.py", "adapters/moq-js-build", "adapters/moq_relay.py", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py", "grader/av/**", "profiles/epoch-*/**", "profiles/av/**", "adapters/control.*"]
 
 run = "BENCH_VOICE_EPOCH=4 python3 -m unittest -v adapters.test_voice_staged"
+
+[tests.bundle]
+tier = "pr"
+dev_shell = "publish"
+paths = ["publish/**", "flake.nix", "flake.lock", "adapters/hls-js.nix"]
+run = "python3 -m unittest -v publish.test_bundle"
 
 [tests.publish]
 tier = "pr"

@@ -97,9 +97,10 @@ lengths together after FFmpeg succeeds and the frame and sample counts match.
 
 `grader/grade` also accepts `--drop-ms <ms>` and `--recovery-ms <ms>` (both
 relative to source start, inside the scored clip) to compute sustained recovery
-metrics on dynamic scenarios, and `--threads 1` to limit VMAF, FFmpeg filters,
-and x264 to one thread each for parallel grading (omitting it uses four VMAF
-threads and automatic encoder threading; thread count can change encoded bytes
+metrics on dynamic scenarios, and `--threads 1` to set the shared VMAF, FFmpeg
+filter, and x264 budget for parallel grading (the budget is split between the
+concurrent tools, and omitting it uses four VMAF threads and automatic encoder
+threading; thread count can change encoded bytes
 of `comparison.mp4` while preserving its frame count, report, and timeline).
 
 ## Output and formulas

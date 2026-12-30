@@ -14,6 +14,7 @@ from grader import perceptual
 from grader.av import registry
 from grader.stamp import default_cache
 from grader.y4m import FPS, Video
+from . import host
 from .batch import measure
 from .build import build
 from .bundle import (TRANSPORT, Diagnostic, diagnostic_flags, diagnostic_source_identity, index,

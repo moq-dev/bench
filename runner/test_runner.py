@@ -299,6 +299,33 @@ class Runner(Folder):
         self.assertNotIn("reply coverage", summary)
         self.assertNotIn("moq-js-direct", summary)
 
+    def test_quick_rejects_voice_reports_from_another_epoch(self):
+        report_path = self.root / "quick/voice/moq-js-direct/clean/sender/1/report.json"
+        report_path.parent.mkdir(parents=True)
+        other = 3 if quick.registry.SELECTED.number != 3 else 4
+        report_path.write_text(json.dumps({"suite": "voice", "epoch": other, "uplink": {}, "downlink": {}}))
+        with self.assertRaisesRegex(ValueError, "belongs to epoch"):
+            collect_metrics(self.root / "quick")
+
+    def test_quick_av_does_not_unpack_voice_model(self):
+        with (patch.object(sys, "argv", ["quick", "--suite", "av"]),
+              patch.object(quick, "check_support"), patch.object(quick, "exclusive", return_value=nullcontext()),
+              patch.object(quick, "run_quick", autospec=True), patch.object(quick.voice_runner, "model_dir") as model,
+              patch.object(quick.perceptual, "prefetch") as prefetch):
+            quick.main()
+        model.assert_not_called()
+        prefetch.assert_called_once_with(None)
+
+    def test_quick_av_epoch_uses_av_registry(self):
+        with (patch.object(sys, "argv", ["quick", "--suite", "av", "--epoch", "2"]),
+              patch.object(os, "execve") as execve, patch.object(quick.registry, "choose") as voice_choose,
+              patch.object(quick, "check_support"), patch.object(quick, "exclusive", return_value=nullcontext()),
+              patch.object(quick, "run_quick", autospec=True), patch.object(quick.perceptual, "prefetch")):
+            quick.main()
+        voice_choose.assert_not_called()
+        execve.assert_called_once()
+        self.assertEqual(execve.call_args.args[2]["BENCH_AV_EPOCH"], "2")
+
     def test_diagnostic_receipt_binds_moq_source_identity(self):
         with patch.dict(os.environ, {"BENCH_MOQ_SRC": "/nix/store/moq-a", "BENCH_MOQ_REVISION": "unpinned"}):
             first = bundle.Diagnostic(self.root / "first", False, None, None, bundle.diagnostic_source_identity())
@@ -1807,20 +1834,26 @@ class Stamped(Folder):
     def test_verified_av_cache_hit_and_invalidation(self):
         with patch.object(stamped.subprocess, "run", side_effect=self.stamp) as build:
             with self.inputs() as entry:
-                self.assertEqual(entry.parent, self.root / "stamped")
-                manifest = json.loads((entry / "manifest.json").read_text())
-                self.assertEqual(len(manifest["files"]), 4)
-                for name, digest in manifest["files"].items():
-                    self.assertEqual(digest, hashlib.sha256((entry / name).read_bytes()).hexdigest())
-                    self.assertEqual((entry / name).stat().st_mode & 0o777, 0o444)
+                self.assertEqual({path.name for path in entry.iterdir()}, {"40", "60"})
+                for cached in sorted(path for path in (self.root / "stamped").iterdir()
+                                     if (path / "manifest.json").is_file()):
+                    manifest = json.loads((cached / "manifest.json").read_text())
+                    self.assertEqual(set(manifest["files"]), {"video.y4m", "audio.wav"})
+                    for name, digest in manifest["files"].items():
+                        self.assertEqual(digest, hashlib.sha256((cached / name).read_bytes()).hexdigest())
+                        self.assertEqual((cached / name).stat().st_mode & 0o777, 0o444)
+                original_60 = next(path for path in (self.root / "stamped").iterdir()
+                                   if (path / "manifest.json").is_file()
+                                   if (path / "video.y4m").read_text() == "60video.y4m")
             with self.inputs((60, 40, 60)) as hit:
-                self.assertEqual(hit, entry)
-            self.assertEqual(build.call_count, 2)
+                original_40 = (hit / "40").resolve()
+                self.assertTrue(original_40.is_dir())
+            self.assertEqual(build.call_count, 4)
             with self.inputs((40,)) as shorter:
-                self.assertNotEqual(shorter, entry)
+                self.assertEqual((shorter / "40" / "video.y4m").read_text(), "40video.y4m")
             with patch.object(stamped.stamp, "VIDEO", ("new", "pin")), self.inputs() as other:
-                self.assertNotEqual(other, entry)
-            file = entry / "60/video.y4m"
+                self.assertNotEqual((other / "40").resolve(), original_40)
+            file = original_60 / "video.y4m"
             file.chmod(0o644)
             file.write_bytes(b"x" * file.stat().st_size)
             file.chmod(0o444)
@@ -1829,8 +1862,6 @@ class Stamped(Folder):
             self.assertFalse(entry.exists())
             with self.inputs() as repaired:
                 self.assertEqual((repaired / "60/video.y4m").read_text(), "60video.y4m")
-            self.assertEqual(sum(call.args[0][0] != "sync" for call in build.call_args_list), 4)
-            self.assertEqual(sum(call.args[0][0] == "sync" for call in build.call_args_list), 4)
 
     def test_capture_tampering_evicts_all_durations(self):
         evidence = self.root / "evidence"
@@ -1838,6 +1869,12 @@ class Stamped(Folder):
         (evidence / "profile.toml").touch()
         with patch.object(stamped.subprocess, "run", self.stamp), self.inputs():
             pass
+        cached = {
+            seconds: next(path for path in (self.root / "stamped").iterdir()
+                          if (path / "manifest.json").is_file()
+                          if (path / "video.y4m").read_text() == f"{seconds}video.y4m")
+            for seconds in (40, 60)
+        }
         with self.assertRaisesRegex(ValueError, "changed the stamped reference"), self.inputs() as entry:
             def change(*args):
                 (entry / "60/audio.wav").unlink()
@@ -1845,7 +1882,17 @@ class Stamped(Folder):
 
             with patch.object(supervisor, "monitor", change):
                 supervisor.launch([sys.executable, "-c", ""], entry, evidence, 5)
-        self.assertFalse(entry.exists())
+        self.assertFalse(cached[60].exists())
+        self.assertFalse(cached[40].exists())
+
+    def test_stale_assembled_inputs_are_removed(self):
+        stamped_root = self.root / "stamped"
+        stale = stamped_root / ".assembled-stale"
+        stale.mkdir(parents=True)
+        (stale / "video.y4m").write_text("orphan")
+        with patch.object(stamped.subprocess, "run", self.stamp), self.inputs() as entry:
+            self.assertTrue(entry.is_dir())
+        self.assertFalse(stale.exists())
 
 
 class Launch(Folder):
