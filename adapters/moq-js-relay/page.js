@@ -20,18 +20,12 @@ function until(signal, accept) {
 	});
 }
 
-// Name the WebCodecs API that really ran, not a capability probe that only configured it.
-function observe(type, method) {
-	const original = type.prototype[method];
-	let observed;
-	type.prototype[method] = function (...args) {
-		observed = this.constructor.name;
-		return original.apply(this, args);
-	};
-	return () => {
-		if (!observed) throw Error(`no ${method} calls`);
-		return `WebCodecs ${observed}`;
-	};
+// Check the native WebCodecs constructors. Runtime stats and captured playout below establish
+// which codecs actually processed media.
+function webcodecs(type, name, method) {
+	if (typeof type !== "function" || typeof type.prototype?.[method] !== "function")
+		throw Error(`missing native ${name}`);
+	return `WebCodecs ${type.name || name}`;
 }
 
 let connection;
@@ -43,7 +37,7 @@ window.connect = async ({ endpoint, pin }) => {
 	offset = await media.monotonic();
 	connection = new Publish.Net.Connection({
 		url: new URL(`https://${endpoint}/`),
-		websocket: { enabled: false },
+		websocket: false,
 		webtransport: { serverCertificateHashes: [{ algorithm: "sha-256", value: Uint8Array.fromHex(pin) }] },
 	});
 	failed(connection.error);
@@ -55,7 +49,7 @@ window.connect = async ({ endpoint, pin }) => {
 const session = () => ({ transport: connection.transport.peek(), sessions });
 
 window.publish = async (ladder) => {
-	const encoder = observe(VideoEncoder, "encode");
+	const encoder = webcodecs(VideoEncoder, "VideoEncoder", "encode");
 	const input = await media.source();
 	const [picture] = input.stream.getVideoTracks();
 	const [sound] = input.stream.getAudioTracks();
@@ -109,14 +103,17 @@ window.publish = async (ladder) => {
 		window.published = () => {
 			clearInterval(timer);
 			report();
-			return { ...session(), encoder: encoder(), reports };
+			const stats = Object.fromEntries(layers.map(({ name, out }) => [name, out.stats.peek()]));
+			if (!Object.entries(stats).some(([name, entry]) => name.startsWith("video/") && entry?.frames > 0 && entry?.bytes > 0))
+				throw Error("no encoded video rung");
+			return { ...session(), encoder, reports };
 		};
 	};
 };
 
 window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
-	const decoder = observe(VideoDecoder, "decode");
-	const audioDecoder = observe(AudioDecoder, "decode");
+	const decoder = webcodecs(VideoDecoder, "VideoDecoder", "decode");
+	const audioDecoder = webcodecs(AudioDecoder, "AudioDecoder", "decode");
 	const output = await media.captureCanvas();
 	const canvas = document.createElement("canvas");
 	canvas.style.cssText = "width:1280px;height:720px";
@@ -124,12 +121,11 @@ window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
 	// `@moq/watch` supports `"auto"` or a fixed duration (no bounded auto yet: moq#13803).
 	const fixed = minLatencyMs !== null && minLatencyMs === maxLatencyMs ? minLatencyMs : null;
 	const player = new Watch.Player({
-		origin: connection.origin,
+		connection,
 		name,
 		...(fixed !== null ? { delay: Watch.Clock.Duration.millis(fixed) } : {}),
 		video: { canvas, visible: "always", backend: "2d" },
 		audio: { volume: 1 },
-		viewer: { viewers: connection.viewers },
 	});
 	for (const { out } of [player.video, player.audio, player.renderer]) failed(out.error);
 
@@ -145,7 +141,9 @@ window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
 		await wait(TAIL_MS + (fixed ?? 0));
 		unsubscribe();
 		if (player.audio.out.root.peek() !== speaker) throw Error("the player replaced its audio graph");
-		const { timestamps, presentation } = await output.stop(origin_ms, offset);
+		const { timestamps, presentation, non_silent } = await output.stop(origin_ms, offset);
+		if (presentation.decoded_frames < 1) throw Error("no decoded video frames");
+		if (!non_silent) throw Error("no decoded audio samples");
 		const { accelerated, trimmed, ...audio } = player.audio.out.stats.peek();
 		const { delay, maxDelay } = player.sync.out;
 		const latencyBudget =
@@ -163,8 +161,8 @@ window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
 			sampleRate,
 			presentation,
 			...(latencyBudget ? { latency_budget: latencyBudget } : {}),
-			decoder: decoder(),
-			audioDecoder: audioDecoder(),
+			decoder,
+			audioDecoder,
 			renditions: Object.entries(player.broadcast.out.catalog.peek().video.renditions).map(([name, config]) => ({
 				name,
 				codec: config.codec,

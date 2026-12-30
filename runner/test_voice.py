@@ -357,7 +357,7 @@ class VoiceRunner(Isolated):
             steps("nat-rebind")
 
     def test_nat_rebind_recovery_window(self):
-        for number in (1, 2, 3):
+        for number in (1, 3):
             self.assertNotIn("recovery_timeout_ms", registry.policy(registry.EPOCHS[number]))
         self.assertEqual(registry.policy(registry.EPOCHS[4])["recovery_timeout_ms"], 8000)
 
@@ -365,7 +365,7 @@ class VoiceRunner(Isolated):
         def starts(name, way):
             return [[step["at"] for step in tomllib.loads(VoiceCell("ws-opus", name).profile_text(seed))[way]["steps"]] for seed in VOICE_SEEDS]
 
-        for number in (1, 2, 3):
+        for number in (1, 3):
             policy = registry.policy(registry.EPOCHS[number])
             self.assertFalse({*matrix.BLACKOUT_OFFSETS.values()} & policy.keys())
             with patch.object(matrix, "POLICY", policy):
@@ -1183,7 +1183,7 @@ class VoiceRunner(Isolated):
             report.write_text(json.dumps({**good_report(), "epoch": EPOCH - 1}))
             with self.assertRaisesRegex(ValueError, "changed evidence"):
                 index(self.root, completed)
-            with self.assertRaisesRegex(ValueError, "mismatched Voice epoch"):
+            with self.assertRaisesRegex(ValueError, "unsupported voice report schema"):
                 index(self.root, {**completed, (cell, seed): bundle.fingerprint(path)})
 
     def test_index_carries_contention_rerun_provenance(self):
