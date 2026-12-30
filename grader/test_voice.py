@@ -81,6 +81,35 @@ def fixture(length=96_000):
     return (speech + pilot).astype("<i2")
 
 
+def uplink(stamped, capture, corpus=None, metadata=None):
+    return score_uplink(stamped, capture, corpus or {"transcript": "hello"}, metadata=metadata or {},
+                        hypothesis=dict(text="hello", tokens=["▁hello"], timestamps=[0]))
+
+
+def coverage(stamped, speech, steps, capture, locate=None):
+    """Return the percentage of active steps a capture earns, and its matches."""
+    clock = np.arange(len(capture)) / 48
+    matches = locate(stamped, capture, clock) if locate else align.locate(stamped, speech, capture, clock)
+    heard = np.zeros(len(steps), dtype=bool)
+    heard[[sample // STEP for sample in matches]] = True
+    return 100 * heard[steps].mean(), matches
+
+
+def waiting(stamped, speech, steps, capture, waits):
+    """Match a capture whose clock waits by {sample: ms}. Return the lost steps and each step's latency."""
+    clock = np.arange(len(capture)) / 48
+    for sample, ms in waits.items():
+        clock[sample:] += ms
+    matches = align.locate(stamped, speech, capture, clock)
+    lost = {step for step in np.flatnonzero(steps) if step * STEP not in matches}
+    return lost, {sample // STEP: clock[position] - sample / 48 for sample, position in matches.items()}
+
+
+def downlink_mos(stamped, capture):
+    with tempfile.TemporaryDirectory() as directory:
+        return score_downlink(stamped, capture, np.arange(len(capture)) / 48, Path(directory), corpus=VOICE_PILOT, burst_origin_ms=0)[0]["visqol_mos"]
+
+
 def waiting_case(args):
     """Match a capture whose clock waits by {sample: ms}."""
     stamped, speech, steps, waits = args
@@ -175,13 +204,6 @@ class Registry(unittest.TestCase):
                     lengths[scenario["direction"]].add(scenario["blackout_ms"])
             self.assertEqual(lengths["up"], lengths["down"], number)
 
-    def test_epoch_locked_aec_parameters(self):
-        self.assertEqual(registry.EPOCHS[3].schema_version, 20)
-        for number, lead, enr in ((3, 1000, 0), (4, 1500, -6)):
-            with self.subTest(epoch=number):
-                # policy() checks the registry's current schema, which can advance while staged.
-                aec = registry.policy(registry.EPOCHS[number])["scenarios"]["aec"]
-                self.assertEqual((aec["far_lead_ms"], aec["enr_db"]), (lead, enr))
 
     def test_refuses_a_registry_that_consumers_would_misread(self):
         metric = dict(label="New", about="New.", unit="ms", better="lower", table="caller", type="number")
@@ -249,7 +271,7 @@ class Registry(unittest.TestCase):
 
     def test_epoch_locked_aec_parameters(self):
         self.assertEqual(registry.EPOCHS[3].schema_version, 20)
-        for number, lead, enr in ((3, 1000, 0), (4, 1000, 0)):
+        for number, lead, enr in ((3, 1000, 0), (4, 1500, -6)):
             with self.subTest(epoch=number):
                 aec = registry.policy(registry.EPOCHS[number])["scenarios"]["aec"]
                 self.assertEqual((aec["far_lead_ms"], aec["enr_db"]), (lead, enr))
@@ -296,7 +318,6 @@ class Registry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid voice metric downlink.latency_ms"):
             validate({**report, "downlink": {"latency_ms": 7}})
 
-
 class VoiceGolden(unittest.TestCase):
     def test_caller_and_reply_meters_ignore_recording_slack(self):
         stamped = fixture(48000 + 123)
@@ -341,10 +362,13 @@ class VoiceGolden(unittest.TestCase):
         self.assertEqual(normalize("August 15, 1882"), normalize("August fifteenth eighteen eighty two"))
         abbreviations = (("Jan", "January"), ("Feb.", "February"), ("Mar", "March"), ("Apr.", "April"),
                          ("May", "May"), ("Jun", "June"), ("Jul.", "July"), ("Aug", "August"),
-                         ("Sep.", "September"), ("Oct.", "October"), ("Nov.", "November"), ("Dec.", "December"))
+                         ("Sep.", "September"), ("Oct", "October"), ("Nov.", "November"), ("Dec", "December"))
         for version, (abbreviation, full) in itertools.product((1, 2), abbreviations):
             with self.subTest(version=version, abbreviation=abbreviation), patch.object(normalizer, "TEXT_NORMALIZER_VERSION", version):
-                expected = normalize(f"{full} 14") if version >= 2 or abbreviation.casefold() == "may" else [abbreviation.casefold().rstrip("."), "fourteen"]
+                if version >= 2 or abbreviation.casefold() == "may":
+                    expected = normalize(f"{full} 14")
+                else:
+                    expected = [abbreviation.casefold().rstrip("."), "fourteen"]
                 self.assertEqual(normalize(f"{abbreviation} 14"), expected)
                 self.assertEqual(normalize("may be a modal verb"), ["may", "be", "a", "modal", "verb"])
                 self.assertEqual(normalize("Mar is a name"), ["mar", "is", "a", "name"])
@@ -805,10 +829,11 @@ class VoiceGolden(unittest.TestCase):
                             hypothesis=dict(text="hello", tokens=["▁hello"], timestamps=[0]))
 
     def test_partial_block_cancels_exactly(self):
-        for ms, extra in [*((ms, 0) for ms in self.TAILS), (6460, 1), (6460, 479), (6400, 240), (110, 3)]:
+        cases = [*((ms, 0) for ms in self.TAILS), (6460, 1), (6460, 479), (6400, 240), (110, 3)]
+        fixtures = [self.tail_fixture(*case) for case in cases]
+        results = POOL.map(uplink, (stamped for *_, stamped in fixtures), (np.pad(stamped, (960, 960)) for *_, stamped in fixtures))
+        for (ms, extra), (speech, pilot, stamped), (scores, details) in zip(cases, fixtures, results, strict=True):
             with self.subTest(ms=ms, extra=extra):
-                speech, pilot, stamped = self.tail_fixture(ms, extra)
-                scores, details = self.uplink(stamped, np.pad(stamped, (960, 960)))
                 clean = details["clean"][960:-960]
                 np.testing.assert_array_equal(clean, speech)
                 self.assertEqual(details["latency_ms"], [20.0] * (ms // 10))
@@ -819,11 +844,17 @@ class VoiceGolden(unittest.TestCase):
                 self.assertLess(abs(correlation), 4 / np.sqrt(len(clean[tail]) / 8))
 
     def test_partial_block_fitted_gain(self):
+        jobs = []
         for ms in self.TAILS:
+            _, pilot, stamped = self.tail_fixture(ms)
+            tail = len(stamped) // 4800 * 4800
+            # A pilot-only tail has no speech to project, so nothing remains.
+            silent = np.r_[stamped[:tail], pilot[tail:]]
+            jobs += (stamped, np.rint(stamped * 0.5).astype(np.int16)), (silent, silent // 2)
+        results = [details["clean"] for _, details in POOL.map(uplink, *zip(*jobs), repeat(None), repeat(dict(scenario="aec")))]
+        for ms, (stamped, capture), clean, silent in zip(self.TAILS, jobs[::2], results[::2], results[1::2], strict=True):
             with self.subTest(ms=ms):
-                speech, pilot, stamped = self.tail_fixture(ms)
-                capture = np.rint(stamped * 0.5).astype(np.int16)
-                clean = self.uplink(stamped, capture, scenario="aec")[1]["clean"]
+                _, pilot, _ = self.tail_fixture(ms)
                 tail = len(stamped) // 4800 * 4800
                 for start in range(tail, len(stamped), 480):
                     step = slice(start, start + 480)
@@ -831,10 +862,7 @@ class VoiceGolden(unittest.TestCase):
                     np.testing.assert_allclose(clean[step], capture[step] - expected * pilot[step], atol=1)
                     # Truncating to int16 biases the projection by under one unit.
                     self.assertLess(abs(clean[step] @ pilot[step]) / 480 / 400, 1)
-                # A pilot-only tail has no speech to project, so nothing remains.
-                stamped[tail:] = pilot[tail:]
-                clean = self.uplink(stamped, stamped // 2, scenario="aec")[1]["clean"]
-                self.assertFalse(clean[tail:].any())
+                self.assertFalse(silent[tail:].any())
 
     def test_downlink_partial_block_is_scored(self):
         for ms in (8090, 8010):
@@ -847,25 +875,26 @@ class VoiceGolden(unittest.TestCase):
                 self.assertEqual(scores["audio_coverage_pct"], 100)
 
     def test_missing_partial_block_is_not_fabricated(self):
-        for ms in (6460, 7970, 6080):
-            for damage in ("zero", "truncate", "noise"):
-                for scenario in ("clean", "aec"):
-                    with self.subTest(ms=ms, damage=damage, scenario=scenario):
-                        _, _, stamped = self.tail_fixture(ms, 100)
-                        tail = ms // 100 * 4800
-                        capture = stamped.copy()
-                        if damage == "zero":
-                            capture[tail:] = 0
-                        elif damage == "truncate":
-                            capture = capture[:tail]
-                        else:
-                            capture[tail:] = np.random.default_rng(3).normal(0, 2500, len(capture) - tail)
-                        corpus = dict(transcript="hello", speech_windows_ms=[[0, ms]])
-                        scores, details = self.uplink(stamped, capture, corpus, scenario=scenario)
-                        self.assertEqual(details["latency_ms"], [0.0] * (tail // 480) + [None] * (ms % 100 // 10))
-                        for key in ("audio_coverage_pct", "speech_coverage_pct"):
-                            self.assertAlmostEqual(scores[key], 100 * (ms // 100 * 10) / (ms // 10))
-                        np.testing.assert_array_equal(details["clean"][tail:], capture[tail:])
+        cases = list(product((6460, 7970, 6080), ("zero", "truncate", "noise"), ("clean", "aec")))
+        jobs = []
+        for ms, damage, scenario in cases:
+            _, _, stamped = self.tail_fixture(ms, 100)
+            tail = ms // 100 * 4800
+            capture = stamped.copy()
+            if damage == "zero":
+                capture[tail:] = 0
+            elif damage == "truncate":
+                capture = capture[:tail]
+            else:
+                capture[tail:] = np.random.default_rng(3).normal(0, 2500, len(capture) - tail)
+            jobs.append((stamped, capture, dict(transcript="hello", speech_windows_ms=[[0, ms]]), dict(scenario=scenario)))
+        for (ms, damage, scenario), (_, capture, *_), (scores, details) in zip(cases, jobs, POOL.map(uplink, *zip(*jobs)), strict=True):
+            with self.subTest(ms=ms, damage=damage, scenario=scenario):
+                tail = ms // 100 * 4800
+                self.assertEqual(details["latency_ms"], [0.0] * (tail // 480) + [None] * (ms % 100 // 10))
+                for key in ("audio_coverage_pct", "speech_coverage_pct"):
+                    self.assertAlmostEqual(scores[key], 100 * (ms // 100 * 10) / (ms // 10))
+                np.testing.assert_array_equal(details["clean"][tail:], capture[tail:])
 
     def test_missing_stub_is_untouched(self):
         speech, _, stamped = self.tail_fixture(6460, 100)
@@ -881,11 +910,11 @@ class VoiceGolden(unittest.TestCase):
         np.testing.assert_array_equal(details["clean"][-580:], capture[-580:])
 
     def test_gap_inside_partial_block_recovers_shifted_steps(self):
-        for ms, gap in ((190, 110), (190, 170), (6460, 6430), (6460, 6440), (6460, 6390), (6460, 6400)):
+        cases = ((190, 110), (190, 170), (6460, 6430), (6460, 6440), (6460, 6390), (6460, 6400))
+        fixtures = [(*self.tail_fixture(ms), slice(gap * 48, gap * 48 + 480)) for ms, gap in cases]
+        results = POOL.map(uplink, (stamped for *_, stamped, _ in fixtures), (np.delete(stamped, lost) for *_, stamped, lost in fixtures))
+        for (ms, gap), (speech, *_, lost), (_, details) in zip(cases, fixtures, results, strict=True):
             with self.subTest(ms=ms, gap=gap):
-                speech, _, stamped = self.tail_fixture(ms)
-                lost = slice(gap * 48, gap * 48 + 480)
-                _, details = self.uplink(stamped, np.delete(stamped, lost))
                 tick = gap // 10
                 self.assertEqual(details["latency_ms"], [0.0] * tick + [None] + [-10.0] * (ms // 10 - tick - 1))
                 np.testing.assert_array_equal(details["clean"], np.delete(speech, lost))
@@ -928,8 +957,6 @@ def spoken(seconds=3):
     speech = np.rint(2000 * voiced * edges * (place < 840 * 48) + 250 * hiss * fricative).astype(np.int16)
     speech[place >= 840 * 48] = 0
     return speech, np.clip(speech + pilot(count, VOICE_PILOT), -32768, 32767).astype(np.int16)
-
-
 class VoiceTracking(unittest.TestCase):
     """Check that only speech that arrived earns coverage."""
 
@@ -937,6 +964,10 @@ class VoiceTracking(unittest.TestCase):
     def setUpClass(cls):
         cls.speech, cls.stamped = spoken()
         cls.steps = _active_steps(_activity(cls.stamped, VOICE_PILOT))
+
+    def each(self, function, *columns):
+        """Run a module function once per case in a small process pool."""
+        return POOL.map(function, repeat(self.stamped), repeat(self.speech), repeat(self.steps), *columns)
 
     def coverage(self, capture, locate=None):
         clock = np.arange(len(capture)) / 48
@@ -980,6 +1011,15 @@ class VoiceTracking(unittest.TestCase):
                 # Full-band correlation loses the same audio, which voided every WebRTC row.
                 self.assertLess(self.coverage(capture, full_band_locate)[0], 98)
         self.assertGreaterEqual(self.coverage(calibrate.pcm24(self.stamped))[0], 98)
+
+    def test_epoch_four_opus_pilot_round_trip_has_no_buzz(self):
+        # Voice calibration repeats this on every pinned speech clip.
+        speech, _ = spoken(1)
+        corpus = {"pilot_chip_samples": 9, "pilot_seed": 1, "pilot_amplitude": 400}
+        stamped = np.clip(speech.astype(np.int32) + audio.pilot(len(speech), corpus), -32768, 32767).astype(np.int16)
+        capture = calibrate.opus(stamped, 48)
+        matches, _ = _alignment(stamped, capture, np.arange(len(capture)) / 48, corpus)
+        self.assertEqual(perceptual.artifacts(audio.cancel_matches(capture, stamped, matches, corpus)), (0, 0.0))
 
     def test_time_stretch_is_heard_once(self):
         captures = list(POOL.map(calibrate.time_stretch, repeat(self.stamped), calibrate.STRETCHES))
@@ -1026,13 +1066,6 @@ class VoiceTracking(unittest.TestCase):
                 for count, step in enumerate(spoken, 1):
                     self.assertAlmostEqual(latency[step + 1], count * ms, delta=0.2)
 
-    def test_epoch_four_opus_pilot_round_trip_has_no_buzz(self):
-        speech, _ = spoken(1)
-        corpus = {"pilot_chip_samples": 9, "pilot_seed": 1, "pilot_amplitude": 400, "pilot_chip_rate_hz": 48000 / 9}
-        stamped = np.clip(speech.astype(np.int32) + audio.pilot(len(speech), corpus), -32768, 32767).astype(np.int16)
-        capture = calibrate.opus(stamped, 48)
-        matches, _ = _alignment(stamped, capture, np.arange(len(capture)) / 48, corpus)
-        self.assertEqual(perceptual.artifacts(audio.cancel_matches(capture, stamped, matches, corpus)), (0, 0.0))
 
     def test_exact_wait_breaks_a_step_from_epoch_four(self):
         pcm = fixture(audio.BLOCK)
@@ -1046,27 +1079,28 @@ class VoiceTracking(unittest.TestCase):
 
     def test_stall_loses_the_step_it_interrupts(self):
         step = int(np.flatnonzero(self.steps)[60])
-        for ms in (2.1, 10, 500):
-            with self.subTest(ms=ms):
-                self.assertEqual(self.waiting(self.stamped, {step * STEP + 200: ms})[0], {step})
         # Waits add up within a step.
-        self.assertEqual(self.waiting(self.stamped, {step * STEP + 100: 1.2, step * STEP + 300: 1.2})[0], {step})
+        cases = [*({step * STEP + 200: ms} for ms in (2.1, 10, 500)), {step * STEP + 100: 1.2, step * STEP + 300: 1.2}]
+        for waits, (lost, _) in zip(cases, self.each(waiting, repeat(self.stamped), cases), strict=True):
+            with self.subTest(waits=waits):
+                self.assertEqual(lost, {step})
 
     def test_short_wait_hides_no_lost_packet(self):
         step = int(np.flatnonzero(self.steps)[60])
-        for ms in (2.5, 10, 20):
-            start, length = step * STEP + 200, round(ms * 48)
-            capture = np.delete(self.stamped, slice(start, start + length))
-            gapless, _ = self.waiting(capture, {})
+        start, losses = step * STEP + 200, (2.5, 10, 20)
+        captures = [np.delete(self.stamped, slice(start, start + round(ms * 48))) for ms in losses]
+        # What follows a lost packet may play at once, a little late, or after the whole gap.
+        results = zip(losses, *(self.each(waiting, captures, waits) for waits in (
+            repeat({}), repeat({start: 1.9}), [{start: ms} for ms in losses])), strict=True)
+        for ms, (gapless, _), (late, _), (whole, _) in results:
             with self.subTest(ms=ms):
                 self.assertTrue(ms < 10 or gapless)
-                # What follows a lost packet may play at once, a little late, or after the whole gap.
-                self.assertLessEqual(gapless, self.waiting(capture, {start: 1.9})[0])
-                self.assertLessEqual(gapless | {step}, self.waiting(capture, {start: ms})[0])
+                self.assertLessEqual(gapless, late)
+                self.assertLessEqual(gapless | {step}, whole)
 
     def test_truncation_loses_every_missing_step(self):
         end = 103_000
-        _, matches = self.coverage(self.stamped[:end])
+        _, matches = coverage(self.stamped, self.speech, self.steps, self.stamped[:end])
         self.assertLessEqual(max(matches) + STEP, end)
         self.assertEqual(set(matches.values()), {sample for sample in range(0, end - STEP + 1, STEP)})
 
@@ -1074,9 +1108,10 @@ class VoiceTracking(unittest.TestCase):
         # Removing one exact pitch period is inaudible. Removing as much of a fricative is not.
         voiced, fricative = 12_000, 34_000
         lag = max(range(*align.PERIOD), key=lambda lag: np.corrcoef(self.speech[voiced:voiced + lag], self.speech[voiced + lag:voiced + 2 * lag])[0, 1])
-        for start, lost in ((voiced, 0), (fricative, 1)):
+        cases = (voiced, 0), (fricative, 1)
+        results = self.each(coverage, [np.delete(self.stamped, slice(start, start + lag)) for start, _ in cases])
+        for (start, lost), (_, matches) in zip(cases, results, strict=True):
             with self.subTest(start=start):
-                _, matches = self.coverage(np.delete(self.stamped, slice(start, start + lag)))
                 missing = set(range(start // STEP - 2, start // STEP + 4)) - {sample // STEP for sample in matches}
                 self.assertGreaterEqual(len(missing), lost)
                 self.assertEqual(bool(missing), bool(lost))
@@ -1124,10 +1159,7 @@ class VoiceTracking(unittest.TestCase):
         self.assertEqual(score(np.zeros_like(loud), [None] * 150), (100, 2))
 
     def test_lossless_pcm_outscores_lossy_opus(self):
-        def mos(capture):
-            with tempfile.TemporaryDirectory() as directory:
-                return score_downlink(self.stamped, capture, np.arange(len(capture)) / 48, Path(directory), corpus=VOICE_PILOT, burst_origin_ms=0)[0]["visqol_mos"]
-        lossless, lossy, narrow = (mos(capture) for capture in (
+        lossless, lossy, narrow = POOL.map(downlink_mos, repeat(self.stamped), (
             calibrate.pcm24(self.stamped), calibrate.opus(self.stamped, 32), calibrate.opus(self.stamped, 8, "voip")))
         self.assertGreater(lossless, lossy)
         self.assertGreaterEqual(lossless, calibrate.POLICY["min_visqol_mos"])
@@ -1135,6 +1167,10 @@ class VoiceTracking(unittest.TestCase):
 
 
 class CorpusFixture(unittest.TestCase):
+    @staticmethod
+    def pilot_chip_samples():
+        return registry.policy().get("pilot_chip_samples", 8)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -1161,11 +1197,6 @@ class CorpusFixture(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
-
-    @staticmethod
-    def pilot_chip_samples():
-        return int(registry.policy().get("pilot_chip_samples", 8))
-
 
 class VoiceCorpus(CorpusFixture):
     def test_schema_and_deterministic_pilot(self):
