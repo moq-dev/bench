@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from grader import audio, stamp, y4m
+from grader.voice import registry
 from .supervisor import ChangedInputs
 
 
@@ -96,6 +97,7 @@ def av_inputs(cache, program, durations):
 
 
 def voice_inputs(cache):
-    key = _key((stamp.VOICE_MANIFEST, stamp.VOICE_ASSETS, stamp.VOICE_ROLES), ())
+    key = _key((stamp.VOICE_MANIFEST, stamp.VOICE_ASSETS, stamp.VOICE_ROLES,
+                registry.policy().get("pilot_chip_samples", 8)), ())
     names = ["corpus.json", *(name for _, name in stamp.VOICE_ROLES.values())]
     return _cached(cache, key, names, lambda path: stamp.stamp_voice_from_cache(cache, path))
