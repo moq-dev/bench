@@ -23,7 +23,7 @@ REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.j
             *EVIDENCE)
 METRICS = registry.metrics(SCHEMA_VERSION)
 # duration_ms from the corpus manifest pinned by grader.stamp.VOICE_MANIFEST.
-# Echo and barge-in extend the caller timeline beyond this scoring interval.
+# Echo extends the caller timeline beyond this scoring interval.
 CALLER_TICKS = {"caller-turn-01": 6460}[POLICY["uplink_asset_id"]] // 10
 
 
@@ -87,7 +87,7 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
 
 def verify_timeline(path, section, *, kind, caller):
     """Require one valid row per 10 ms tick and account for every audio match."""
-    padded = caller and kind in ("aec", "barge-in")
+    padded = caller and kind == "aec"
     untimed = not caller and kind == "aec"
     rows, matched = [], 0
     with path.open() as stream:

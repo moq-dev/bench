@@ -70,17 +70,18 @@ struct Link {
 
 impl Link {
     fn read(connection: &moq_tokio::Connection) -> anyhow::Result<Self> {
-        Ok(Self {
-            local: connection
-                .observed_address()
-                .context("the peer never reported our address")?,
-            transport: connection
-                .transport()
-                .context("no transport")?
-                .as_str()
-                .to_owned(),
-            version: connection.version().map(|version| version.to_string()),
-        })
+        let observation = connection.monitor().state();
+        let local = observation
+            .observed_address
+            .context("the peer never reported our address")?;
+        let (transport, version) = match observation.phase {
+            moq_tokio::connection::Phase::Connected { transport, version, .. }
+            | moq_tokio::connection::Phase::Migrating { transport, version, .. } => {
+                (transport.as_str().to_owned(), Some(version.to_string()))
+            }
+            _ => anyhow::bail!("connection is not serving"),
+        };
+        Ok(Self { local, transport, version })
     }
 }
 
@@ -105,14 +106,14 @@ async fn connected(
             &incoming,
         )
         .await?;
-        eprintln!("connected from {:?}", connection.observed_address());
+        eprintln!("connected from {:?}", connection.monitor().observed_address());
         // The replaced connection is dropped only now, so the broadcasts never go offline between.
         current.send_replace(Some(connection.clone()));
         if args.epoch >= OUTAGE_EPOCH {
-            let status = connection.monitor();
-            let mut seen = status.state();
-            while seen.observed_address.is_none() {
-                seen = status.state_changed(seen.revision).await?;
+            let monitor = connection.monitor();
+            let mut watch = monitor.watch();
+            while watch.current().observed_address.is_none() {
+                watch.changed().await?;
             }
             let _ = link.set(Link::read(&connection)?);
             // Hold the client. The connection redials on its own.

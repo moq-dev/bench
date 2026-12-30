@@ -37,7 +37,7 @@ window.connect = async ({ endpoint, pin }) => {
 	offset = await media.monotonic();
 	connection = new Publish.Net.Connection({
 		url: new URL(`https://${endpoint}/`),
-		websocket: { enabled: false },
+		websocket: false,
 		webtransport: { serverCertificateHashes: [{ algorithm: "sha-256", value: Uint8Array.fromHex(pin) }] },
 	});
 	failed(connection.error);
@@ -121,12 +121,11 @@ window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
 	// `@moq/watch` supports `"auto"` or a fixed duration (no bounded auto yet: moq#13803).
 	const fixed = minLatencyMs !== null && minLatencyMs === maxLatencyMs ? minLatencyMs : null;
 	const player = new Watch.Player({
-		origin: connection.origin,
+		connection,
 		name,
 		...(fixed !== null ? { delay: Watch.Clock.Duration.millis(fixed) } : {}),
 		video: { canvas, visible: "always", backend: "2d" },
 		audio: { volume: 1 },
-		viewer: { viewers: connection.viewers },
 	});
 	for (const { out } of [player.video, player.audio, player.renderer]) failed(out.error);
 

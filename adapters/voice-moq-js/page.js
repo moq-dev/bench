@@ -60,7 +60,7 @@ async function converse(options, watch) {
 	const dialed = performance.now();
 	const connection = new Publish.Net.Connection({
 		url: new URL(options.url),
-		websocket: { enabled: false },
+		websocket: false,
 		webtransport: {
 			serverCertificateHashes: [{ algorithm: "sha-256", value: Uint8Array.fromHex(options.pin) }],
 		},
@@ -122,11 +122,10 @@ async function converse(options, watch) {
 
 	// Speaker.
 	const player = new Watch.Player({
-		origin: connection.origin,
+		connection,
 		name: Publish.Net.Path.from("agent.hang"),
 		lookahead: Duration.millis(options.lookahead_ms),
 		audio: { volume: 1 },
-		viewer: { viewers: connection.viewers },
 	});
 	watch(encoder.out.error);
 	watch(player.audio.out.error);

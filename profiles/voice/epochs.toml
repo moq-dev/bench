@@ -12,13 +12,6 @@ first_schema = 1
 schema_version = 19
 policy = "profiles/voice-epoch-1/policy.toml"
 
-[epochs.2]
-first_schema = 19
-schema_version = 19
-policy = "profiles/voice-epoch-2/policy.toml"
-# Both of its runs were cancelled, so no report has it and its folder is not locked.
-published = false
-
 [epochs.3]
 first_schema = 20
 schema_version = 20
