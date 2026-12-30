@@ -6,11 +6,11 @@ import hashlib
 import json
 import os
 import ssl
+import time
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -25,6 +25,16 @@ from adapters.control import await_file, publish, record_event  # noqa: E402
 from grader.audio import read_wav, write_wav  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
 from adapters.moq_relay import Relay  # noqa: E402
+
+
+def record_event(path, name, stamp):
+    # Keep browser event timestamps on the caller's host clock even when the
+    # browser reports an event slightly in the future.
+    delay = stamp["monotonic_ms"] - time.monotonic() * 1000
+    if delay > 0:
+        time.sleep(delay / 1000)
+    with Path(path).open("a") as events:
+        print(json.dumps({"event": name, "monotonic_ms": stamp["monotonic_ms"]}), file=events, flush=True)
 
 HERE = Path(__file__).resolve().parent
 BUNDLE = ROOT / ".tmp/voice-moq-js"
