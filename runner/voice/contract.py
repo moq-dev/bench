@@ -12,9 +12,10 @@ from pathlib import Path
 
 from grader.audio import read_wav
 from grader.voice.recovery import graded_outages
-from .. import netns
+from .. import netns, flows, cross_traffic, wire
 from ..common import MOQ_REV
-from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
+from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch
+from ..wire import verify_server
 from ..common import PIN
 from ..netns import verify_backend
 from .matrix import AEC_KEYS, VOICE_EPOCH, VOICE_ROWS, VoiceRow, scenario_policy
@@ -139,7 +140,7 @@ def _signaling(data, media, p2p, rebind_at_ms):
 
 def media_paths(backend, row, policy):
     rebind = policy["kind"] == "nat-rebind"
-    paths = netns.media_flows(backend.get("flows"), row.transport, "veth-c", rebind=rebind,
+    paths = flows.media_flows(backend.get("flows"), row.transport, "veth-c", rebind=rebind,
                               restart=rebind and row.topology == "p2p")
     if row.transport != "webtransport":
         return paths
@@ -147,7 +148,7 @@ def media_paths(backend, row, policy):
     by_ip = {}
     for path in paths:
         by_ip.setdefault(path["local"].split(":")[0], []).append(path)
-    return [netns.primary_flow(group, policy["direction"]) for group in by_ip.values()]
+    return [flows.primary_flow(group, policy["direction"]) for group in by_ip.values()]
 
 
 def check_tcp(data, pairs):
@@ -164,18 +165,18 @@ def check_tcp(data, pairs):
             continue
         if not isinstance(observed, dict) or any(observed.get(k) != v for k, v in expected.items()):
             raise mismatch(f"{role}.tcp", expected, observed, "WebSocket tuple disagrees with kernel")
-    netns.check_pair(data["hop"], last)
+    flows.check_pair(data["hop"], last)
 
 
 def verify_flows(manifest, backend, row, policy):
     """Bind the merged stack observations to the same kernel receipts on every read."""
     rebind = policy["kind"] == "nat-rebind"
     paths = media_paths(backend, row, policy)
-    pairs = [netns.flow_pair(flow) for flow in paths]
+    pairs = [flows.flow_pair(flow) for flow in paths]
     peers = [pair["local"] for pair in pairs]
     data = manifest.raw
     history = data["agent"]["peer_history"]
-    if (pairs[0]["remote"] != backend["endpoint"] or netns.flow_pair(manifest.hop) not in pairs or
+    if (pairs[0]["remote"] != backend["endpoint"] or flows.flow_pair(manifest.hop) not in pairs or
             history[0] != peers[0] or any(peer not in peers for peer in history)):
         raise mismatch("hop/peer_history", pairs, (manifest.hop, history), "stack and kernel disagree")
     if row.transport == "webtransport" and history != peers:
@@ -510,10 +511,10 @@ def merge_roles(work: Path, backend: dict, *, nonrecovery: bool = False) -> dict
         raise mismatch("agent.local", target, agent.get("local", "missing"), "agent did not use the negotiated socket")
     if caller["transport"] == "webtransport":
         paths = media_paths(backend, VOICE_ROWS[caller["adapter"]], scenario_policy(backend["profile"]))
-        pair = netns.flow_pair(paths[0])
-        netns.check_pair(caller.get("hop"), pair)
+        pair = flows.flow_pair(paths[0])
+        flows.check_pair(caller.get("hop"), pair)
         caller.update(hop=pair, media_interface=paths[0]["interface"],
-                      hop_history=[dict(netns.flow_pair(path), interface=path["interface"]) for path in paths])
+                      hop_history=[dict(flows.flow_pair(path), interface=path["interface"]) for path in paths])
         agent["peer_history"] = [path["local"] for path in paths]
     caller["encoded_bytes"] = encoded
     caller["versions"] = {f"{role}.{name}": pin for role, data in (("caller", caller), ("agent", agent))

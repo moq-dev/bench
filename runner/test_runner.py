@@ -24,7 +24,7 @@ import numpy as np
 
 from grader.perceptual import DNSMOS_MODEL
 from grader.audio import write_wav
-from . import bundle, host, netns, presentation, quick, stamped, supervisor, transport
+from . import bundle, flows, host, netns, presentation, quick, stamped, supervisor, transport, wire
 from grader.report import EPOCH, SCHEMA_VERSION
 from .matrix import Cell, GROUPS, POLICY, ROWS, SCENARIOS, SEEDS, matrix, scenario_budget
 from .testing import Folder, host_log, in_netns, on_linux, receipts
@@ -1704,10 +1704,10 @@ class FlowEvidence(unittest.TestCase):
     def test_browser_upload_is_excluded_before_queueing(self):
         in_netns("-c", """
 import socket, struct
-from runner import netns, transport
-netns.PhaseSupervisor(transport.LINKS)
+from runner import netns, flows, wire, transport
+wire.PhaseSupervisor(transport.LINKS)
 with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as tap:
-    netns.exclude_page_socket(tap, 8000)
+    flows.exclude_page_socket(tap, 8000)
     def post(port):
         with socket.socket() as server, socket.socket() as client:
             server.bind(("127.0.0.1", port))
@@ -1726,11 +1726,11 @@ with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as tap:
     def test_tcp_requires_the_same_established_tuple_in_both_namespaces(self):
         flow = dict(PAIR, interface="veth-c", protocol="tcp", up=20, down=10, established=True)
         for name in ("websocket", "websocket-tcp", "hls-tcp", "ll-hls-tcp"):
-            self.assertEqual(netns.media_flows([flow], name, "veth-c"), [flow])
+            self.assertEqual(flows.media_flows([flow], name, "veth-c"), [flow])
         for bad in (dict(protocol="udp"), dict(interface="lo"), dict(local="10.231.0.3:1"),
                     dict(remote="127.0.0.1:1"), dict(up=0), dict(down=True), dict(established=1)):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                netns.media_flows([flow | bad], "websocket", "veth-c")
+                flows.media_flows([flow | bad], "websocket", "veth-c")
 
     def test_tcp_playback_hop_requires_runner_tuple_and_ports(self):
         row = replace(ROWS["moq-js-relay"], transport="hls-tcp", topology="playback-relay")
@@ -1746,8 +1746,8 @@ with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as tap:
         """No connect(), adapter or socket table. Even an extra local send must invalidate the capture."""
         rows = json.loads(in_netns("-c", """
 import json, os, socket
-from runner import netns, transport
-supervisor = netns.PhaseSupervisor(transport.LINKS)
+from runner import netns, flows, wire, transport
+supervisor = wire.PhaseSupervisor(transport.LINKS)
 observer = supervisor.observer("quic")
 def udp(ip):
     sock = socket.socket(type=socket.SOCK_DGRAM)
@@ -1784,10 +1784,10 @@ for transport, target in (("quic", loopback), ("websocket", peer)):
         rows.append(str(error))
 print(json.dumps(rows))
 """))
-        flows, sockets, bypass, fallback = rows
-        self.assertEqual(netns.flow_pair(flows[0]), dict(zip(("local", "remote"), ("%s:%d" % tuple(s) for s in sockets))))
-        self.assertEqual(netns.media_flows(flows, "quic", "veth-a"), flows)
-        self.assertEqual(flows[0]["up"], 14 + 20 + 8 + len(b"hello"))
+        observed_flows, sockets, bypass, fallback = rows
+        self.assertEqual(flows.flow_pair(observed_flows[0]), dict(zip(("local", "remote"), ("%s:%d" % tuple(s) for s in sockets))))
+        self.assertEqual(flows.media_flows(observed_flows, "quic", "veth-a"), observed_flows)
+        self.assertEqual(observed_flows[0]["up"], 14 + 20 + 8 + len(b"hello"))
         self.assertIn("off-veth udp on lo", bypass)
         self.assertIn("unexpected media protocol", fallback)
 
@@ -1815,10 +1815,10 @@ class Phases(unittest.TestCase):
             self.attempts.append((phase, due, clock))
             return len(self.attempts) > 1  # First edge waits for live traffic.
 
-        with (patch.object(netns, "check_support"), patch.object(netns, "setup"),
-              patch.object(netns, "process", side_effect=[nullcontext(peer), nullcontext(local)]),
-              patch.object(netns, "now", lambda: clock), patch.object(netns.time, "sleep", advance)):
-            capture = netns.PhaseSupervisor(transport.LINKS)
+        with (patch.object(wire, "check_support"), patch.object(wire, "setup"),
+              patch.object(wire, "process", side_effect=[nullcontext(peer), nullcontext(local)]),
+              patch.object(wire, "now", lambda: clock), patch.object(wire.time, "sleep", advance)):
+            capture = wire.PhaseSupervisor(transport.LINKS)
             with capture.peer(["peer"]) as remote:
                 return capture.run(remote, ["local"], caller_budget_ms=budget,
                                    read_anchor=lambda start: start + 15 if clock >= 20 else None,
@@ -1838,9 +1838,9 @@ class Phases(unittest.TestCase):
             with self.assertRaisesRegex(TimeoutError, "outlived"):
                 self.simulate(*exits)
         with self.assertRaisesRegex(TimeoutError, "did not drain"):
-            self.simulate(math.inf, 60, budget=2 * netns.BIND_MS)
+            self.simulate(math.inf, 60, budget=2 * wire.BIND_MS)
         with self.assertRaisesRegex(TimeoutError, "profile deadline"):
-            self.simulate(10, math.inf, budget=2 * netns.BIND_MS)
+            self.simulate(10, math.inf, budget=2 * wire.BIND_MS)
 
 
 class Commands(unittest.TestCase):
@@ -2230,7 +2230,7 @@ class Netns(unittest.TestCase):
         # A fixed burst avoids depending on delivery of a final control datagram over a lossy link.
         script = """
 import json, socket, tomllib
-from runner import netns, transport
+from runner import netns, flows, wire, transport
 from runner.matrix import Cell, POLICY
 netns.setup("peer", "veth-a", "veth-b")
 cell = Cell("webrtc-chrome-p2p", GROUP, SCENARIO, "sender")
@@ -2291,7 +2291,7 @@ print(json.dumps([transport.scored(cell, report), last["down"]["qdiscs"][1]["opt
 import socket, subprocess
 from pathlib import Path
 from unittest.mock import patch
-from runner import netns, transport
+from runner import netns, flows, wire, transport
 netns.setup("peer", "veth-a", "veth-b")
 for link in transport.LINKS.values():
     netns.impair(link, {}, 1)
@@ -2341,12 +2341,12 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
                 yield []
 
             observer = Mock(environment={}, evidence=lambda: [], observe=nullcontext)
-            with (patch.object(netns.PhaseSupervisor, "observer", return_value=observer),
+            with (patch.object(wire.PhaseSupervisor, "observer", return_value=observer),
                   patch.object(transport, "LINKS", links), patch.object(transport, "now", return_value=0) as now,
-                  patch.object(netns, "now", now),
-                  patch.object(transport, "read_origin", return_value=0), patch.object(netns, "watch", watch),
-                  patch.object(netns, "check_support"), patch.object(netns, "setup"), patch.object(netns, "impair"),
-                  patch.object(netns, "process", side_effect=[nullcontext(Mock(pid=2)), nullcontext(Mock(pid=3))])):
+                  patch.object(wire, "now", now),
+                  patch.object(transport, "read_origin", return_value=0), patch.object(wire, "watch", watch),
+                  patch.object(wire, "check_support"), patch.object(wire, "setup"), patch.object(netns, "impair"),
+                  patch.object(wire, "process", side_effect=[nullcontext(Mock(pid=2)), nullcontext(Mock(pid=3))])):
                 transport.supervise("fixture", "sender", 0, 1, work, work, work, work / "evidence",
                                     profile, {"impaired": {}, "peer": {}}, SENDER.adapter)
             report = json.loads((work / "evidence/impairment.json").read_text())

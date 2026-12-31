@@ -21,7 +21,7 @@ Decided 2026-12-29 (maintainer, `/quest-plan`):
 - ✅ Add 2 competing-TCP Voice scenarios (`caller-bloat` + `tts-bloat`:
   1 Mbps / 1.5 s FIFO queue + competing TCP Cubic, matching `blackout-1500` /
   `tts-blackout-1500-mid` across Voice's 100 ms / 1 s / 5 s caps; 28 cells,
-  ~25 min on 8 cores) using the shared `runner/netns.py` cross-traffic engine
+  ~25 min on 8 cores) using the shared `runner/cross_traffic.py` cross-traffic engine
   (rejected: add both 500 ms and 1.5 s queue depths for 56 cells; single-flow
   narrowband self-bloat).
 
@@ -42,7 +42,7 @@ Implementation steps:
     - Competing TCP Cubic upload (`10.231.0.1 -> 10.231.0.2:19231`) starts
       **during call setup (pre-filled before launching the caller)** using the
       deterministic pre-fill lead-in and `flows` count empirically calibrated
-      on Linux Cubic + HyStart with the shared `runner/netns.py` cross-traffic
+      on Linux Cubic + HyStart with the shared `runner/cross_traffic.py` cross-traffic
       helpers,
       holds the 1.5 s FIFO queue bloated through the utterance, and stops after
       `utterance + 5.5s` (plus Voice's deterministic per-seed offsets
@@ -51,7 +51,7 @@ Implementation steps:
       and `start_backlog_bytes >= min_start_backlog_ratio * queue_bytes` at the
       `utterance` anchor (choosing `flows` or `min_start_backlog_ratio` — e.g.
       `>= 0.6` — below the empirically measured post-loss Cubic sawtooth trough
-      from the shared `runner/netns.py` cross-traffic helpers) in
+      from the shared `runner/cross_traffic.py` cross-traffic helpers) in
       `impairment.report.json`
       so every published seed proves the ~1.5 s bloat was present across the
       utterance without voiding on a normal Cubic window reduction.
@@ -68,7 +68,7 @@ Implementation steps:
     - Competing TCP Cubic download (`10.231.0.2 -> 10.231.0.1:19231`) starts
       **well before the agent's reply** (at call setup or at `utterance` start
       with the empirically calibrated pre-fill lead-in and `flows` count from
-      the shared `runner/netns.py` cross-traffic helpers,
+      the shared `runner/cross_traffic.py` cross-traffic helpers,
       plus deterministic per-seed stop offsets `[-150, 0, 100]` ms after the
       reply window) and enforces `peak_backlog_bytes >= 0.8 * queue_bytes` plus
       `start_backlog_bytes >= min_start_backlog_ratio * queue_bytes` at
@@ -82,7 +82,7 @@ Implementation steps:
   - Extend `runner/voice/{matrix,network,impairment,run}.py` so `uplink-bloat`
     and `downlink-bloat` scenarios install byte-bounded `tbf` queues via
     `netns.impair()` and schedule competing TCP Cubic cross-traffic via the
-    shared `runner/netns.py` cross-traffic helpers,
+    shared `runner/cross_traffic.py` cross-traffic helpers,
     requiring zero adapter changes.
   - Compute Voice `>= 50%` directional byte floors strictly from media-only
     `clsact` port-filtered counters (excluding TCP port `19231`), and verify

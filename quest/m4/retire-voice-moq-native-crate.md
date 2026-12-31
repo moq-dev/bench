@@ -51,7 +51,7 @@ Implementation steps:
 - Because stock `moq` CLI omits peer remote IPs from `--metrics` and
   has no `/sessions` endpoint on direct `--listen` mode, direct-row `nat-rebind`
   source-IP transition verification (`10.231.0.1 -> 10.231.0.3`) relies on
-  the veth flow observer in `runner/netns.py` rather than `adapters/voice-moq-native/src/agent.rs`'s
+  the veth flow observer in `runner/flows.py` rather than `adapters/voice-moq-native/src/agent.rs`'s
   `remote_addr_handle()` `peer_history` polling.
 - Delete `adapters/voice-moq-native/{Cargo.toml,Cargo.lock,build,src/}`,
   migrate its live test onto `adapters/voice_live.py`, and remove its `cargo

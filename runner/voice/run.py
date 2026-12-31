@@ -19,7 +19,8 @@ from ..batch import measure
 from ..build import build
 from ..common import ROOT, Diagnostic, diagnostic_flags, diagnostic_source_identity, selected_seeds, selectors, staged
 from ..host import exclusive, sample, wait_for_quiet
-from ..netns import UNSHARE, check_support, checked, mismatch
+from ..netns import UNSHARE, check_support, mismatch
+from ..wire import checked
 from ..stamped import voice_inputs
 from ..supervisor import clean_env, ctimes, launch
 from .bundle import index, verify_call, verify_seed

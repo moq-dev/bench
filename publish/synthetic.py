@@ -17,7 +17,7 @@ from grader.perceptual import DNSMOS_MODEL
 from grader.report import EPOCH, SCHEMA_VERSION
 from grader.video import freeze
 from runner.bundle import fingerprint, index
-from runner import netns, presentation
+from runner import netns, flows, cross_traffic, wire, presentation
 from runner.matrix import MOQ_REV, POLICY, ROWS, SEEDS, Cell, matrix
 from runner.netns import IMPAIRED_IP, PEER_IP
 from runner.transport import WIRE_MS, merge, transitions, verify, wire_sample
@@ -142,8 +142,8 @@ def impairment(cell: Cell, seed: int, observed: dict, wire: Path) -> dict:
     scheduled = 5000 + 1000 * POLICY["warmup_s"]
     capacity = profile.get(cell.direction, {}).get("rate", {}).get("bits_per_second", 4_000_000)
     per_ms = (0.5 + 0.5 * draw(cell, seed, "link").random()) * min(capacity, 4_000_000) / 8000
-    cross = netns.cross_traffic_spec(profile.get(cell.direction, {}))
-    queue_bytes = netns.cross_traffic_queue_bytes(profile[cell.direction]) if cross is not None else 0
+    cross = cross_traffic.cross_traffic_spec(profile.get(cell.direction, {}))
+    queue_bytes = cross_traffic.cross_traffic_queue_bytes(profile[cell.direction]) if cross is not None else 0
 
     def reading(ms):
         def side(direction):
@@ -171,13 +171,13 @@ def impairment(cell: Cell, seed: int, observed: dict, wire: Path) -> dict:
     value = dict(backend="linux-netem", profile=profile["name"], seed=seed, warmup_s=POLICY["warmup_s"], origin_ms=5000,
                  pids=dict(impaired=2, peer=3),
                  flows=[dict(observed.get("ice_pair") or observed["hop"], interface="veth-a",
-                             protocol=netns.protocol(observed["transport"]), up=crossed["bytes"], down=crossed["bytes"],
-                             **({"established": True} if netns.protocol(observed["transport"]) == "tcp" else {}))],
+                             protocol=flows.protocol(observed["transport"]), up=crossed["bytes"], down=crossed["bytes"],
+                             **({"established": True} if flows.protocol(observed["transport"]) == "tcp" else {}))],
                  up=crossed, down=crossed, snapshots=[reading(whole)], scored=[reading(warmup), reading(whole)],
                  steps=[dict(direction=way, at_ms=round(at), bits_per_second=rate, scheduled_ms=scheduled + at,
                              applied_ms=scheduled + at + 1) for at, way, rate in transitions(profile)])
     if cross is not None:
-        start, stop = netns.cross_traffic_schedule(profile[cell.direction], 5000 + warmup)
+        start, stop = cross_traffic.cross_traffic_schedule(profile[cell.direction], 5000 + warmup)
         value["cross_traffic"] = dict(
             direction=cell.direction, protocol="tcp", cc="cubic", port=netns.CROSS_TRAFFIC_PORT,
             flows=cross["flows"], queue_bytes=queue_bytes,

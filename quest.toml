@@ -33,7 +33,7 @@ run = "python3 -m unittest -v test_epochs"
 
 [tests.grader]
 tier = "pr"
-paths = ["grader/*.py", "grader/av/**", "grader/voice/**", "runner/__init__.py", "runner/bundle.py", "runner/matrix.py", "profiles/epoch-1/**", "profiles/av/**", "profiles/epoch-2/**", "flake.lock", "profiles/voice/**", "profiles/voice-epoch-*/**", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py", "runner/common.py", "runner/netns.py", "profiles/epoch-*/**", "runner/host.py", "runner/presentation.py", "runner/simulcast.py", "runner/supervisor.py", "runner/transport.py", "grader/voice/recovery.py"]
+paths = ["grader/*.py", "grader/av/**", "grader/voice/**", "runner/__init__.py", "runner/bundle.py", "runner/matrix.py", "profiles/epoch-1/**", "profiles/av/**", "profiles/epoch-2/**", "flake.lock", "profiles/voice/**", "profiles/voice-epoch-*/**", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py", "runner/common.py", "runner/netns.py", "runner/flows.py", "runner/cross_traffic.py", "runner/wire.py", "profiles/epoch-*/**", "runner/host.py", "runner/presentation.py", "runner/simulcast.py", "runner/supervisor.py", "runner/transport.py", "grader/voice/recovery.py"]
 run = "python3 -m unittest -v grader.test_golden"
 
 [tests.av-registry]
@@ -109,7 +109,7 @@ run = "node --test adapters/chromium/driver.test.mjs"
 
 [tests.chromium-room]
 tier = "pr"
-paths = ["adapters/chromium/test_room.py", "adapters/chromium/room.py", "runner/__init__.py", "runner/host.py", "runner/matrix.py", "runner/netns.py", "runner/presentation.py", "runner/simulcast.py", "runner/supervisor.py", "runner/transport.py", "runner/voice/**", "profiles/epoch-1/**", "profiles/av/**", "profiles/epoch-2/**", "flake.lock", "grader/__init__.py", "grader/audio.py", "grader/evidence.py", "grader/grade.py", "grader/perceptual.py", "grader/report.py", "grader/stamp.py", "grader/video.py", "grader/y4m.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/voice/**", "profiles/voice-epoch-*/**", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py", "runner/common.py", "grader/av/**", "grader/registry.py", "profiles/epoch-*/**", "grader/voice/recovery.py"]
+paths = ["adapters/chromium/test_room.py", "adapters/chromium/room.py", "runner/__init__.py", "runner/host.py", "runner/matrix.py", "runner/netns.py", "runner/presentation.py", "runner/simulcast.py", "runner/supervisor.py", "runner/transport.py", "runner/flows.py", "runner/cross_traffic.py", "runner/wire.py", "runner/voice/**", "profiles/epoch-1/**", "profiles/av/**", "profiles/epoch-2/**", "flake.lock", "grader/__init__.py", "grader/audio.py", "grader/evidence.py", "grader/grade.py", "grader/perceptual.py", "grader/report.py", "grader/stamp.py", "grader/video.py", "grader/y4m.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/voice/**", "profiles/voice-epoch-*/**", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py", "runner/common.py", "grader/av/**", "grader/registry.py", "profiles/epoch-*/**", "grader/voice/recovery.py"]
 run = "python3 -m unittest -v adapters.chromium.test_room"
 
 [tests.live-slots]
@@ -180,7 +180,7 @@ run = "python3 -m unittest -v runner.test_netem_oracle"
 [tests.cross-traffic]
 tier = "gate"
 phase = "fast"
-paths = ["runner/__init__.py", "runner/netns.py", "runner/testing.py", "runner/test_cross_traffic.py"]
+paths = ["runner/__init__.py", "runner/netns.py", "runner/cross_traffic.py", "runner/flows.py", "runner/wire.py", "runner/testing.py", "runner/test_cross_traffic.py"]
 run = "python3 -m unittest -v runner.test_cross_traffic"
 
 [tests.shipping-chromium]

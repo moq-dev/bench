@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from grader.voice.recovery import graded_outages
-from .. import netns
+from .. import netns, flows, cross_traffic, wire as wire_mod
 from ..netns import mismatch
 from .matrix import VOICE_EPOCH, impairment_steps, scenario_policy
 
@@ -142,7 +142,7 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     backend = report.get("backend")
     if backend != "linux-netem":
         raise mismatch("backend", "linux-netem", backend, "unsupported impairment backend")
-    netns.verify_pids(report.get("pids"), {"caller", "agent"})
+    wire_mod.verify_pids(report.get("pids"), {"caller", "agent"})
     if report.get("profile") != profile or type(report.get("seed")) is not int or report["seed"] != seed:
         raise mismatch("profile/seed", (profile, seed), (report.get("profile"), report.get("seed")),
                        "wrong impairment profile or seed")
@@ -154,7 +154,7 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     phases = report.get("phase_evidence")
     if not isinstance(phases, list):
         raise mismatch("phase_evidence", "list", phases, "missing impairment phase evidence")
-    netns.verify_phase_schedule(phases, label=f"impairment step for {profile}")
+    wire_mod.verify_phase_schedule(phases, label=f"impairment step for {profile}")
     policy = scenario_policy(profile)
     if "blackout_ms" in policy:
         if [phase.get("loss_by_direction") for phase in phases] != [dict(up=loss, down=loss) for loss in (1, 0)]:

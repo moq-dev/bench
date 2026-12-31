@@ -39,7 +39,7 @@ Implementation steps:
   - Because `cli-metrics-lifecycle-telemetry.md` intentionally omits peer
     remote IP addresses and dialed IP literals from `moq --metrics` for
     privacy, direct rows (`moq-native-direct`, `moq-js-direct`) rely on
-    the veth flow observer in `runner/netns.py` for L3/L4 hop verification (`AGENTS.md`
+    the veth flow observer in `runner/flows.py` for L3/L4 hop verification (`AGENTS.md`
     Rules 2–3), allowing the remaining `accepted host=... ip=...` (`accept()`)
     and `failover: connected addr=` (`session()`) log greps to be deleted
     completely with zero exceptions.
