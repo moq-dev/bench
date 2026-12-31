@@ -695,7 +695,7 @@ class Cases:
         self.assertEqual(description["cells"].keys(), index["cells"].keys())
         for path, cell in description["cells"].items():
             self.assertEqual(cell["summary"], cell["summary"] | index["cells"][path])
-            served = description["adapters"][path.split("/")[0]]["topology"] in ("sfu", "relay")
+            served = description["adapters"][path.split("/")[0]]["topology"] in ("sfu", "relay", "playback-relay")
             for metric in ("cpu_per_s", "peak_rss_mb"):
                 key = f"resources.server.{metric}"
                 self.assertEqual(description["metrics"][key]["better"], "none")

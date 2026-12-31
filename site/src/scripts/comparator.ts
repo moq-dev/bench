@@ -1,5 +1,6 @@
+/* biome-ignore-all lint/style/useTemplate: Preserve the existing chart script's string assembly. */
 import { type Comparison, intervals, select } from "@/lib/compare";
-import { finish, holds, parse, sizes } from "@/lib/timeline";
+import { finish, holds, isolated, parse, sizes } from "@/lib/timeline";
 import { get, why } from "./load";
 import { drawing, ms, node, size } from "./svg";
 
@@ -33,7 +34,7 @@ async function evidence({ pair, mode }: Selection, { warmup, duration }: Compari
 
 type Tracks = Awaited<ReturnType<typeof evidence>>;
 
-function draw(tracks: Tracks, width: number, start: number) {
+export function draw(tracks: Tracks, width: number, start: number) {
 	const svg = drawing();
 	const end = Math.max(...tracks.map((track) => track.end));
 	const x = (t: number) => 120 + ((width - 140) * (t - start)) / (end - start);
@@ -59,26 +60,37 @@ function draw(tracks: Tracks, width: number, start: number) {
 		label(top + 18, title);
 		label(top + 39, values.length ? `${+lo.toFixed(2)} to ${+hi.toFixed(2)}` : "No samples");
 		node(svg, "path", { class: "axis", d: `M120 ${y(0)}H${x(end)}` });
-		for (const [i, points] of series.entries()) {
+		for (const [trackIndex, points] of series.entries()) {
 			let d = "";
 			let previous: number | undefined;
-			for (const { at, value, to } of points) {
+			for (const [pointIndex, { at, value, to }] of points.entries()) {
 				if (at < start || at > end || value === null) {
 					previous = undefined;
 					continue;
 				}
 				// Match the cell chart's fresh-frame gap rule. Wire rates cover complete intervals.
+				const next = points[pointIndex + 1];
+				const point = isolated(previous, at, next?.value === null ? undefined : next?.at);
 				const move = to != null || previous === undefined || at - previous >= 0.25;
 				d += `${move ? "M" : "L"}${x(at)} ${y(value)}`;
+				if (point)
+					node(svg, "circle", {
+						class: `dot series-${trackIndex}`,
+						fill: "currentColor",
+						cx: x(at),
+						cy: y(value),
+						r: 2.5,
+					});
 				previous = at;
 				if (to != null) d += `H${x(Math.min(to, end))}`;
 			}
 			node(svg, "path", {
+				class: `series series-${trackIndex}`,
 				d,
 				fill: "none",
 				stroke: "currentColor",
 				"stroke-width": 1.6,
-				"stroke-dasharray": i ? "6 4" : "none",
+				"stroke-dasharray": trackIndex ? "6 4" : "none",
 			});
 		}
 	}
@@ -155,7 +167,8 @@ function describe(track: Tracks[number], time: number) {
 		.join(" · ");
 }
 
-for (const root of document.querySelectorAll<HTMLElement>("[data-comparator]")) {
+const roots = typeof document === "undefined" ? [] : document.querySelectorAll<HTMLElement>("[data-comparator]");
+for (const root of roots) {
 	function find<T extends HTMLElement>(selector: string) {
 		const el = root.querySelector<T>(selector);
 		if (!el) throw new Error("Missing " + selector);

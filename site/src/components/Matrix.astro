@@ -23,7 +23,8 @@ const modes = Object.keys(MODES) as Mode[];
 /** The cells of one row, joining both modes where the matrix measures only one. */
 function cells(adapter: string, scenario: string): (CellRef & { span: number })[] {
 	const found = modes.map((mode) => `${adapter}/${suite}/${scenario}/${mode}`).filter((path) => run.cells[path]);
-	return found.map((path) => ({ ...ref(path), span: modes.length / found.length }));
+	const topology = run.adapters[adapter].topology;
+	return found.map((path) => ({ ...ref(path), span: topology === "playback-relay" ? 1 : modes.length / found.length }));
 }
 ---
 
@@ -94,10 +95,10 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 										</td>,
 									];
 								}
-								return found.map((at) => {
+								return found.flatMap((at) => {
 									const cell = run.cells[at.path];
 									const where = `${adapter.label}, ${run.scenarios[`${suite}/${at.scenario}`].label}, ${MODES[at.mode].label.toLowerCase()}`;
-									return (
+									const measured = (
 										<td colspan={at.span}>
 											{cell.status === "ok" ? (
 												<a href={at.href} data-tip={where}>
@@ -130,6 +131,9 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 											)}
 										</td>
 									);
+									return adapter.topology === "playback-relay" && at.mode === "receiver"
+										? [<td><span class="unsupported" title="No measurement is available for this cell">Not measured</span></td>, measured]
+										: [measured];
 								});
 							})}
 						</tr>
