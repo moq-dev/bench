@@ -2,6 +2,14 @@
 
 const FRAME_S = 1 / 30;
 const FREEZE_S = Math.max(3 * FRAME_S, FRAME_S + 0.15);
+const ISOLATED_S = 0.25;
+
+/** Whether a point is the complete segment between two long gaps. */
+export const isolated = (previous: number | undefined, at: number, next?: number) => {
+	const before = previous === undefined || at - previous >= ISOLATED_S;
+	const after = next === undefined ? previous === undefined || at - previous >= ISOLATED_S : next - at >= ISOLATED_S;
+	return before && after;
+};
 
 export interface Row {
 	at: number;

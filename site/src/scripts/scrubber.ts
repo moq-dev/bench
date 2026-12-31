@@ -35,6 +35,17 @@ export interface Chart<Config> {
 	lead: (config: Config) => number;
 }
 
+export function clearFailedLoad(
+	chart: Pick<HTMLElement, "replaceChildren"> & { hidden: boolean | string },
+	twin: Pick<HTMLElement, "replaceChildren">,
+	tip?: Pick<HTMLElement, "hidden">,
+) {
+	chart.replaceChildren();
+	twin.replaceChildren();
+	chart.hidden = true;
+	if (tip) tip.hidden = true;
+}
+
 /** Bring one chart to life. Its markup is in Scrubber.astro. */
 export function scrubber<Config>(root: HTMLElement, { read, nearest, page, lead }: Chart<Config>) {
 	const find = (selector: string) => {
@@ -114,7 +125,9 @@ export function scrubber<Config>(root: HTMLElement, { read, nearest, page, lead 
 			twin.replaceChildren(table);
 		} catch (error) {
 			if (wanted !== seed) return;
-			chart.hidden = true;
+			shown = view = undefined;
+			index = 0;
+			clearFailedLoad(chart, twin, tip);
 			status.textContent = `The timeline did not load (${why(error)}). Pick the seed again to retry.`;
 		}
 	}
