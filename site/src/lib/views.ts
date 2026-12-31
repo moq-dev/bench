@@ -196,6 +196,10 @@ export function facts(link: Omit<Link, "steps"> & { steps: { bits_per_second: nu
 	if (link.jitter_ms) found.push(`${link.jitter_ms} ms jitter`);
 	if (link.loss_pct) found.push(`${link.loss_pct}% loss`);
 	if (link.batch) found.push(`${link.batch.count}-packet grants`);
+	if (link.cross_traffic) {
+		const { start_s: start, stop_s: stop, cc } = link.cross_traffic;
+		found.push(`competing TCP ${cc[0].toUpperCase()}${cc.slice(1)} ${start}–${stop} s`);
+	}
 	return found.length ? found : ["No limit, delay or loss"];
 }
 

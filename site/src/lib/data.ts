@@ -66,6 +66,14 @@ export interface Link {
 	queue_ms: number | null;
 	batch: { count: number; window: string } | null;
 	steps: { at_s: number; bits_per_second: number }[];
+	cross_traffic: {
+		protocol: "tcp";
+		cc: "cubic";
+		start_s: number;
+		stop_s: number;
+		flows: number;
+		min_peak_backlog_ratio: number;
+	} | null;
 }
 
 export interface Scenario {

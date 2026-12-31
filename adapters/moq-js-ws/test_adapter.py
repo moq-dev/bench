@@ -21,7 +21,7 @@ class MoqJsWebSocket(unittest.TestCase):
         self.assertEqual(row.topology, "playback-relay")
         self.assertEqual(row.peer_transport, "webtransport")
         self.assertEqual({(cell.scenario, cell.mode) for cell in matrix() if cell.adapter == "moq-js-ws"},
-                         {(scenario, "receiver") for scenario in ("clean", "av-bloat", "cellular-step")})
+                         {(scenario, "receiver") for scenario in ("clean", "av-bloat", "cellular-step", "tcp-bloat")})
 
     def test_page_requires_the_runtime_websocket_transport(self):
         page = (ROOT / "adapters/moq-js-relay/page.js").read_text()

@@ -194,6 +194,22 @@ class FullMatrix(unittest.TestCase):
 
 
 class SyntheticManifests(unittest.TestCase):
+    @unittest.skipUnless("tcp-bloat" in POLICY["duration_s"], "Epoch 2 only")
+    def test_TcpBloat_synthetic_impairment_has_cross_traffic_receipt(self):
+        cell = Cell("webrtc-chrome-p2p", "bufferbloat", "tcp-bloat", "sender")
+        observed = synthetic.manifest(cell, marked=True, sizes={"1280x720": 1})
+        with tempfile.TemporaryDirectory() as temp:
+            report = synthetic.impairment(cell, 1, observed, Path(temp) / "wire_series.jsonl")
+        self.assertGreater(report["cross_traffic"]["delivered_bytes"], 0)
+        self.assertGreaterEqual(report["cross_traffic"]["peak_backlog_bytes"],
+                                report["cross_traffic"]["queue_bytes"] * 0.8)
+
+    @unittest.skipUnless("tcp-bloat" in POLICY["duration_s"], "Epoch 2 only")
+    def test_TcpBloat_is_published_as_dynamic(self):
+        description = run.scenario("bufferbloat", "tcp-bloat")
+        self.assertIn("video.recovery.time_to_720p_ms", description["metrics"])
+        self.assertIn("video.recovery.time_to_latency_ms", description["metrics"])
+
     def test_playback_peer_transport_and_ladder(self):
         row = Row("hls-tcp", "playback-relay", ("moq",), ("moq",), "runner",
                   peer_transport="websocket-tcp", supported_scenarios=("clean",))

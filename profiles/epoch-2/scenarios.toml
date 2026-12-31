@@ -83,6 +83,26 @@ bits_per_second = 450000
 at = "25s"
 bits_per_second = 4000000
 
+# A constant 4 Mbit/s path with a one-second FIFO, while runner-owned TCP Cubic
+# competes for the same direction from 10 s through 25 s.
+[scenarios.tcp-bloat]
+group = "bufferbloat"
+[scenarios.tcp-bloat.up]
+delay = "20ms"
+[scenarios.tcp-bloat.up.rate]
+bits_per_second = 4000000
+burst = 1500
+queue = "1s"
+[scenarios.tcp-bloat.up.cross_traffic]
+protocol = "tcp"
+cc = "cubic"
+start = "10s"
+stop = "25s"
+flows = 1
+min_peak_backlog_ratio = 0.8
+[scenarios.tcp-bloat.down]
+delay = "20ms"
+
 [scenarios.3g]
 group = "livetok-parity"
 [scenarios.3g.up]

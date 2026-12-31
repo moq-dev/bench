@@ -111,6 +111,46 @@ class Runner(Folder):
         with patch.dict(ROWS, {SENDER.adapter: row}):
             self.assertEqual(transport.media_flow_bytes(cell, report), 100)
 
+    @unittest.skipUnless("tcp-bloat" in POLICY["duration_s"], "Epoch 2 only")
+    def test_CrossTrafficScore_accounts_for_media_at_queue_boundaries(self):
+        cell = Cell("webrtc-chrome-p2p", "bufferbloat", "tcp-bloat", "sender")
+
+        def filters(media, cross):
+            def item(pref, value):
+                return dict(pref=pref, options=dict(actions=[dict(stats=dict(bytes=value, packets=1))]))
+            return [item(10, cross), item(11, cross), item(20, media)]
+
+        first = dict(time_ms=5000 + 1000 * POLICY["warmup_s"],
+                     up=dict(qdiscs=[dict(bytes=0, backlog=100, drops=0)],
+                             egress_filters=filters(1000, 400), filters=[]),
+                     down=dict(qdiscs=[dict(bytes=0, backlog=0, drops=0)],
+                               egress_filters=filters(0, 0), ingress_filters=filters(850, 400), filters=[]))
+        last = dict(time_ms=first["time_ms"] + 35_000,
+                    up=dict(qdiscs=[dict(bytes=0, backlog=50, drops=0)],
+                            egress_filters=filters(5000, 800), filters=[]),
+                    down=dict(qdiscs=[dict(bytes=0, backlog=0, drops=0)],
+                              egress_filters=filters(0, 0), ingress_filters=filters(4600, 800), filters=[]))
+        verdict = transport.scored(cell, dict(origin_ms=5000, scored=[first, last]))
+        self.assertEqual(verdict["scored_bytes"], 3700)
+        self.assertEqual(verdict["offered_bytes"], 4000)
+
+    @unittest.skipUnless("tcp-bloat" in POLICY["duration_s"], "Epoch 2 only")
+    def test_CrossTrafficScore_step_options_and_receiver_mirror(self):
+        from .__main__ import step_options
+        sender = Cell("webrtc-chrome-p2p", "bufferbloat", "tcp-bloat", "sender")
+        receiver = replace(sender, mode="receiver")
+        sender_cross = sender.profile_data(1)["up"]["cross_traffic"]
+        receiver_cross = receiver.profile_data(1)["down"]["cross_traffic"]
+        self.assertEqual(receiver_cross, sender_cross)
+
+        (self.root / "evidence").mkdir()
+        (self.root / "evidence/impairment.report.json").write_text(json.dumps(dict(
+            origin_ms=5000,
+            cross_traffic=dict(scheduled_start_ms=15000, scheduled_stop_ms=30000),
+        )))
+        self.assertEqual(step_options(receiver, self.root),
+                         ("--drop-ms", "10000", "--recovery-ms", "25000"))
+
     def scored(self, scenario, before=(700, 0), after=(1700, 0), late=(3, 5), offered=(1000, 2400)):
         """Read these root (bytes, backlog) as the scored seconds begin and end, this many ms late."""
         begin = 5000 + 1000 * POLICY["warmup_s"]
