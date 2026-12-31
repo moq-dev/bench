@@ -7,7 +7,7 @@ matrix, then hand the held cutover PR to the maintainer. Keep `active = 3`
 until the browser AEC sweep and the reserved nixos rehearsal are both green.
 Published Voice Epochs 1 and 3 remain immutable.
 
-## Completed
+## Plan
 
 - `grader/voice-calibrate --verify --epoch 4` passes, including the 16 kbps
   Opus and telephone-band rejection rows.
@@ -16,7 +16,7 @@ Published Voice Epochs 1 and 3 remain immutable.
 - Gate-tier verification passes for the changed tree, including live Voice
   adapters and netem paths.
 
-## Remaining gates
+## Required
 
 - Run the three-seed browser AEC sweep through the unified room after the
   exclusive benchmark lock is free. Preserve the runtime manifests and paired
@@ -29,7 +29,7 @@ Published Voice Epochs 1 and 3 remain immutable.
 - Only when both gates are green may a maintainer change `active = 4`. If a
   gate fails, leave the PR in draft and record the evidence here and in the PR.
 
-## Hold and publication
+## Waiting
 
 The cutover PR is prepared for review and remains held. It must not merge or
 queue before the Jan 2 08:00 UTC Voice cron has finished publishing. Do not
