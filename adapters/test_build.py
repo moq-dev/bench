@@ -151,7 +151,7 @@ class Live(unittest.TestCase):
     def test_captures_build_nothing(self):
         names = {path.parent.name for path in ROOT.glob("adapters/*/build")
                  if not path.parent.name.startswith("voice-")}
-        self.assertLessEqual({"webrtc-mediasoup-sfu", "moq-js-direct", "moq-js-relay"}, names)
+        self.assertLessEqual({"webrtc-mediasoup-sfu", "moq-js-direct", "moq-js-relay", "moq-js-ws"}, names)
         names.add("webrtc-livekit-sfu")  # The shell supplies its prebuilt browser SDK.
         # Nothing here is graded, so it needs no lock, idle host or warmup. A clip this short also proves
         # nothing about the link.
@@ -172,7 +172,11 @@ class Live(unittest.TestCase):
 
             with (built(ROOT / "adapters" / name / "run" for name in names),
                   ThreadPoolExecutor(min(len(names), pool_size("browser"), 8)) as pool):
-                cases = [(name, mode) for name in names for mode in
+                # The Epoch 2 WebSocket arm is a receiver-only playback row. Its
+                # build is still exercised above, but it has no sender capture
+                # contract for this source-oriented smoke matrix.
+                capture_names = names - {"moq-js-ws"}
+                cases = [(name, mode) for name in capture_names for mode in
                          (("sender", "receiver") if name == "moq-js-direct" else ("sender",))]
                 captures = {case: pool.submit(record, *case) for case in cases}
             for case, result in captures.items():

@@ -51,7 +51,7 @@ SENDER_FIELDS = {"sender", "encoder", "audio_bitrate_bps", "opus_mode", "publish
 RECEIVER_FIELDS = {"receiver", "decoder", "audio_decoder", "decoded_sizes", "latency_budget", "player", "received_bytes"}
 SIMULCAST_FIELDS = {"encodings", "sdp_rids", "sdp_video_codecs", "layers"}
 # Each role can report its own share of these.
-SPLIT = {"versions", "simulcast", "ladder", "connection", "ends", "audio", "audio_energy"}
+SPLIT = {"versions", "simulcast", "ladder", "connection", "ends", "audio", "audio_energy", "relay_sessions"}
 
 
 def verify_role(cell: Cell, role: str, observed: dict):
@@ -73,6 +73,8 @@ def verify_role(cell: Cell, role: str, observed: dict):
     forbidden = {"synthetic", "peer"} | (RECEIVER_FIELDS if sending else SENDER_FIELDS)
     if role != "peer" or row.topology not in ("relay", "sfu", "playback-relay"):
         forbidden.add("server_pid")
+    if role != "peer" or row.transport != "websocket-tcp":
+        forbidden.add("relay_sessions")
     if role != bytes_role:
         forbidden.add("encoded_bytes")
     if wrong := forbidden.intersection(observed):
@@ -96,6 +98,13 @@ def verify_role(cell: Cell, role: str, observed: dict):
         raise ValueError(f"unexpected {role} ladder fields")
     if role == bytes_role and simulcast.section(observed, "encoded_bytes").keys() != {cell.direction}:
         raise ValueError(f"expected {role} encoded_bytes.{cell.direction}")
+    if role == "peer" and row.transport == "websocket-tcp":
+        sessions = observed.get("relay_sessions")
+        if not isinstance(sessions, list) or not sessions:
+            raise ValueError("expected accepted WebSocket sessions from relay /sessions")
+        for session in sessions:
+            if not isinstance(session, dict) or session.get("transport") != "websocket":
+                raise ValueError("relay /sessions included a non-WebSocket session")
 
 
 def route_key(row):
@@ -262,6 +271,12 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     flow = media_flow(cell, report)
     netns.check_pair(hop, netns.flow_pair(flow))
     verify_tcp_hop(row, hop, flow)
+    if row.transport == "websocket-tcp":
+        expected = {"remote": flow["local"]}
+        sessions = manifest.get("relay_sessions", ())
+        if not any(session.get("remote") == expected["remote"]
+                   for session in sessions if isinstance(session, dict)):
+            raise mismatch("relay_sessions", expected, sessions, "relay did not report the accepted WebSocket peer socket")
     check_ice_pair(row, hop, manifest.get("peer", {}))
 
     min_req, max_req = cell.latency_budget

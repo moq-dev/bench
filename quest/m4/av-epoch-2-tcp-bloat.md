@@ -82,6 +82,5 @@ Implementation steps:
 
 ## Related
 
-- [Add MoQ JS QMux WebSocket playback arm](/quest/m4/moq-js-qmux-websocket-arm.md) - also runs `tcp-bloat` via the `playback-relay` scenario list
 - [Add LL-HLS and classic HLS playback arms](/quest/m4/hls-and-ll-hls-arms.md) - also runs `tcp-bloat` via the `playback-relay` scenario list
 - [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - unified Epoch 2 rehearsal and cutover
