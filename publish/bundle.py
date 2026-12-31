@@ -11,10 +11,12 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
 PACKAGES = ("@moq/net", "@moq/watch", "@moq/publish", "hls.js", "livekit-client")
 ENTRYPOINTS = {
@@ -24,6 +26,127 @@ ENTRYPOINTS = {
     "hls.js": 'import Hls from "hls.js"; export const player = (video, source) => { const hls = new Hls(); hls.loadSource(source); hls.attachMedia(video); return hls; };\n',
     "livekit-client": 'import { Room } from "livekit-client"; export const room = (url, token) => new Room().connect(url, token);\n',
 }
+WORKLET_SUFFIX = "?worklet"
+
+
+def _input_path(root: Path, name: str) -> Path:
+    """Resolve a metafile input below the temporary bundle root."""
+    path = (root / name).resolve()
+    try:
+        path.relative_to(root.resolve())
+    except ValueError as error:
+        raise RuntimeError(f"esbuild metafile input escapes bundle root: {name}") from error
+    return path
+
+
+def discover_worklets(metadata: dict[str, Any], root: Path) -> dict[str, Path]:
+    """Find every external ``?worklet`` import and resolve it to a source file.
+
+    The returned key is the stable asset stem used in ``lazy_assets``.  Duplicate stems are
+    rejected so two upstream files cannot silently overwrite one another in the report.
+    """
+    discovered: dict[str, Path] = {}
+    for importing_name, input_metadata in sorted(metadata.get("inputs", {}).items()):
+        if not importing_name.startswith("node_modules/@moq/"):
+            continue
+        importing = _input_path(root, importing_name)
+        for imported in input_metadata.get("imports", []):
+            specifier = imported.get("path", "")
+            if not specifier.endswith(WORKLET_SUFFIX):
+                continue
+            source_specifier = specifier[: -len(WORKLET_SUFFIX)]
+            if not source_specifier.startswith(("./", "../")):
+                raise RuntimeError(f"unsupported external worklet import {specifier!r} in {importing_name}")
+            source = (importing.parent / source_specifier).resolve()
+            try:
+                source.relative_to(root.resolve())
+            except ValueError as error:
+                raise RuntimeError(f"worklet import escapes bundle root: {specifier!r} in {importing_name}") from error
+            if not source.is_file():
+                raise RuntimeError(f"unresolvable worklet import {specifier!r} in {importing_name}")
+            name = source.stem
+            previous = discovered.get(name)
+            if previous is not None and previous != source:
+                raise RuntimeError(f"worklet asset name collision for {name!r}: {previous} and {source}")
+            discovered[name] = source
+    return discovered
+
+
+def _worker_arguments(source: str) -> list[str]:
+    """Extract balanced arguments from each ``new Worker(...)`` expression."""
+    arguments = []
+    for match in re.finditer(r"\bnew\s+Worker\s*\(", source):
+        start = match.end()
+        depth = 1
+        quote = None
+        escaped = False
+        for index in range(start, len(source)):
+            char = source[index]
+            if quote:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == quote:
+                    quote = None
+                continue
+            if char in "'\"`":
+                quote = char
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    arguments.append(source[start:index])
+                    break
+    return arguments
+
+
+def _worklet_bindings(source: str, specifier: str) -> set[str]:
+    match = re.search(rf"\bimport\s+(.+?)\s+from\s*[\"']{re.escape(specifier)}[\"']", source)
+    if not match:
+        return set()
+    clause = match.group(1).strip()
+    if clause.startswith("{"):
+        return set(re.findall(r"\bas\s+([A-Za-z_$][\w$]*)", clause))
+    default = re.match(r"([A-Za-z_$][\w$]*)", clause)
+    return {default.group(1)} if default else set()
+
+
+def assert_workers_captured(metadata: dict[str, Any], root: Path, worklets: dict[str, Path]) -> None:
+    """Reject worker constructors in @moq inputs without their ``?worklet`` binding."""
+    imported_by: dict[Path, dict[Path, set[str]]] = {}
+    for importing_name, input_metadata in metadata.get("inputs", {}).items():
+        if not importing_name.startswith("node_modules/@moq/"):
+            continue
+        importing = _input_path(root, importing_name)
+        for imported in input_metadata.get("imports", []):
+            specifier = imported.get("path", "")
+            if specifier.endswith(WORKLET_SUFFIX):
+                source = (importing.parent / specifier[: -len(WORKLET_SUFFIX)]).resolve()
+                imported_by.setdefault(importing, {})[source] = _worklet_bindings(importing.read_text(), specifier)
+    known_sources = set(worklets.values())
+    for importing in set(imported_by) | {
+        _input_path(root, name)
+        for name in metadata.get("inputs", {})
+        if name.startswith("node_modules/@moq/")
+    }:
+        if not importing.is_file():
+            continue
+        source = importing.read_text()
+        for argument in _worker_arguments(source):
+            captured = any(
+                path in known_sources and any(re.search(rf"\b{re.escape(binding)}\b", argument) for binding in bindings)
+                for path, bindings in imported_by.get(importing, {}).items()
+            )
+            if captured:
+                continue
+            relative = importing.relative_to(root)
+            if str(relative).startswith("node_modules/@moq/qmux/") and "URL.createObjectURL(new Blob" in source:
+                continue
+            if str(relative).startswith("node_modules/@moq/libav/"):
+                continue
+            raise RuntimeError(f"uncaptured new Worker( call in {relative}")
 
 
 def compressed(data: bytes) -> dict[str, int]:
@@ -96,11 +219,14 @@ def measure(output: Path) -> dict:
                 "--platform=browser", f"--outdir={outdir}", f"--metafile={metafile}",
                 "--log-level=warning", "--external:*?worklet",
             ], check=True, cwd=root)
+            metadata = json.loads(metafile.read_text())
+            discovered_worklets = discover_worklets(metadata, root)
+            assert_workers_captured(metadata, root, discovered_worklets)
             files = sorted(p for p in outdir.iterdir() if p.is_file() and p.name != "meta.json")
             entry = next((p for p in files if p.name.startswith(name) and p.suffix == ".js"), None)
             if entry is None:
                 raise RuntimeError(f"esbuild produced no entry for {package}")
-            metadata = json.loads(metafile.read_text())["outputs"]
+            metadata = metadata["outputs"]
             by_name = {Path(key).name: value for key, value in metadata.items()}
             initial = {entry.name}
             todo = [entry.name]
@@ -126,20 +252,33 @@ def measure(output: Path) -> dict:
         for path in sorted(libav.iterdir()):
             if path.is_file() and (path.suffix in (".mjs", ".wasm") or ".wasm." in path.name):
                 assets.append(dict(name=f"@moq/libav/{path.name}", sizes=compressed(path.read_bytes())))
-        worklets = {
-            "render-worklet": root / "node_modules/@moq/watch/src/audio/render-worklet.ts",
-            "capture-worklet": root / "node_modules/@moq/publish/src/audio/capture-worklet.ts",
-            "capture-worker": root / "node_modules/@moq/publish/src/video/capture-worker.ts",
-        }
-        for name, path in worklets.items():
-            if not path.is_file():
-                raise RuntimeError(f"missing pinned worklet {path}")
+        worklets: dict[str, Path] = {}
+        worklets_by_package: dict[str, dict[str, Path]] = {}
+        for package in ("@moq/watch", "@moq/publish"):
+            name = package.replace("@", "").replace("/", "-")
+            meta = json.loads((root / "out" / name / "meta.json").read_text())
+            package_worklets = discover_worklets(meta, root)
+            worklets_by_package[package] = package_worklets
+            for worklet_name, path in package_worklets.items():
+                if worklet_name in worklets and worklets[worklet_name] != path:
+                    prior = worklets.pop(worklet_name)
+                    prior_package = next(package_name for package_name, package_paths in worklets_by_package.items() if prior in package_paths.values())
+                    worklets[f"{prior_package.replace('@', '').replace('/', '-')}-{worklet_name}"] = prior
+                    worklet_name = f"{package.replace('@', '').replace('/', '-')}-{worklet_name}"
+                worklets[worklet_name] = path
+        for name, path in sorted(worklets.items()):
             bundled = root / "out" / f"{name}.js"
             subprocess.run([
                 esbuild, str(path), "--bundle", "--minify", "--format=esm", "--platform=browser",
-                f"--outfile={bundled}", "--log-level=warning",
+                f"--outfile={bundled}", f"--metafile={bundled}.meta.json", "--log-level=warning",
             ], check=True, cwd=root)
+            nested_metadata = json.loads(Path(f"{bundled}.meta.json").read_text())
+            nested_worklets = discover_worklets(nested_metadata, root)
+            assert_workers_captured(nested_metadata, root, nested_worklets)
             assets.append(dict(name=f"worklet/{name}.js", sizes=compressed(bundled.read_bytes())))
+        for package, package_worklets in worklets_by_package.items():
+            if not package_worklets:
+                raise RuntimeError(f"{package} yielded zero worklet assets")
         if not assets:
             raise RuntimeError("pinned @moq/libav has no JS/WASM assets to disclose")
     report = {
