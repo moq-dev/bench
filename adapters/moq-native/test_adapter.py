@@ -398,7 +398,23 @@ class Live(unittest.TestCase):
                 tree = next(t for t in trees if {server, *pids.values()} <= t.keys())
                 self.assertEqual(tree[server]["name"], "moq-relay")
                 self.assertEqual(tree[server]["ppid"], tree[pids["peer"]]["pid"])
-                self.assertEqual(frames, sorted(set(frames)))
+                diagnostics = ""
+                if frames != sorted(set(frames)):
+                    records = []
+                    metrics = evidence / "metrics.ndjson"
+                    for line in metrics.read_text().splitlines():
+                        record = json.loads(line)
+                        if record.get("type") == "frame":
+                            records.append(record)
+                    duplicates = [index for index, frame in enumerate(frames)
+                                  if frame in frames[:index]]
+                    details = []
+                    for index in duplicates:
+                        detail = records[index] if index < len(records) else {"index": index}
+                        details.append({key: detail.get(key) for key in
+                                        ("index", "pts", "wall", "at", "width", "height")})
+                    diagnostics = f"; duplicate frame metrics: {details}"
+                self.assertEqual(frames, sorted(set(frames)), diagnostics)
                 rungs = {(entry["width"], entry["height"]) for entry in manifest["ladder"]["catalog_renditions"]}
                 sizes = {entry[1:] for entry in shown}
                 self.assertGreater(len(sizes), 1)

@@ -139,7 +139,7 @@ pub struct Speech {
     pub route: origin::Route,
     _catalog: moq_mux::catalog::Producer,
     audio: Option<encode::Producer>,
-    finished: Option<encode::Finished>,
+    finished: Option<moq_mux::Hold>,
     written: u64,
 }
 
@@ -179,7 +179,7 @@ impl Speech {
     /// End the track, which stays readable until this is dropped.
     pub fn finish(&mut self) -> anyhow::Result<()> {
         let audio = self.audio.take().context("speech already finished")?;
-        self.finished = Some(audio.finish()?);
+        self.finished = audio.finish()?;
         Ok(())
     }
 }

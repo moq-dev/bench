@@ -866,7 +866,7 @@ dependencies = [
 [[package]]
 name = "hang"
 version = "0.22.8"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "bytes",
  "derive_more",
@@ -1425,7 +1425,7 @@ dependencies = [
 [[package]]
 name = "kio"
 version = "0.8.0"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "kio-macros",
  "libc",
@@ -1438,7 +1438,7 @@ dependencies = [
 [[package]]
 name = "kio-macros"
 version = "0.8.0"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1448,7 +1448,7 @@ dependencies = [
 [[package]]
 name = "kixel-net"
 version = "0.1.3"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "arrayvec",
  "bytes",
@@ -1518,7 +1518,7 @@ dependencies = [
 [[package]]
 name = "kongest"
 version = "0.1.5"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "kio",
  "rand",
@@ -1548,7 +1548,7 @@ dependencies = [
 [[package]]
 name = "kuic"
 version = "0.1.7"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "bytes",
  "fastbloom",
@@ -1571,7 +1571,7 @@ dependencies = [
 [[package]]
 name = "kuic-sock"
 version = "0.1.4"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -1746,7 +1746,7 @@ dependencies = [
 [[package]]
 name = "moq-audio"
 version = "0.22.12"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "bytes",
  "hang",
@@ -1773,7 +1773,7 @@ dependencies = [
 [[package]]
 name = "moq-crypto"
 version = "0.22.3"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "hex",
  "jni",
@@ -1799,7 +1799,7 @@ dependencies = [
 [[package]]
 name = "moq-json"
 version = "0.22.7"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "bytes",
  "kio",
@@ -1814,7 +1814,7 @@ dependencies = [
 [[package]]
 name = "moq-msf"
 version = "0.22.3"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "serde",
  "serde_json",
@@ -1824,7 +1824,7 @@ dependencies = [
 [[package]]
 name = "moq-mux"
 version = "0.22.12"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "base64",
  "bitstream-io",
@@ -1856,7 +1856,7 @@ dependencies = [
 [[package]]
 name = "moq-net"
 version = "0.22.7"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "arrayvec",
  "bytes",
@@ -1877,7 +1877,7 @@ dependencies = [
 [[package]]
 name = "moq-tokio"
 version = "0.22.7"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "bytes",
  "dns-lookup",
@@ -1920,7 +1920,7 @@ dependencies = [
 [[package]]
 name = "moq-video"
 version = "0.22.12"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1951,7 +1951,7 @@ dependencies = [
 [[package]]
 name = "moq-watch"
 version = "0.0.1"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -2406,7 +2406,7 @@ dependencies = [
 [[package]]
 name = "qmux"
 version = "0.8.7"
-source = "git+https://github.com/moq-dev/moq?rev=ca4b1d7eafc986e5b1ac1f801701d5adc47f929d#ca4b1d7eafc986e5b1ac1f801701d5adc47f929d"
+source = "git+https://github.com/moq-dev/moq?rev=b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c#b4a412d4152f159b8a9fa0df9e0df668dfcc4f2c"
 dependencies = [
  "bytes",
  "futures-util",
