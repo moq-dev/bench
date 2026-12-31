@@ -74,20 +74,30 @@ Implementation steps:
    quantify HyStart exit, fill time, and post-fill Cubic sawtooth trough
    (these measurements also directly inform `min_start_backlog_ratio` in
    [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md)).
-2. **Fix steady-state trough and stop-edge sampling**
-   (`runner/test_cross_traffic.py`): track `trough` strictly over post-fill
-   steady-state samples (armed only after reaching fill/peak and discarding any
-   sample whose post-read timestamp reached `stop`) in both
-   `test_cubic_fills_a_byte_bounded_fifo` and
-   `test_downlink_cubic_uses_the_peer_namespace`. Adjust the run window or
-   pre-fill if the Linux trace shows 10 s does not reliably complete a
-   post-fill Cubic loss cycle, while keeping the `>= 200,000`-byte occupancy
-   guarantee intact.
-3. **Add deterministic unit tests** (`runner/test_cross_traffic.py`): cover
-   ramp-boundary hysteresis, post-fill trough windowing, and stop-edge sample
-   exclusion without requiring Linux netns.
-4. **Verify on Linux**: run repeated `in_netns` `runner.test_cross_traffic`
-   passes, `just check`, and `just ci`.
+2. **Fix steady-state trough and stop-edge sampling via one shared helper**
+   (`runner/test_cross_traffic.py`): extract a small shared trough-tracking
+   helper that both `in_netns` embedded scripts
+   (`test_cubic_fills_a_byte_bounded_fifo` and
+   `test_downlink_cubic_uses_the_peer_namespace`) import directly so the
+   embedded scripts cannot drift from unit tests. Have the helper arm `trough`
+   only after reaching fill/peak, discard any sample whose post-read timestamp
+   reached `stop`, and require observing at least one `tbf` drop plus
+   subsequent post-drop samples before `stop` (preventing a vacuous pass where
+   `trough` stays at its initial `queue` value or records only one near-peak
+   sample). Adjust the run window or pre-fill if the Linux trace shows 10 s
+   does not reliably complete a post-fill Cubic loss cycle, while keeping the
+   `>= 200,000`-byte occupancy guarantee intact.
+3. **Add deterministic unit tests** (`runner/test_cross_traffic.py`): unit-test
+   that exact shared helper without Linux netns, covering ramp-boundary
+   hysteresis, post-fill trough windowing, vacuous-pass rejection (no drop / no
+   post-drop sample), and stop-edge sample exclusion.
+4. **Verify on Linux and record durable calibration data**: run at least 10
+   consecutive Linux `in_netns` `runner.test_cross_traffic` passes plus
+   `just check` and `just ci`, and record the measured Linux `>= 6.13` fill
+   times and post-fill Cubic troughs (for both `4 Mbit/s / 1 s` and
+   `1 Mbit/s / 1.5 s` queues) directly in
+   [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md)
+   so those measurements survive deletion of this quest.
 
 ## Hosts
 

@@ -33,20 +33,29 @@ Decided 2026-12-31 (orchestrator, `/quest-import` triage of `#343`):
 
 Implementation steps:
 
-1. **Bump `moq` in `flake.lock`**: update the `moq` flake input from
-   `ca4b1d7eafc986e5b1ac1f801701d5adc47f929d` to a revision closing
-   [moq-dev/moq#15095](https://github.com/moq-dev/moq/issues/15095). Because
-   upstream `main` is 43+ commits ahead of `ca4b1d7e`, verify `just check` and
-   `just ci` pass cleanly including any `moq-relay` stats or `moq` CLI changes.
+1. **Bump `moq` across all locked pins**: update the `moq` flake input in
+   `flake.lock` from `ca4b1d7eafc986e5b1ac1f801701d5adc47f929d` to a revision
+   closing [moq-dev/moq#15095](https://github.com/moq-dev/moq/issues/15095),
+   update the six `moq` git dependencies in
+   `adapters/voice-moq-native/Cargo.toml` and `Cargo.lock` to the same revision
+   (enforced by `cargo_and_flake_pin_one_moq` in
+   `adapters/voice-moq-native/src/main.rs:212-220`), and refresh
+   `lockHash`/`outputHash` in `adapters/voice-moq-js/package.nix` if upstream
+   `bun.lock` changed. Because upstream `main` is 43+ commits ahead of
+   `ca4b1d7e`, verify `just check` and `just ci` pass cleanly including any
+   `moq-relay` stats or `moq` CLI changes.
 2. **Add failure-only diagnostics in `adapters/moq-native/test_adapter.py`**:
    around line `401` in `test_rendition_switch`, when
    `frames != sorted(set(frames))`, read the capture's `metrics.ndjson` and
    include `index`, `pts`, `wall`, `at`, `width`, and `height` around every
    duplicate frame in the assertion failure message—without altering capture
-   behavior or relaxing `self.assertEqual(frames, sorted(set(frames)))`.
-3. **Verify on Linux**: run repeated Linux `moq-native` live gate runs
-   (`python3 -m unittest discover -v -s adapters/moq-native -p test_adapter.py`),
-   `just check`, and `just ci`, confirming zero duplicate frames across
+   behavior or relaxing `self.assertEqual(frames, sorted(set(frames)))`. (This
+   diagnostic step has no upstream dependency and may optionally land ahead of
+   the `#15095` wait if another flake occurs before the pin bump.)
+3. **Verify on Linux**: run at least 10 consecutive Linux runs of
+   `test_rendition_switch`
+   (`python3 -m unittest discover -v -s adapters/moq-native -p test_adapter.py -k test_rendition_switch`),
+   plus `just check` and `just ci`, confirming zero duplicate frames across
    rendition switches.
 
 Evidence and code pointers:
