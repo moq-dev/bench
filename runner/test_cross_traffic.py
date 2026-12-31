@@ -4,6 +4,7 @@ import select
 import unittest
 
 from . import netns, cross_traffic
+from .test_cross_traffic_helpers import TroughTracker
 from .testing import in_netns, on_linux
 
 
@@ -70,7 +71,7 @@ class CrossTrafficCounters(unittest.TestCase):
 
 class TroughTrackerTests(unittest.TestCase):
     def tracker(self, stop=100):
-        return cross_traffic.TroughTracker(500_000, stop)
+        return TroughTracker(500_000, stop)
 
     def test_arms_only_after_fill_and_tracks_after_drop(self):
         tracker = self.tracker()
@@ -79,7 +80,11 @@ class TroughTrackerTests(unittest.TestCase):
         self.assertFalse(tracker.observe(400_000, 0, 20))
         self.assertTrue(tracker.armed)
         self.assertFalse(tracker.observe(499_620, 1, 30))
-        self.assertTrue(tracker.observe(349_734, 1, 40))
+        self.assertFalse(tracker.observe(349_734, 1, 40))
+        self.assertFalse(tracker.observe(400_000, 1, 50))
+        self.assertFalse(tracker.observe(499_620, 2, 60))
+        self.assertTrue(tracker.observe(349_734, 2, 70))
+        self.assertFalse(tracker.observe(400_000, 2, 80))
         self.assertEqual(tracker.result(), 349_734)
 
     def test_rejects_vacuous_windows_without_drop_or_post_drop_sample(self):
@@ -88,19 +93,22 @@ class TroughTrackerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no tbf drop"):
             tracker.result()
         tracker.observe(400_000, 1, 20)
-        with self.assertRaisesRegex(ValueError, "no post-drop sample"):
+        with self.assertRaisesRegex(ValueError, "no post-drop recovery"):
             tracker.result()
-        tracker.observe(499_620, 1, 30)
-        with self.assertRaisesRegex(ValueError, "no post-drop fall"):
+        tracker.observe(349_734, 1, 30)
+        tracker.observe(400_000, 1, 40)
+        with self.assertRaisesRegex(ValueError, "no post-drop recovery"):
             tracker.result()
 
     def test_excludes_stop_edge_samples(self):
         tracker = self.tracker(stop=50)
         tracker.observe(400_000, 0, 10)
         tracker.observe(499_620, 1, 20)
-        self.assertFalse(tracker.observe(100_000, 1, 50))
-        self.assertFalse(tracker.observe(100_000, 1, 60))
-        with self.assertRaisesRegex(ValueError, "no post-drop sample"):
+        self.assertFalse(tracker.observe(100_000, 1, 30))
+        self.assertFalse(tracker.observe(400_000, 1, 40))
+        self.assertFalse(tracker.observe(100_000, 2, 45))
+        self.assertFalse(tracker.observe(100_000, 2, 50))
+        with self.assertRaisesRegex(ValueError, "no post-drop recovery"):
             tracker.result()
 
     def test_rejects_counter_regression(self):
@@ -114,6 +122,10 @@ class TroughTrackerTests(unittest.TestCase):
         tracker.observe(201_362, 0, 10)
         tracker.observe(400_000, 1, 20)
         tracker.observe(349_734, 1, 30)
+        tracker.observe(400_000, 1, 40)
+        tracker.observe(400_000, 2, 50)
+        tracker.observe(349_734, 2, 60)
+        tracker.observe(400_000, 2, 70)
         self.assertEqual(tracker.result(), 349_734)
 
 
@@ -123,22 +135,25 @@ class LiveCrossTraffic(unittest.TestCase):
         script = r'''
 import select
 from runner import netns, cross_traffic
+from runner.test_cross_traffic_helpers import TroughTracker
 netns.check_support()
 up, down = netns.Link("veth-a"), netns.Link("veth-b", "peer")
 links = {"up": up, "down": down}
 netns.setup("peer", "veth-a", "veth-b")
 profile = {"delay": "0ms", "rate": {"bits_per_second": 4_000_000, "burst": 1500, "queue": "1s"},
-           "cross_traffic": {"start": "0s", "stop": "12s"}}
+           "cross_traffic": {"start": "0s", "stop": "20s"}}
 netns.impair(up, profile, 1)
 netns.impair(down, {}, 1)
 up.count_egress(cross_traffic=True)
 down.count_egress(cross_traffic=True)
 traffic = cross_traffic.CrossTraffic("peer", "up", profile, links)
-start, stop = netns.now() + 100, netns.now() + 12100
+start, stop = netns.now() + 100, netns.now() + 20100
 traffic.start(start, stop)
 queue = cross_traffic.cross_traffic_queue_bytes(profile)
-tracker = cross_traffic.TroughTracker(queue, stop)
+tracker = TroughTracker(queue, stop)
 while netns.now() < stop:
+    if traffic.sender is not None and traffic.sender.poll() is not None:
+        raise RuntimeError("cross-traffic sender exited during trough capture")
     reading = {"up": up.counters(), "down": down.counters()}
     traffic.sample(reading)
     backlog = cross_traffic.bottleneck_qdisc(reading["up"]["qdiscs"])["backlog"]
@@ -156,10 +171,12 @@ snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)
 offered = netns.cross_traffic_counter(snapshot["up"]["egress_filters"])["bytes"]
 delivered = netns.cross_traffic_counter(snapshot["down"]["ingress_filters"])["bytes"]
 traffic.evidence(offered, delivered)
-print(traffic.peak_backlog_bytes, tracker.result(), offered, delivered)
+print(traffic.peak_backlog_bytes, int(tracker.armed_at_ms - traffic.scheduled_start_ms), tracker.result(), offered, delivered)
 '''
-        peak, trough, offered, delivered = map(int, in_netns("-c", script).strip().split())
+        peak, fill_ms, trough, offered, delivered = map(int, in_netns("-c", script).strip().split())
         self.assertGreaterEqual(peak, 400_000)
+        self.assertGreaterEqual(fill_ms, 0)
+        self.assertLess(fill_ms, 10_000)
         self.assertGreaterEqual(trough, 200_000)
         self.assertGreater(offered, 0)
         self.assertGreater(delivered, 0)
@@ -168,12 +185,13 @@ print(traffic.peak_backlog_bytes, tracker.result(), offered, delivered)
         script = r'''
 import select
 from runner import netns, cross_traffic
+from runner.test_cross_traffic_helpers import TroughTracker
 netns.check_support()
 up, down = netns.Link("veth-a"), netns.Link("veth-b", "peer")
 links = {"up": up, "down": down}
 netns.setup("peer", "veth-a", "veth-b")
 profile = {"delay": "0ms", "rate": {"bits_per_second": 1_000_000, "burst": 1500, "queue": "1.5s"},
-           "cross_traffic": {"start": "0s", "stop": "10s", "pre_fill": True, "min_start_backlog_ratio": 0.4}}
+           "cross_traffic": {"start": "0s", "stop": "20s", "pre_fill": True, "min_start_backlog_ratio": 0.4}}
 netns.impair(up, {}, 1)
 netns.impair(down, profile, 1)
 up.count_egress(cross_traffic=True)
@@ -181,10 +199,12 @@ down.count_egress(cross_traffic=True)
 traffic = cross_traffic.CrossTraffic("peer", "down", profile, links)
 traffic.prefill()
 queue = cross_traffic.cross_traffic_queue_bytes(profile)
-deadline = netns.now() + 20_000
+prefill_started = traffic.scheduled_start_ms
 while True:
-    if netns.now() >= deadline:
-        raise RuntimeError("cross-traffic pre-fill did not reach the fill floor")
+    if netns.now() - prefill_started >= 10_000:
+        raise RuntimeError("cross-traffic pre-fill exceeded the measured fill bound")
+    if traffic.sender is not None and traffic.sender.poll() is not None:
+        raise RuntimeError("cross-traffic sender exited during pre-fill")
     reading = {"up": up.counters(), "down": down.counters()}
     traffic.sample(reading)
     qdisc = cross_traffic.bottleneck_qdisc(reading["down"]["qdiscs"])
@@ -194,10 +214,12 @@ while True:
         break
     select.select([], [], [], .05)
 traffic.mark_anchor(anchor_reading, anchor)
-tracker = cross_traffic.TroughTracker(queue, traffic.scheduled_stop_ms)
+tracker = TroughTracker(queue, traffic.scheduled_stop_ms)
 anchor_qdisc = cross_traffic.bottleneck_qdisc(anchor_reading["down"]["qdiscs"])
 tracker.observe(anchor_qdisc["backlog"], anchor_qdisc.get("drops", 0), anchor)
 while netns.now() < traffic.scheduled_stop_ms:
+    if traffic.sender is not None and traffic.sender.poll() is not None:
+        raise RuntimeError("cross-traffic sender exited during trough capture")
     reading = {"up": up.counters(), "down": down.counters()}
     traffic.sample(reading)
     qdisc = cross_traffic.bottleneck_qdisc(reading["down"]["qdiscs"])
@@ -209,12 +231,15 @@ offered = traffic._sender_report["offered_bytes"]
 sent = netns.cross_traffic_counter(snapshot["down"]["egress_filters"])["bytes"]
 delivered = netns.cross_traffic_counter(snapshot["up"]["ingress_filters"])["bytes"]
 traffic.evidence(sent, delivered)
-print(traffic.peak_backlog_bytes, traffic.start_backlog_bytes, tracker.result(), offered, sent, delivered)
+print(traffic.peak_backlog_bytes, traffic.start_backlog_bytes,
+      int(tracker.armed_at_ms - traffic.scheduled_start_ms), tracker.result(), offered, sent, delivered)
 '''
-        peak, start_backlog, trough, offered, sent, delivered = map(int, in_netns("-c", script).strip().split())
+        peak, start_backlog, fill_ms, trough, offered, sent, delivered = map(int, in_netns("-c", script).strip().split())
         self.assertGreaterEqual(peak, 150_000)
         self.assertGreaterEqual(start_backlog, 75_000)
-        self.assertGreaterEqual(trough, 20_000)
+        self.assertGreaterEqual(fill_ms, 0)
+        self.assertLess(fill_ms, 10_000)
+        self.assertGreaterEqual(trough, 75_000)
         self.assertGreater(offered, 0)
         self.assertGreater(sent, 0)
         self.assertGreater(delivered, 0)

@@ -118,12 +118,24 @@ backlog at 9,047–9,087 ms, first recorded a `tbf` drop at 9,848–9,873 ms,
 and measured first-cycle post-drop troughs of 380,014–383,042 B (median
 381,528 B). The 1 Mbit/s / 1.5 s queue (187,500 B) reached 80% at
 6,629–6,666 ms, first dropped at 7,256–7,301 ms, and measured first-cycle
-post-drop troughs of 136,260–137,774 B (median 136,260 B). Repeated anchored
-1 Mbit/s runs reached 24,224–36,336 B on later loss cycles, so the live test
-uses a grounded 20,000 B diagnostic floor for that measured trough and keeps
-the 75,000 B start-backlog floor. The 4 Mbit/s test keeps the 200,000 B
-occupancy floor and a 12 s stop edge for its first loss cycle. Both tests
-require a post-fill drop and a later sample below the 80% fill threshold.
+post-drop troughs of 136,260–137,774 B (median 136,260 B).
+
+The earlier 24,224 B reading came from the old fixed 5 s anchor, whose queue
+backlog was only 90,840 B. `ss -ti` showed the initial Cubic loss recovery
+with `cwnd` falling from about 183 to 127, `ssthresh=130`, and 58
+retransmits. It was therefore the initial slow-start recovery drain, not a
+steady-state trough. The live tests now anchor at the measured 80% fill point,
+wait for that drop/fall/recovery event, and measure the following cycle. The
+4 Mbit/s test uses a 20 s window and retains the 200,000 B occupancy floor.
+The 1 Mbit/s test retains the 75,000 B trough and start-backlog floors. Both
+tests retain the measured fill-time bound of less than 10 s and exclude
+stop-edge samples. Two anchored runs with this complete-cycle tracker measured
+136,260 B and 137,774 B. A ten-run shared-host stability sequence later
+produced one 31,794 B trough on run 5 while the 75,000 B floor remained in
+place. The host was concurrently loaded, and the sender's available process
+telemetry did not establish whether that event was scheduler starvation or a
+genuine Cubic cycle. The floor therefore remains unchanged and the PR is held
+for that decision.
 
 ## Required
 
