@@ -4,6 +4,7 @@ import argparse
 import ctypes
 import itertools
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -599,6 +600,28 @@ def _number(value):
     return "none" if value is None else f"{value:.4g}"
 
 
+def verification_epochs(all_epochs):
+    """Return the Voice epochs a verification command should measure."""
+    return registry.SELECTABLE if all_epochs else (registry.SELECTED.number,)
+
+
+def epoch_output_path(output, number):
+    """Give each epoch in a multi-epoch run its own report path."""
+    return output.with_name(f"{output.stem}-epoch-{number}{output.suffix}")
+
+
+def verify_all_epochs(cache, output):
+    """Run this module once per selectable epoch, preserving process-wide epoch state."""
+    statuses = []
+    environment = {**os.environ, "PYTHONPATH": str(ROOT), registry.VARIABLE: ""}
+    for number in verification_epochs(True):
+        report = epoch_output_path(output, number)
+        command = [sys.executable, "-m", "grader.voice.calibrate", "--verify", "--epoch", str(number),
+                   "--cache", str(cache), "--output", str(report)]
+        statuses.append(subprocess.run(command, cwd=ROOT, env={**environment, registry.VARIABLE: str(number)}, check=False).returncode)
+    return statuses
+
+
 def verify_table(report):
     """Format the full-corpus verification as Markdown."""
     clean = []
@@ -634,9 +657,15 @@ def main():
     registry.choose(parser)
     parser.add_argument("--verify", action="store_true", required=True, help="regress the active recognizer over the full corpus")
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/moq-bench")
-    parser.add_argument("--output", type=Path, help="JSON report path (default: .tmp/voice-calibrate/verify.json)")
+    parser.add_argument("--all-epochs", action="store_true", help="verify the active and staged epochs")
+    parser.add_argument("--output", type=Path, help="JSON report path (default: .tmp/voice-calibrate/verify.json; --all-epochs adds -epoch-N)")
     args = parser.parse_args()
     output = (args.output or ROOT / ".tmp/voice-calibrate/verify.json").resolve()
+    if args.all_epochs:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        statuses = verify_all_epochs(args.cache.resolve(), output)
+        print("\n".join(f"Epoch {number}: {epoch_output_path(output, number)}" for number in verification_epochs(True)))
+        sys.exit(bool(any(statuses)))
     output.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     with tempfile.TemporaryDirectory(dir=output.parent) as work:
