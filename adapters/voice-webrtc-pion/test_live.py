@@ -4,7 +4,7 @@ import subprocess
 import unittest
 
 from grader.voice import registry
-TTS_LONG = "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-1500-mid"
+TTS_LONG = "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-2000"
 
 
 from adapters.voice_live import Live, StagedRebind

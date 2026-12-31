@@ -24,7 +24,7 @@ from runner.voice import run
 from runner.voice.matrix import POLICY, VOICE_SWEPT_LATENCY_MS, VoiceCell
 
 ROWS = ("moq-native-direct", "moq-native-relay")
-TTS_LONG = "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-1500-mid"
+TTS_LONG = "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-2000"
 SCENARIOS = ("clean", "cold-connect-200", *(f"blackout-1500-mid-max-{limit}" for limit in VOICE_SWEPT_LATENCY_MS), TTS_LONG, "nat-rebind")
 
 
