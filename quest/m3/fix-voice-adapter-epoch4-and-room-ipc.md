@@ -1,0 +1,99 @@
+# [M] Fix Voice adapter Epoch 4 rebind/outage, AEC overlap, and room.py IPC bugs
+
+## Goal
+
+Fix five verified correctness bugs across the Voice adapters and shared AEC
+room daemon (`voice-webrtc-livekit`, `voice-moq-native`, `voice-moq-js`,
+`adapters/chromium/room.py`, `voice-webrtc-pion`, and `voice-webrtc-chrome`),
+and close the unit and offline-rebind test gaps that allowed them to ship.
+
+## Plan
+
+Decided 2026-12-31 (orchestrator, `/quest-plan` from repo-wide read-only bug
+hunt):
+
+- ✅ Fix all five Voice adapter / `room.py` bugs now in `m3` rather than
+  waiting for `voice-moq-native` retirement or Voice Epoch 5, because each fix
+  is backward-compatible with Voice Epochs 3 and 4 and directly prevents silent
+  crashes, 127 s hangs, and false manifest corruption on live Epoch 4+ calls
+  (rejected: leaving `voice-moq-native` and `voice-webrtc-livekit` broken until
+  rebind migration lands upstream).
+- ✅ Keep `adapters/voice-moq-js/agent.ts` fixes surgical and avoid redesigning
+  its WebCodecs/libav loop, which belongs to
+  `/quest/m3/simplify-voice-moq-js-agent-headless.md`.
+
+Implementation steps:
+
+- **`adapters/voice-webrtc-livekit/` clock and `/route` bugs**:
+  - In `adapters/voice-webrtc-livekit/page.mjs:58-61`, compute
+    `interrupted ??= performance.timeOrigin + performance.now() + shift` (or
+    store `offset` directly, matching `voice-webrtc-chrome/peer.js:7,42`) so
+    `rebind_detected_monotonic_ms` is not off by `-performance.timeOrigin`
+    (`~-1.7e12 ms`) when `SignalReconnecting` or `Reconnecting` fires.
+  - In `adapters/voice-webrtc-livekit/session.mjs:74`, return
+    `peerHistory(server.logs).at(-1)?.split(':')[0] ?? null` so `/route` does
+    not throw `TypeError` if queried before LiveKit logs an ICE pair.
+- **`adapters/voice-moq-native/src/caller.rs` post-rebind hop bug**:
+  - At lines `219-231`, query live `Link::read(&connection)` *before* falling
+    back to the initial `OnceLock` `link.get()` (using `link.get()` only when
+    the connection is offline), so a migrated Epoch 4+ connection reports its
+    rebound address (`10.231.0.3`) and does not crash in
+    `self::interface(old_ip)`.
+- **`adapters/voice-moq-js/` AEC overlap timeout, atomic result, and resource
+  leaks**:
+  - In `adapters/voice-moq-js/agent.ts:238-245`, guard the Epoch 4 recovery
+    `timeout` with `config.epoch >= 4 && !config.overlap` (matching `hangup` at
+    line `248` and `page.js:274`) so AEC overlap calls cannot abort mid-reply,
+    discard `speaking`, and emit `encoder_backend: null` / `reply.bytes: 0`.
+  - Delete the dead `signal("abort", ...)` write at `agent.ts:371`.
+  - Write `config.result` atomically (temp file + rename) at `agent.ts:374,395`
+    so a mid-write crash cannot leave a truncated file that masks a non-zero
+    exit in `adapters/voice-moq-js/run:81`.
+  - Close every `AudioData` created in `agent.ts:176-185` after
+    `encoder.encode(...)` and close the temporary `AudioContext` in
+    `adapters/voice-moq-js/page.js:55`.
+- **`adapters/chromium/room.py` IPC deadlock and mic-open race**:
+  - In `adapters/chromium/room.py:125-127`, replace `select.select([sys.stdin])`
+    + buffered `sys.stdin.readline()` with unbuffered `os.read(0, ...)` line
+    framing so pipelined commands (`interrupt\nstop\n`) arriving in one 10 ms
+    tick never deadlock in Python's `TextIOWrapper` buffer.
+  - In `adapters/chromium/room.py:97-103`, catch `BlockingIOError` on the
+    `os.read(microphone, 1 << 16)` drain fallback when PulseAudio drains the
+    pipe concurrently as Chromium opens the microphone.
+  - In `adapters/chromium/driver.mjs:57-77` (and `voice-moq-js/caller.mjs:40`),
+    wire unexpected `room.py` exit into `fail(...)` so mid-call room crashes
+    surface immediately instead of hanging until `stopRoom()`.
+- **`adapters/voice-webrtc-pion` and `adapters/voice-webrtc-chrome` Epoch 4
+  offline-rebind handling**:
+  - In `adapters/voice-webrtc-pion/peer.go:118-120` and `main.go:435-465,546-563,674-678`,
+    add a context/timeout to `c.post` HTTP signaling, avoid holding `restartMu`
+    across an unbounded TCP SYN stall during Epoch 4 outage teardown, and treat
+    post-rebind `PeerConnectionStateFailed` / `/restart` signaling failures as
+    a gradable Epoch 4+ outage instead of calling `log.Fatal`.
+  - In `adapters/voice-webrtc-chrome/peer.js:169-207` and `session.mjs:47-57`,
+    abort/bound in-flight `exchange('/restart', offer)` when the Epoch 4
+    recovery deadline expires instead of hanging ~127 s on TCP SYN timeout or
+    calling `reportError` on a dead post-rebind link.
+- **Unit and live tests**:
+  - Add unit tests for `adapters/voice-webrtc-livekit/` (`SignalReconnecting` /
+    `Reconnecting` monotonic clock shift and empty `/route` history),
+    `adapters/chromium/room.py` live `run()` loop (pipelined `interrupt`+`stop`,
+    non-blocking mic drain `BlockingIOError`, VAD trigger),
+    `adapters/voice-moq-js/agent.ts` Epoch 4 overlap vs outage state machine,
+    and `adapters/voice-webrtc-pion/` Go unit tests (WAV framing and Epoch 4
+    outage handling).
+  - Add Epoch 4 offline-rebind (`100%` post-rotation loss, matching
+    `MoqJsStagedRebindOffline`) live tests for `voice-webrtc-pion` and
+    `voice-webrtc-chrome`.
+- Run `just check` and `just ci`.
+
+## Hosts
+
+- linux - live Voice Epoch 4 offline-rebind and PulseAudio `room.py` tests run on Linux
+
+## Related
+
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - active Epoch 4 cutover PR
+- [Prune Voice Epoch 3 adapter compat branches and staged test chains](/quest/m3/prune-voice-epoch-3-compat.md) - post-cutover cleanup across the same Voice adapters
+- [Simplify adapters/voice-moq-js/agent.ts onto headless Node/Bun @moq audio API](/quest/m3/simplify-voice-moq-js-agent-headless.md) - upstream-blocked follow-up replacement for `agent.ts`
+- [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m4/retire-voice-moq-native-crate.md) - upstream-blocked follow-up retirement for `voice-moq-native`
