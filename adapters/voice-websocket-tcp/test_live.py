@@ -9,7 +9,8 @@ TTS_LONG = "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-bl
 from adapters.voice_live import Live, StagedRebind
 from runner.voice.matrix import VoiceCell
 
-SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-mid", TTS_LONG, "nat-rebind")
+SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-mid", TTS_LONG,
+             *(("nat-rebind",) if registry.SELECTED.number < 4 else ()))
 
 
 class WebSocket(Live):
@@ -66,6 +67,7 @@ class WebSocket(Live):
 
         self.each(TTS_LONG, check)
 
+    @unittest.skipIf(registry.SELECTED.number >= 4, "Epoch 4 covers nat-rebind in StagedRebind")
     def test_rebind_reconnects(self):
         def check(folder, manifest, _):
             self.assert_rebound(folder)
