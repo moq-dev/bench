@@ -401,7 +401,9 @@ class Live(unittest.TestCase):
                 diagnostics = ""
                 if frames != sorted(set(frames)):
                     records = []
-                    metrics = evidence / "metrics.ndjson"
+                    role = "peer" if mode == "sender" else "impaired"
+                    metrics = (self.root / f"moq-native-relay-cellular-step-{mode}" / role /
+                               f"moq-{role}" / "metrics.ndjson")
                     for line in metrics.read_text().splitlines():
                         record = json.loads(line)
                         if record.get("type") == "frame":
