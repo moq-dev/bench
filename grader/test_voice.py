@@ -21,7 +21,7 @@ import numpy as np
 
 from . import audio, perceptual
 from .audio import STEP, VOICE_PILOT, pilot, read_wav, visqol, write_wav
-from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, stamp_voice, validate_voice_manifest
+from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, stamp_voice, stamp_voice_from_cache, validate_voice_manifest
 from .voice import align, calibrate, clock as voice_clock, model, registry, score
 from .voice.full_band import locate as full_band_locate
 from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
@@ -57,7 +57,8 @@ def score_uplink(reference, capture, asset, *, timestamps=None, **options):
     """Synthetic captures play on a uniform clock unless the test records its own."""
     if timestamps is None:
         timestamps = dict(origin_ms=0, audio=[dict(sample=0, capture_ms=0)] if len(capture) else [])
-    return score.score_uplink(reference, capture, {**VOICE_PILOT, **asset}, timestamps=timestamps, **options)
+    # The chip length sets the rate, and an asset may bring its own.
+    return score.score_uplink(reference, capture, {**VOICE_PILOT, "pilot_chip_rate_hz": None, **asset}, timestamps=timestamps, **options)
 
 
 @contextmanager
@@ -992,7 +993,9 @@ class VoiceTracking(unittest.TestCase):
     def test_epoch_four_opus_pilot_round_trip_has_no_buzz(self):
         # Voice calibration repeats this on every pinned speech clip.
         speech, _ = spoken(1)
-        corpus = {"pilot_chip_samples": 9, "pilot_seed": 1, "pilot_amplitude": 400}
+        policy = registry.policy(registry.EPOCHS[4])
+        corpus = {**VOICE_PILOT, "pilot_seed": policy["pilot_seed"], "pilot_chip_samples": policy["pilot_chip_samples"],
+                  "pilot_chip_rate_hz": 48_000 / policy["pilot_chip_samples"]}
         stamped = np.clip(speech.astype(np.int32) + audio.pilot(len(speech), corpus), -32768, 32767).astype(np.int16)
         capture = calibrate.opus(stamped, 48)
         matches, _ = _alignment(stamped, capture, np.arange(len(capture)) / 48, corpus)
@@ -1145,8 +1148,10 @@ class VoiceTracking(unittest.TestCase):
 
 class CorpusFixture(unittest.TestCase):
     @staticmethod
-    def pilot_chip_samples():
-        return registry.policy().get("pilot_chip_samples", 8)
+    def pilot():
+        """Return the chip length and seed that this epoch stamps."""
+        policy = registry.policy()
+        return tuple(policy.get(key, VOICE_PILOT[key]) for key in ("pilot_chip_samples", "pilot_seed"))
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -1179,18 +1184,43 @@ class VoiceCorpus(CorpusFixture):
     def test_schema_and_deterministic_pilot(self):
         validate_voice_manifest(self.manifest)
         first, second = self.root / "first", self.root / "second"
-        stamp_voice(self.manifest, self.files, first, self.pilot_chip_samples())
-        stamp_voice(self.manifest, self.files, second, self.pilot_chip_samples())
+        stamp_voice(self.manifest, self.files, first, *self.pilot())
+        stamp_voice(self.manifest, self.files, second, *self.pilot())
         self.assertEqual((first / "corpus.json").read_bytes(), (second / "corpus.json").read_bytes())
         for asset_id, _, _ in VOICE_ASSETS:
             self.assertEqual((first / f"{asset_id}.wav").read_bytes(), (second / f"{asset_id}.wav").read_bytes())
         stamped = json.loads((first / "corpus.json").read_text())
         self.assertEqual(stamped["schema_version"], 1)
         self.assertEqual(stamped["pilot_amplitude"], 400)
-        self.assertEqual(stamped["pilot_seed"], 1)
+        for section in (stamped, *stamped["assets"]):
+            self.assertEqual((section["pilot_chip_samples"], section["pilot_seed"]), self.pilot())
         self.assertNotIn("stamped_path", stamped["assets"][0])
         self.assertEqual(abs(read_wav(first / "caller-turn-01.wav")[0]), 400)
         self.assertEqual(read_wav(first / "rir-small-room.wav")[0], 0)
+
+    def test_each_epoch_stamps_its_own_pilot(self):
+        manifest = self.root / "manifest.json"
+        manifest.write_text(json.dumps(self.manifest))
+        pins = {url: self.files[name] for name, url, _ in VOICE_ASSETS}
+        raw = read_wav(self.files["caller-turn-01"])
+        for number, chip, seed, floor in ((3, 8, 1, 4.4), (4, 11, 3, 4.4)):
+            policy = registry.policy(registry.EPOCHS[number])
+            output = self.root / f"epoch-{number}"
+            with self.subTest(epoch=number), patch.object(registry, "policy", return_value=policy), \
+                    patch("grader.stamp.fetch", side_effect=lambda _, asset: pins.get(asset[0], manifest)):
+                self.assertEqual((*self.pilot(), policy["min_visqol_mos"]), (chip, seed, floor))
+                stamp_voice_from_cache(self.root, output)
+                corpus = json.loads((output / "corpus.json").read_text())
+                for section in (corpus, *corpus["assets"]):
+                    self.assertEqual((section["pilot_chip_samples"], section["pilot_seed"]), (chip, seed))
+                chips = np.random.default_rng(seed).choice([-400, 400], -(-len(raw) // chip)).repeat(chip)[:len(raw)]
+                np.testing.assert_array_equal(read_wav(output / "caller-turn-01.wav").astype(int) - raw, chips)
+
+    def test_rejects_an_invalid_pilot_seed(self):
+        for seed in (-1, 1.0, "1", True, None):
+            with self.subTest(seed=seed), self.assertRaisesRegex(ValueError, "invalid pilot seed"):
+                stamp_voice(self.manifest, self.files, self.root / "bad", pilot_seed=seed)
+        self.assertFalse((self.root / "bad").exists())
 
     def test_rejects_bad_format_and_digest(self):
         bad = dict(self.manifest)
@@ -1206,7 +1236,7 @@ class VoiceCorpus(CorpusFixture):
 
     def test_stamped_fixture_grades_end_to_end(self):
         first = self.root / "fixture"
-        stamp_voice(self.manifest, self.files, first, self.pilot_chip_samples())
+        stamp_voice(self.manifest, self.files, first, *self.pilot())
         capture = self.root / "capture"
         capture.mkdir()
         write_wav(capture / "audio.wav", read_wav(first / "caller-turn-01.wav"))
@@ -1264,7 +1294,7 @@ class VoiceCorpus(CorpusFixture):
         write_wav(self.files["caller-turn-01"], near)
         write_wav(self.files["downlink-reply-01"], render)
         write_wav(self.files["rir-small-room"], np.array([16384]))
-        stamp_voice(self.manifest, self.files, self.stamped, self.pilot_chip_samples())
+        stamp_voice(self.manifest, self.files, self.stamped, *self.pilot())
         self.mic = read_wav(self.stamped / "caller-turn-01.wav")
         self.render = read_wav(self.stamped / "downlink-reply-01.wav")
         self.echo = np.roll(render, 20 * 48)
@@ -1369,6 +1399,22 @@ class VoiceCorpus(CorpusFixture):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
                 self.run_grade(self.mic)
             path.write_text(json.dumps(corpus))
+        # Another epoch's pilot, on the whole fixture or on one clip.
+        for key in ("pilot_seed", "pilot_chip_samples", "pilot_amplitude"):
+            for value in (corpus[key] + 2, -1, str(corpus[key]), None):
+                path.write_text(json.dumps({**corpus, key: value}))
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, f"invalid {key}"):
+                    self.run_grade(self.mic)
+                assets = [{**asset, key: value} if asset["id"] == "caller-turn-01" else asset for asset in corpus["assets"]]
+                path.write_text(json.dumps({**corpus, "assets": assets}))
+                with self.subTest(asset="caller-turn-01", key=key, value=value), self.assertRaisesRegex(ValueError, f"conflicting {key}"):
+                    self.run_grade(self.mic)
+        path.write_text(json.dumps(corpus))
+        # A fixture that agrees with itself still has to match the epoch.
+        policy = registry.policy()
+        with patch.object(registry, "policy", return_value={**policy, "pilot_seed": corpus["pilot_seed"] + 1}), \
+                self.assertRaisesRegex(ValueError, "invalid pilot_seed"):
+            self.run_grade(self.mic)
         for config in (None, {}, dict(VOICE_PILOT, pilot_chip_rate_hz=6001)):
             with self.subTest(config=config), self.assertRaises(ValueError):
                 pilot(480, config)
@@ -1506,7 +1552,7 @@ class VoiceCorpus(CorpusFixture):
             if asset["id"] == "caller-turn-01":
                 asset["speech_windows_ms"] = [[40, 240]]
         self.stamped = self.root / "early"
-        stamp_voice(self.manifest, self.files, self.stamped, self.pilot_chip_samples())
+        stamp_voice(self.manifest, self.files, self.stamped, *self.pilot())
         self.mic = read_wav(self.stamped / "caller-turn-01.wav")
         write_wav(self.capture / "downlink.wav", read_wav(self.stamped / "downlink-reply-01.wav"))
         self.clock("downlink_timestamps.json", 0, [(0, 0)])
@@ -1591,7 +1637,7 @@ class VoiceCalibration(CorpusFixture):
         self.assertEqual(decode, "ffmpeg -v error -i x.opus out.wav".split())
 
     def test_pilot_checks_catch_residue_and_fabricated_tails(self):
-        stamp_voice(self.manifest, self.files, self.root / "ref", self.pilot_chip_samples())
+        stamp_voice(self.manifest, self.files, self.root / "ref", *self.pilot())
         names = calibrate.CALLERS + calibrate.REPLIES
         raw = {name: read_wav(self.files[name]) for name in names}
         stamped = {name: read_wav(self.root / f"ref/{name}.wav") for name in names}
@@ -1652,7 +1698,7 @@ class Unanswered(CorpusFixture):
 
     def grade(self, backend=dict(profile="nat-rebind", rebinds=0), handoffs=(), samples=0):
         stamped, capture = self.root / "stamped", self.root / "capture"
-        stamp_voice(self.manifest, self.files, stamped, self.pilot_chip_samples())
+        stamp_voice(self.manifest, self.files, stamped, *self.pilot())
         capture.mkdir()
         shutil.copy(stamped / "caller-turn-01.wav", capture / "audio.wav")
         write_wav(capture / "downlink.wav", np.zeros(samples, "i2"))

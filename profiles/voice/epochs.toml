@@ -19,5 +19,5 @@ policy = "profiles/voice-epoch-3/policy.toml"
 
 [epochs.4]
 first_schema = 21
-schema_version = 22
+schema_version = 23
 policy = "profiles/voice-epoch-4/policy.toml"
