@@ -92,6 +92,10 @@ Implementation steps:
   - Register adapter files and tests in `quest.toml` (`test_cache.py`) and run
     `just check` and `just ci`.
 
+## Waiting
+
+- moq-dev/moq: wait until [moq-dev/moq#15050](https://github.com/moq-dev/moq/issues/15050) (expose peer route and served-payload byte telemetry in `moq export hls` so `AGENTS.md` Rule 3 can populate `encoded_bytes.down` without forbidden Rule 8 workarounds) lands on `moq-dev/moq` `main`. Check: [moq-dev/moq#15050](https://github.com/moq-dev/moq/issues/15050) is closed on upstream `main` and `moq export hls --help` exposes peer/egress telemetry (bumping `flake.lock` is this quest's first implementation step).
+
 ## Hosts
 
 - linux - two-netns netem capture, Chromium MSE playback, and TCP hop verification run on Linux
