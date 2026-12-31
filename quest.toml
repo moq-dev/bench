@@ -44,7 +44,7 @@ run = "python3 -m unittest -v grader.test_av_registry"
 [tests.runner]
 tier = "pr"
 paths = ["runner/*.py", "runner/voice/**", "runner/fixtures/**", "grader/*.py", "grader/av/**", "grader/voice/**", "profiles/**", "flake.lock"]
-run = "python3 -m unittest -v runner.test_runner"
+run = "python3 -m unittest -v runner.test_runner && BENCH_AV_EPOCH=2 python3 -m unittest -v -kCrossTrafficScore runner.test_runner"
 
 [tests.batch]
 tier = "pr"
@@ -302,7 +302,7 @@ run = "python3 -m unittest -v publish.test_bundle"
 tier = "pr"
 dev_shell = "publish"
 paths = ["publish/**", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock", "grader/av/**", "profiles/av/**", "profiles/epoch-2/**"]
-run = "python3 -m unittest -v publish.test_publish && BENCH_VOICE_EPOCH=4 python3 -m unittest -v -kStagedRebind publish.test_publish"
+run = "python3 -m unittest -v publish.test_publish && BENCH_AV_EPOCH=2 python3 -m unittest -v -kTcpBloat publish.test_publish && BENCH_VOICE_EPOCH=4 python3 -m unittest -v -kStagedRebind publish.test_publish"
 
 [tests.site]
 tier = "pr"

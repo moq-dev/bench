@@ -505,15 +505,17 @@ if stop_ms is not None and time.monotonic_ns() / 1e6 >= stop_ms:
     raise RuntimeError('cross-traffic sender missed its start edge')
 sockets, offered = [], 0
 try:
+    actual_start = None
     for index in range(flows):
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(connect_timeout)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_CONGESTION, b'cubic')
         sock.bind((source, ports + index))
+        if index == 0:
+            actual_start = time.monotonic_ns() / 1e6
         sock.connect((target, 19231))
         sock.setblocking(False)
         sockets.append(sock)
-    actual_start = time.monotonic_ns() / 1e6
     payload = bytes(65536)
     while stop_ms is None or time.monotonic_ns() / 1e6 < stop_ms:
         read_stop()

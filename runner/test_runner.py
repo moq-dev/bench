@@ -134,6 +134,23 @@ class Runner(Folder):
         self.assertEqual(verdict["scored_bytes"], 3700)
         self.assertEqual(verdict["offered_bytes"], 4000)
 
+    @unittest.skipUnless("tcp-bloat" in POLICY["duration_s"], "Epoch 2 only")
+    def test_CrossTrafficScore_step_options_and_receiver_mirror(self):
+        from .__main__ import step_options
+        sender = Cell("webrtc-chrome-p2p", "bufferbloat", "tcp-bloat", "sender")
+        receiver = replace(sender, mode="receiver")
+        sender_cross = sender.profile_data(1)["up"]["cross_traffic"]
+        receiver_cross = receiver.profile_data(1)["down"]["cross_traffic"]
+        self.assertEqual(receiver_cross, sender_cross)
+
+        (self.root / "evidence").mkdir()
+        (self.root / "evidence/impairment.report.json").write_text(json.dumps(dict(
+            origin_ms=5000,
+            cross_traffic=dict(scheduled_start_ms=15000, scheduled_stop_ms=30000),
+        )))
+        self.assertEqual(step_options(receiver, self.root),
+                         ("--drop-ms", "10000", "--recovery-ms", "25000"))
+
     def scored(self, scenario, before=(700, 0), after=(1700, 0), late=(3, 5), offered=(1000, 2400)):
         """Read these root (bytes, backlog) as the scored seconds begin and end, this many ms late."""
         begin = 5000 + 1000 * POLICY["warmup_s"]
