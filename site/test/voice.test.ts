@@ -23,6 +23,7 @@ import { acceptVoice, rawVoice, read, voice as run, site, texts, voices } from "
 
 const dist = join(site, "dist");
 const html = await read(dist);
+const epoch4 = "tts-blackout-1500-mid" in run.scenarios;
 const at = (path: string) => html.get(path) ?? "";
 const cells = Object.entries(run.cells).map(([path, cell]) => {
 	const [adapter, scenario] = path.split("/");
@@ -38,7 +39,6 @@ const [LATE, ARRIVED, WRONG, HEARD] = [
 ];
 
 test("the Voice matrix drops cellular scenarios and blackouts cover both directions", () => {
-	const epoch4 = "tts-blackout-1500-mid" in run.scenarios;
 	expect(Object.keys(run.scenarios)).toHaveLength(epoch4 ? 32 : 30);
 	expect(cells).toHaveLength(epoch4 ? 207 : 187);
 	expect(run.groups.cellular).toBeUndefined();
@@ -213,7 +213,10 @@ test("every caller test runs at the same max latencies, and a stack without one 
 		const shown = bars(at("/voice/")).filter(({ scenario }) => scenarios.includes(scenario));
 		for (const test of own) {
 			const up = run.scenarios[test.name].direction === "up";
-			expect([test.name, test.limits.map(({ ms }) => ms)]).toEqual([test.name, up ? (epoch4 ? [100, 1000, 5000] : [150, 750, 3000]) : [epoch4 ? 1000 : 750]]);
+			expect([test.name, test.limits.map(({ ms }) => ms)]).toEqual([
+				test.name,
+				up ? (epoch4 ? [100, 1000, 5000] : [150, 750, 3000]) : [epoch4 ? 1000 : 750],
+			]);
 			for (const [adapter, { label, budgeted }] of Object.entries(run.adapters)) {
 				seen.add(budgeted);
 				const names = settings(run, adapter, test);
