@@ -359,7 +359,7 @@ def scored(cell: Cell, report: dict):
         # counter. This keeps warmup backlog out of the score while counting
         # packets that drain after the score begins.
         def media_score_counter(reading):
-            delivered = netns.cross_traffic_counters(reading, cell.direction)["media_delivered"]["bytes"]
+            delivered = cross_traffic.cross_traffic_counters(reading, cell.direction)["media_delivered"]["bytes"]
             backlog = reading[cell.direction]["qdiscs"][0].get("backlog", 0)
             if type(backlog) is not int or backlog < 0:
                 raise ValueError("invalid media queue backlog")
@@ -608,7 +608,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                   pids=dict(impaired=impaired_pid, peer=peer.pid), flows=observer.evidence(),
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
     if traffic is not None:
-        counts = netns.cross_traffic_counters(snapshots[-1], cross_direction)
+        counts = cross_traffic.cross_traffic_counters(snapshots[-1], cross_direction)
         report["cross_traffic"] = traffic.evidence(
             counts["cross_traffic_offered"]["bytes"], counts["cross_traffic_delivered"]["bytes"])
     (runner_dir / "impairment.json").write_text(json.dumps(report))
