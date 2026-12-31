@@ -112,6 +112,10 @@ Implementation steps:
     `adapters/webrtc-mediasoup-sfu/sfu.mjs` RTP deduplication.
 - Run `just check` and `just ci`.
 
+## Required
+
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - respects the active Voice Epoch 4 cutover freeze before editing Voice adapters' WAV parsing and manifest reporting
+
 ## Hosts
 
 - linux - live mediasoup, `moq-js-relay`, and Chromium adapter tests run on Linux
