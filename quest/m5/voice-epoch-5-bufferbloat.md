@@ -112,27 +112,28 @@ Implementation steps:
 
 ### Linux Cubic calibration
 
-Measured on Linux 7.0.0 with the shared cross-traffic harness: ten traced runs
-per queue on a shared host (load average 9-32), sampling `tbf` backlog and drops
-every ~50 ms with `ss -tinmo` and `nstat` alongside. Times are from the flow's
-scheduled start.
+Measured with the shared cross-traffic harness: fourteen traced runs per queue,
+ten on Linux 7.0.0 x86_64 and four on Linux 6.18.68 aarch64, both on shared
+hosts. Each sampled `tbf` backlog and drops every ~50 ms with `ss -tinmo` and
+`nstat` alongside. Times are from the flow's scheduled start.
 
 | | 4 Mbit/s / 1 s (500,000 B) | 1 Mbit/s / 1.5 s (187,500 B) |
 |---|---|---|
 | 80% fill | 9.04-9.10 s | 6.63-6.73 s |
-| First `tbf` drop | 9.85-9.89 s | 7.26-7.32 s |
-| Startup recovery low | 396,668-399,696 B | 136,260 B in seven runs; 19,682, 30,280, and 36,336 B in three |
-| Second loss epoch starts | 14.18-14.23 s | 21.15-21.21 s, or 11.76-11.81 s after a deep startup drain |
+| First `tbf` drop | 9.85-9.89 s | 7.25-7.32 s |
+| Startup recovery low | 395,154-399,696 B | 134,746-137,774 B in ten runs; 19,682-36,336 B in four |
+| Second loss epoch starts | 14.18-14.23 s | 21.15-21.25 s, or 11.76-11.81 s after a deep startup drain |
 | Lowest backlog after startup | 373,958-376,986 B | 136,260-145,344 B |
 
 - Slow start's overshoot drops for about 1-1.5 s, so its burst always spans many
-  samples. A trough must be read per loss epoch: a new epoch starts at the first
-  drop after an observed fall, since a full FIFO is the only source of drops.
-- The three deep 1 Mbit/s drains all fell in the startup recovery, bottoming
+  samples, and its retransmissions can overflow the queue again. Drop bursts are
+  about 1.0 queue delay apart within a recovery and at least 2.0 between loss
+  epochs, so a trough must be read per epoch.
+- The four deep 1 Mbit/s drains all fell in the startup recovery, bottoming
   about 11.7 s after the start. Each run, and no other, counted one
   `TCPLostRetransmit` and accrued 1.2-1.3 s of `rwnd_limited` time: the lost
   retransmission left a hole that filled the receive window and stalled the
-  sender until it was repaired. At least 224,440 B stayed unsent and no RTO
+  sender until it was repaired. At least 225,888 B stayed unsent and no RTO
   fired, so neither sender starvation nor a timeout caused them. No later epoch
   drained this way.
 - An anchor before the startup recovery ends can therefore see about 10% of the

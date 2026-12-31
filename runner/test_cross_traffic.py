@@ -71,89 +71,118 @@ class CrossTrafficCounters(unittest.TestCase):
 
 
 class TroughTrackerTests(unittest.TestCase):
-    # Startup drops straddle two samples, then the recovery drains the queue.
-    SPLIT_STARTUP = ((150_000, 0), (187_000, 20), (186_000, 20), (187_000, 45), (120_000, 45), (31_794, 45),
-                     (100_000, 45), (155_000, 45), (187_000, 46), (137_000, 46), (155_000, 46))
+    """Samples are (seconds, backlog, drops) on a queue that takes one second to drain."""
+
+    STARTUP = ((0, 201_362, 0), (1, 400_000, 0), (2, 499_620, 1), (3, 100_000, 1), (4, 420_000, 1))
+    STEADY = ((5, 499_620, 2), (6, 349_734, 2), (7, 400_000, 2))
 
     def track(self, samples, *, queue=500_000, stop=1000):
-        tracker = TroughTracker(queue, stop)
-        for index, (backlog, drops) in enumerate(samples):
-            tracker.observe(backlog, drops, index * 10)
+        tracker = TroughTracker(queue, 1000, stop * 1000)
+        for at, backlog, drops in samples:
+            tracker.observe(backlog, drops, at * 1000)
         return tracker
 
     def test_arms_only_after_fill_and_skips_the_startup_recovery(self):
-        samples = ((201_362, 0), (199_848, 0), (400_000, 0), (499_620, 1), (100_000, 1), (400_000, 1),
-                   (499_620, 2), (349_734, 2), (400_000, 2))
-        self.assertIsNone(self.track(samples[:2]).armed_at_ms)
-        tracker = self.track(samples)
-        self.assertEqual(tracker.armed_at_ms, 20)
+        self.assertIsNone(self.track(((0, 201_362, 0), (1, 199_848, 0))).armed_at_ms)
+        tracker = self.track(self.STARTUP + self.STEADY)
+        self.assertEqual(tracker.armed_at_ms, 1000)
         self.assertEqual(tracker.result(), 349_734)
 
     def test_startup_drops_split_across_samples_stay_in_the_startup_cycle(self):
-        self.assertEqual(self.track(self.SPLIT_STARTUP, queue=187_500).result(), 137_000)
-        merged = [(backlog, 45 if drops == 20 else drops) for backlog, drops in self.SPLIT_STARTUP]
-        self.assertEqual(self.track(merged, queue=187_500).result(), 137_000)
+        levels = ((150_000, 0), (187_000, 20), (186_000, 20), (187_000, 45), (120_000, 45), (31_794, 45),
+                  (100_000, 45), (155_000, 45), (187_000, 46), (137_000, 46), (155_000, 46))
+        for burst in (20, 45):
+            samples = [(index / 2, backlog, burst if drops == 20 else drops)
+                       for index, (backlog, drops) in enumerate(levels)]
+            with self.subTest(burst=burst):
+                self.assertEqual(self.track(samples, queue=187_500).result(), 137_000)
 
-    def test_steady_drops_split_across_samples_keep_the_trough(self):
-        startup = ((400_000, 0), (499_620, 1), (100_000, 1), (400_000, 1))
-        # The first steady sample may already be falling, and a wobble across
-        # the fill level must not end the cycle before its trough.
-        steady = ((390_000, 2), (401_000, 2), (150_000, 2), (400_000, 2))
-        self.assertEqual(self.track(startup + steady).result(), 150_000)
-        steady = ((499_620, 2), (498_000, 2), (499_620, 3), (150_000, 3), (400_000, 3))
-        self.assertEqual(self.track(startup + steady).result(), 150_000)
+    def test_retransmit_drops_stay_in_the_startup_cycle(self):
+        # Traced at 1 Mbit/s: a partial dip, more drops one queue delay later, then the drain.
+        samples = ((0, 499_620, 1), (.5, 415_000, 1), (1, 499_620, 2), (3, 100_000, 2), (4, 420_000, 2),
+                   (5, 499_620, 3), (6, 349_734, 3), (7, 400_000, 3))
+        self.assertEqual(self.track(samples).result(), 349_734)
+
+    def test_startup_recovery_need_not_fall_below_the_fill_level(self):
+        startup = ((0, 499_620, 1), (1, 401_210, 1), (2, 420_000, 1), (3, 440_000, 1))
+        self.assertEqual(self.track(startup + self.STEADY).result(), 349_734)
+
+    def test_late_samples_do_not_start_an_epoch(self):
+        # The sampler stalls for three queue delays inside the startup recovery.
+        samples = ((0, 499_620, 1), (.5, 440_000, 1), (3.5, 499_620, 2), (4, 100_000, 2), (4.5, 400_000, 2))
+        with self.assertRaisesRegex(ValueError, "no complete"):
+            self.track(samples).result()
+
+    def test_steady_wobble_and_split_drops_keep_the_trough(self):
+        steady = ((5, 390_000, 2), (5.1, 393_028, 2), (5.2, 389_000, 3), (6, 150_000, 3), (7, 400_000, 3))
+        self.assertEqual(self.track(self.STARTUP + steady).result(), 150_000)
+        with self.assertRaisesRegex(ValueError, "no complete"):
+            self.track(self.STARTUP + steady[:3]).result()
 
     def test_covers_every_steady_cycle(self):
-        cycles = ((499_620, 1), (100_000, 1), (499_620, 2), (380_000, 2), (499_620, 3), (150_000, 3))
-        self.assertEqual(self.track(cycles).result(), 150_000)
+        later = ((8, 440_000, 2), (9, 499_620, 3), (10, 150_000, 3))
+        self.assertEqual(self.track(self.STARTUP + self.STEADY + later).result(), 150_000)
 
     def test_rejects_windows_without_a_complete_steady_cycle(self):
-        samples = ((201_362, 0), (400_000, 0), (499_620, 1), (349_734, 1), (400_000, 1), (499_620, 2),
-                   (349_734, 2), (400_000, 2))
+        samples = self.STARTUP + self.STEADY
         for count, message in ((1, "never reached the fill"), (2, "no tbf drop"), (3, "no complete"),
                                (5, "no complete"), (6, "no complete"), (7, "no complete")):
             with self.subTest(count=count), self.assertRaisesRegex(ValueError, message):
                 self.track(samples[:count]).result()
-        self.assertEqual(self.track(samples).result(), 349_734)
 
     def test_excludes_stop_edge_samples(self):
-        samples = ((499_620, 1), (100_000, 1), (499_620, 2), (349_734, 2), (400_000, 2), (100_000, 2))
-        self.assertEqual(self.track(samples, stop=50).result(), 349_734)
-        self.assertEqual(self.track(samples, stop=51).result(), 100_000)
+        samples = self.STARTUP + self.STEADY + ((8, 100_000, 2),)
+        self.assertEqual(self.track(samples, stop=8).result(), 349_734)
+        self.assertEqual(self.track(samples, stop=8.1).result(), 100_000)
         with self.assertRaisesRegex(ValueError, "no complete"):
-            self.track(samples, stop=40).result()
+            self.track(samples, stop=7).result()
 
     def test_rejects_counter_regression(self):
         with self.assertRaisesRegex(ValueError, "moved backwards"):
-            self.track(((400_000, 2), (400_000, 1)))
+            self.track(((0, 400_000, 2), (1, 400_000, 1)))
 
     def test_sample_placement_does_not_change_the_measured_cycles(self):
         """Any sampling phase and jitter must bound the same steady cycles."""
         for seed in range(500):
             rng = random.Random(seed)
             queue = rng.choice((187_500, 500_000))
-            full, step = queue // netns.FRAME, max(1, queue // 187_500)
-            trace, drops = [(level, 0) for level in range(0, full, step)], 0
-            startup, steady = rng.uniform(.05, .4), [rng.uniform(.5, .75) for _ in range(rng.randint(1, 3))]
-            for trough in (startup, *steady):
-                for _ in range(rng.randint(1, 60)):
-                    drops += rng.randint(0, 3)
+            full = queue // netns.FRAME
+            # One (frames, drops) entry per 10 ms of a queue that takes one second to drain.
+            trace, drops = [(round(full * tick / 200), 0) for tick in range(200)], 0
+
+            def burst(ticks):
+                nonlocal drops
+                for _ in range(ticks):
+                    drops += rng.randint(0, 2)
                     trace.append((full - rng.randint(0, 2), drops))
                 drops += 1
+                trace.append((full, drops))
+
+            def move(start, end, ticks):
+                trace.extend((round(start + (end - start) * tick / ticks), drops) for tick in range(ticks))
+
+            startup, steady = rng.uniform(.1, .82), [rng.uniform(.5, .82) for _ in range(rng.randint(1, 3))]
+            for index, trough in enumerate((startup, *steady)):
+                burst(rng.randint(0, 100))
+                if index == 0 and rng.random() < .5:
+                    # The retransmissions overflow the queue again one round trip later.
+                    move(full, .83 * full, 50)
+                    move(.83 * full, full, 50)
+                    burst(10)
                 low = int(trough * full)
-                trace += [(level, drops) for level in range(full, low, -step)]
+                move(full, low, rng.randint(60, 150))
                 trace += [(low, drops)] * 30
-                # A filled retransmit hole refills the queue in one burst; Cubic otherwise ramps.
-                trace += [(level, drops) for level in range(low, full, rng.choice((step, full)))]
-            samples, at = [], rng.uniform(0, 25)
+                move(low, .97 * full, rng.choice((130, 400)))
+                if rng.random() < .5:
+                    trace += [(int(.97 * full), drops)] * 30
+            samples, at = [], rng.uniform(0, 20)
             while at < len(trace):
                 level, count = trace[int(at)]
-                samples.append((level * netns.FRAME, count))
-                at += rng.uniform(1, 25)
-            samples.append((full * netns.FRAME, drops))
+                samples.append((at / 100, level * netns.FRAME, count))
+                at += rng.uniform(1, 20)
             with self.subTest(seed=seed):
-                expected = int(min(steady) * full) * netns.FRAME
-                self.assertEqual(self.track(samples, queue=queue, stop=10**9).result(), expected)
+                expected = min(int(trough * full) for trough in steady) * netns.FRAME
+                self.assertEqual(self.track(samples, queue=queue).result(), expected)
 
 
 @on_linux
@@ -177,7 +206,7 @@ traffic = cross_traffic.CrossTraffic("peer", "up", profile, links)
 start, stop = netns.now() + 100, netns.now() + 20100
 traffic.start(start, stop)
 queue = cross_traffic.cross_traffic_queue_bytes(profile)
-tracker = TroughTracker(queue, stop)
+tracker = TroughTracker(queue, 1000, stop)
 while netns.now() < stop:
     if traffic.sender is not None and traffic.sender.poll() is not None:
         raise RuntimeError("cross-traffic sender exited during trough capture")
@@ -241,7 +270,7 @@ while True:
         break
     select.select([], [], [], .05)
 traffic.mark_anchor(anchor_reading, anchor)
-tracker = TroughTracker(queue, traffic.scheduled_stop_ms)
+tracker = TroughTracker(queue, 1500, traffic.scheduled_stop_ms)
 anchor_qdisc = cross_traffic.bottleneck_qdisc(anchor_reading["down"]["qdiscs"])
 tracker.observe(anchor_qdisc["backlog"], anchor_qdisc.get("drops", 0), anchor)
 while netns.now() < traffic.scheduled_stop_ms:

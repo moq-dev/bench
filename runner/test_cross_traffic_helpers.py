@@ -1,29 +1,44 @@
 """Test-only post-fill cross-traffic trough tracking."""
 
+from .netns import FRAME
+
 
 class TroughTracker:
     """Track the lowest backlog of a Cubic flow after its startup recovery.
 
-    A FIFO drops only when it is full, so a drop after an observed fall proves
-    the queue refilled and starts a new loss epoch.  Every other drop belongs to
-    the epoch already in progress, however its burst straddles the samples.  The
-    first epoch is slow start's overshoot, so the trough covers every sample
-    from the second epoch's first drop until the stop edge.
+    TCP answers a drop one round trip later, which the standing queue makes
+    `queue_ms`.  Retransmissions can overflow the queue again at that point, so
+    a drop starts a new loss epoch only after the queue visibly fell and a
+    drop-free `1.5 * queue_ms`: measured gaps are 1.0 within a recovery and at
+    least 2.0 between epochs.  The gap ends at the last sample before the drop,
+    so neither a split burst nor a late sample can fake one.  The first epoch is
+    slow start's overshoot, so the trough covers every sample from the second
+    epoch's first drop until the stop edge.
     """
 
-    def __init__(self, queue_bytes: int, stop_ms: float, *, fill_ratio: float = .8):
+    # Drops leave the queue at least 97.7% full, and every recovery dips to 83.2% or less.
+    FALL_RATIO = .9
+    # Delayed ACKs release two frames at a time, so a rise of twice that is a turn, not a wobble.
+    TURN_BYTES = 4 * FRAME
+
+    def __init__(self, queue_bytes: int, queue_ms: float, stop_ms: float, *, fill_ratio: float = .8):
         if type(queue_bytes) is not int or queue_bytes <= 0:
             raise ValueError("queue_bytes must be a positive integer")
+        if type(queue_ms) not in (int, float) or queue_ms <= 0:
+            raise ValueError("queue_ms must be positive")
         if type(stop_ms) not in (int, float):
             raise ValueError("stop_ms must be numeric")
         if not 0 < fill_ratio <= 1:
             raise ValueError("fill_ratio must be between zero and one")
+        self.queue_bytes = queue_bytes
         self.stop_ms = stop_ms
+        self.quiet_ms = 1.5 * queue_ms
         self.fill_bytes = fill_ratio * queue_bytes
         self.armed_at_ms = None
         self.epochs = 0
         self.trough = queue_bytes
         self._drops = 0
+        self._dropped_at_ms = self._sampled_at_ms = None
         self._fell = False
         self._recovered = False
 
@@ -39,17 +54,19 @@ class TroughTracker:
         if drops < self._drops:
             raise ValueError("cross-traffic queue drops moved backwards")
         dropped, self._drops = drops > self._drops, drops
-        full = backlog_bytes >= self.fill_bytes
-        if self.armed_at_ms is None and (full or dropped):
+        previous_ms, self._sampled_at_ms = self._sampled_at_ms, sampled_at_ms
+        if self.armed_at_ms is None and (dropped or backlog_bytes >= self.fill_bytes):
             self.armed_at_ms = sampled_at_ms
-        if self.epochs >= 2 and self._fell and (full or dropped):
-            self._recovered = True
-        if dropped and (self.epochs == 0 or self._fell):
-            self.epochs += 1
-            self._fell = False
+        if dropped:
+            if not self.epochs or self._fell and previous_ms - self._dropped_at_ms > self.quiet_ms:
+                self._recovered |= self.epochs >= 2
+                self.epochs += 1
+                self._fell = False
+            self._dropped_at_ms = sampled_at_ms
         if self.epochs >= 2:
             self.trough = min(self.trough, backlog_bytes)
-        if self.epochs and not full:
+            self._recovered |= self._fell and backlog_bytes >= self.trough + self.TURN_BYTES
+        if self.epochs and backlog_bytes < self.FALL_RATIO * self.queue_bytes:
             self._fell = True
 
     def result(self) -> int:
