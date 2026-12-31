@@ -9,31 +9,15 @@ Published Voice Epochs 1 and 3 remain immutable.
 
 ## Plan
 
-- `grader/voice-calibrate --verify --epoch 4` passes, including the 16 kbps
-  Opus and telephone-band rejection rows.
-- The site and report compatibility tests pass for retained published Epochs 1
-  and 3 and the staged Epoch 4 fixtures. A staged epoch remains unpublished.
-- Gate-tier verification passes for the changed tree, including live Voice
-  adapters and netem paths.
-
-## Required
-
-- Run the three-seed browser AEC sweep through the unified room after the
-  exclusive benchmark lock is free. Preserve the runtime manifests and paired
-  WER, entity, ERLE, and AECMOS evidence. The current attempt was blocked by
-  the lock and produced no sweep evidence.
-- Inspect the reserved nixos Epoch 4 rehearsal
-  [run 52909635651](https://github.com/moq-dev/bench/actions/runs/52909635651)
-  at commit `0a3b8df8` after it finishes. Do not cancel or rerun it. The queued
-  AV and Voice rehearsals remain reserved and must also be left untouched.
-- Only when both gates are green may a maintainer change `active = 4`. If a
-  gate fails, leave the PR in draft and record the evidence here and in the PR.
+- Record the completed calibration, compatibility, and gate-tier verification in the cutover PR.
+- Keep the cutover PR ready for review with its maintainer hold intact, leave `active = 3`, and do not dispatch `bench.yml` or touch `release/bench` or repository rulesets.
 
 ## Waiting
 
-The cutover PR is prepared for review and remains held. It must not merge or
-queue before the Jan 2 08:00 UTC Voice cron has finished publishing. Do not
-dispatch `bench.yml`, touch `release/bench`, or change repository rulesets.
+- bench: wait until the exclusive benchmark lock is free and the three-seed browser AEC sweep completes through the unified room. Check: runtime manifests and paired WER, entity, ERLE, and AECMOS evidence exist for all three seeds.
+- github: wait until the reserved nixos Epoch 4 rehearsal [run 52909635651](https://github.com/moq-dev/bench/actions/runs/52909635651) at commit `0a3b8df8` finishes. Check: the run is green. Do not cancel or rerun it, and leave the queued AV and Voice rehearsals untouched.
+- maintainer: wait until both gates are green and the maintainer approves changing `active = 4`. Check: if either gate fails, the PR stays draft with the evidence recorded in the PR.
+- maintainer: wait until the Jan 2 08:00 UTC Voice cron has finished publishing before merging or queueing the cutover PR.
 
 ## Hosts
 
