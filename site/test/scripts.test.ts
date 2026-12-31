@@ -78,6 +78,11 @@ test("timeline and comparator keep an isolated fresh frame visible", () => {
 		expect(
 			Array.from(comparison.svg.children).filter((child) => child.getAttribute("class") === "dot series-0"),
 		).toHaveLength(2);
+		const comparatorPath = Array.from(comparison.svg.children).find(
+			(child) => child.getAttribute("class") === "series series-0",
+		);
+		expect(comparatorPath?.getAttribute("d")?.startsWith("M")).toBeTrue();
+		expect(comparatorPath?.getAttribute("d")?.match(/M/g)).toHaveLength(2);
 	} finally {
 		Object.assign(globalThis, { document: old });
 	}
