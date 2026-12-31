@@ -1,6 +1,17 @@
 // Draws a seed's timeline: what the link could carry, and what reached the viewer.
 
-import { finish, holds, type Interval, parse, type Row, type Span, seconds, sizes, wire } from "@/lib/timeline";
+import {
+	finish,
+	holds,
+	type Interval,
+	isolated,
+	parse,
+	type Row,
+	type Span,
+	seconds,
+	sizes,
+	wire,
+} from "@/lib/timeline";
 import { get } from "./load";
 import { type Drawing, scrubber, type Timeline } from "./scrubber";
 import { drawing, ms, nice, node, size } from "./svg";
@@ -19,8 +30,7 @@ const RIGHT = 16;
 const signed = (value: number | null) =>
 	value === null ? "none" : `${Math.round(value) > 0 ? "+" : ""}${ms(value)}`.replace("-", "\u2212");
 const clock = (at: number) => `${at < 0 ? "\u2212" : ""}${Math.abs(at).toFixed(2)} s`;
-
-function draw(
+export function draw(
 	width: number,
 	rows: Row[],
 	still: Span[],
@@ -70,13 +80,22 @@ function draw(
 	const plot = (key: "video" | "audio" | "sync", at: (value: number) => number, name: string) => {
 		let path = "";
 		let pen: number | undefined;
-		for (const row of fresh) {
+		for (const [i, row] of fresh.entries()) {
 			const value = row[key];
 			if (value === null) {
 				pen = undefined;
 				continue;
 			}
-			path += `${pen !== undefined && row.at - pen < 0.25 ? "L" : "M"}${x(row.at).toFixed(1)} ${at(value).toFixed(1)}`;
+			const next = fresh[i + 1];
+			const point = isolated(pen, row.at, next?.[key] === null ? undefined : next?.at);
+			path += `${pen === undefined ? "M" : "L"}${x(row.at).toFixed(1)} ${at(value).toFixed(1)}`;
+			if (point)
+				node(svg, "circle", {
+					class: `dot ${name}`,
+					cx: x(row.at).toFixed(1),
+					cy: at(value).toFixed(1),
+					r: 2.5,
+				});
 			pen = row.at;
 		}
 		node(svg, "path", { class: `series ${name}`, d: path });
@@ -222,5 +241,6 @@ function nearest(at: number[], moment: number) {
 	return after < 0 ? at.length - 1 : after - 1;
 }
 
-for (const root of document.querySelectorAll<HTMLElement>(".timeline"))
-	scrubber<Config>(root, { read, nearest, page: 1, lead: ({ warmup }) => warmup });
+if (typeof document !== "undefined")
+	for (const root of document.querySelectorAll<HTMLElement>(".timeline"))
+		scrubber<Config>(root, { read, nearest, page: 1, lead: ({ warmup }) => warmup });

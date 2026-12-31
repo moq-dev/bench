@@ -1,6 +1,8 @@
 // Checks the built pages in dist/ against the run they were built from.
 
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ref } from "@/lib/data";
 import { beside, format, GAPS, readout } from "@/lib/readout";
@@ -33,7 +35,8 @@ test("both suites show neutral resource tables and the selected seed's role cost
 			const [path, cell] =
 				Object.entries(data.cells).find(
 					([name, cell]) =>
-						cell.status === "ok" && ["relay", "sfu"].includes(data.adapters[name.split("/")[0]].topology) === served,
+						cell.status === "ok" &&
+						["relay", "sfu", "playback-relay"].includes(data.adapters[name.split("/")[0]].topology) === served,
 				) ?? [];
 			if (!path || cell?.status !== "ok") throw new Error("missing resource fixture");
 			const [adapter, scenario] = path.split("/");
@@ -76,7 +79,9 @@ test("the matrix shows VMAF and ViSQOL only beside coverage, freezes or silence,
 test("only dynamic media links show recovery on the cell and scenario pages", () => {
 	for (const { at, cell } of measured) {
 		const path = `${at.suite}/${at.scenario}`;
-		const dynamic = run.scenarios[path].links.sender.up.steps.length > 0;
+		const dynamic = Object.values(run.scenarios[path].links.sender).some(
+			({ steps, cross_traffic }) => steps.length > 0 || cross_traffic !== null,
+		);
 		for (const key of ["video.recovery.time_to_720p_ms", "video.recovery.time_to_latency_ms"]) {
 			expect(key in cell.summary).toBe(dynamic);
 			for (const source of [page(at.href), page(`/${path}/`)]) {
@@ -88,6 +93,37 @@ test("only dynamic media links show recovery on the cell and scenario pages", ()
 		expect(page(at.href)).toContain("wire_series.jsonl");
 	}
 });
+
+test("staged Epoch 2 keeps playback arms receiver-only and renders tcp-bloat", async () => {
+	const root = mkdtempSync(join(tmpdir(), "bench-site-epoch-2-"));
+	try {
+		const generated = Bun.spawnSync(["python3", "-m", "publish", "synthetic", root], {
+			cwd: join(site, ".."),
+			env: { ...process.env, BENCH_AV_EPOCH: "2" },
+		});
+		expect(generated.exitCode).toBe(0);
+		const built = await build({ BENCH_DATA: root, BENCH_AV_EPOCH: "2" });
+		expect([built.code, built.text, built.broken]).toEqual([0, "", []]);
+		const matrix = built.html.get("/") ?? "";
+		expect(matrix).toContain("MoQ JS QMux WebSocket");
+		expect(matrix).toContain("Not measured");
+		expect(matrix).toContain("Receiving");
+		const receiverHref = 'href="/bufferbloat/tcp-bloat/receiver/moq-js-ws/"';
+		const receiverAt = matrix.indexOf(receiverHref);
+		const receiverStart = matrix.lastIndexOf("<td", receiverAt);
+		const sendingStart = matrix.lastIndexOf("<td", receiverStart - 1);
+		const sendingCell = matrix.slice(sendingStart, receiverStart);
+		expect(receiverAt).toBeGreaterThan(0);
+		expect(sendingCell).toContain(
+			'<td><span class="unsupported" title="No measurement is available for this cell">Not measured</span></td>',
+		);
+		expect(sendingCell).not.toContain('colspan="2"');
+		expect(built.html.get("/bufferbloat/tcp-bloat/receiver/moq-js-ws/") ?? "").not.toContain(ONCE);
+		expect(built.html.get("/bufferbloat/tcp-bloat/") ?? "").toContain("TCP bloat");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+}, 60_000);
 
 test("every other table does the same, for each seed", () => {
 	const captions = (key: string) => (run.metrics[key].with ?? []).map((other) => run.metrics[other].short ?? "");
