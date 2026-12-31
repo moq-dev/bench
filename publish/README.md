@@ -161,9 +161,9 @@ shares nothing with the ones that hold a token:
 - Each job fetches what the one before it uploaded by artifact ID, which a later artifact can't take over. A re-run of a measuring dispatch whose `measure` job was skipped instead fetches that run's sealed `run` artifact by the current workflow run ID. `publish` takes an immutable sealed artifact ID, so a later rerun cannot replace the selected capture. `deploy` re-runs keep their normal site-artifact downloads.
 - None of this can make a compromised contender's numbers true.
 
-### Rehearsing a staged Voice epoch
+### Rehearsing a selected Voice epoch
 
-Before changing the active Voice epoch, dispatch a rehearsal on `main` with the staged number.
+Before changing the active Voice epoch, dispatch a rehearsal on `main` with the candidate number. Epoch 4 is now active, so the normal post-merge rehearsal omits `epoch=4`.
 
 ```bash
 gh workflow run bench.yml -R moq-dev/bench -f action=rehearse -f suite=voice -f epoch=4
@@ -202,7 +202,7 @@ hands to the site. Publish or close out any [kept run](#when-publishing-fails) b
 publish it afterwards. Then rehearse every suite with a cron and promote **before the next cron**. Otherwise the cron
 seals a run that `main` can't publish.
 
-Any other change can wait on `main`. A staged epoch that leaves all of those alone needs no compatibility branch in an
+Any other change can wait on `main`. A retained epoch that leaves all of those alone needs no compatibility branch in an
 adapter just to keep the cron safe, once `release/bench` is at a clean commit.
 
 ## One-time setup

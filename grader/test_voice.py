@@ -597,7 +597,7 @@ class VoiceGolden(unittest.TestCase):
             path = Path(folder) / "timestamps.json"
             receipts = dict(origin_ms=0, received=[dict(sample=0, received_ms=5)])
             path.write_text(json.dumps(receipts))
-            with self.assertRaisesRegex(ValueError, "invalid voice timestamps"):
+            with voice_epoch(3), self.assertRaisesRegex(ValueError, "invalid voice timestamps"):
                 agent_clock(path, 960, 0)  # Epoch 3 has no playout clock to fall back on.
             with voice_epoch(4):
                 for floor in (None, -1, 0.5, True):
@@ -660,7 +660,7 @@ class VoiceGolden(unittest.TestCase):
                     self.assertAlmostEqual(heard - arrived, (480 + lookahead) % 960 / 48, delta=0.1)
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (20, 3))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (23, 4))
         self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, max(epoch.schema_version for epoch in registry.EPOCHS.values()) + 1)))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)

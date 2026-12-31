@@ -1196,7 +1196,7 @@ class VoiceRunner(Isolated):
             report.write_text(json.dumps({**good_report(), "epoch": EPOCH - 1}))
             with self.assertRaisesRegex(ValueError, "changed evidence"):
                 index(self.root, completed)
-            with self.assertRaisesRegex(ValueError, "unsupported voice report schema"):
+            with self.assertRaisesRegex(ValueError, "unsupported voice report schema|voice provenance"):
                 index(self.root, {**completed, (cell, seed): bundle.fingerprint(path)})
 
     def test_index_carries_contention_rerun_provenance(self):

@@ -607,13 +607,13 @@ quick = { label = "made up" }
             for adapter in ROWS:
                 self.assertIn(adapter.encode(), quality)
             sweep = files["voice-latest/charts/budget-500-2500.svg"]
-            for label in [*VOICE_ROWS, "150 ms", "750 ms", "3000 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "Speech arrived ms", "WER %", "Lost at end ms", 'class="outage"']:
+            for label in [*VOICE_ROWS, "100 ms", "1000 ms", "5000 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "Speech arrived ms", "WER %", "Lost at end ms", 'class="outage"']:
                 self.assertIn(label.encode(), sweep)
             self.assertNotIn(b"blackout-1500", sweep)
             # Lateness against words. A new column belongs in the table under the plot.
             axes = [re.search(rf'<text x="{x}" y="{y}"[^>]*>([^<]*)<', sweep.decode())[1] for x, y in ((498, 433), (86, 98))]
             self.assertEqual(axes, ["End of turn ms", "WER %"])
-            self.assertIn(b"Reply heard %", files["voice-latest/charts/tts-blackout-2000.svg"])
+            self.assertIn(b"Reply heard %", files["voice-latest/charts/tts-blackout-1500-mid.svg"])
 
 
 class Cases:
@@ -1284,10 +1284,10 @@ class Voice(Cases, unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no index.json"):
                 main.publish(run, self.root / "missing", None, RUN, COMMIT, HOST)
 
-    def test_older_epochs_say_nothing_of_the_address(self):
+    def test_active_epoch_records_kernel_address_evidence(self):
         cell = next(c for c in self.cells if c.profile == "nat-rebind")
         _, seed = voice.capture(self.good, cell, 1)
-        self.assertFalse({"rebinds", "rebind_ms", "rebind_detected_ms"} & seed.keys())
+        self.assertTrue({"rebinds", "rebind_ms", "rebind_detected_ms"} <= seed.keys())
 
     def test_voice_capture_checks_both_roles_before_publication(self):
         root = self.copy()
@@ -1357,9 +1357,15 @@ class Voice(Cases, unittest.TestCase):
     def test_only_epoch_4_says_when_each_seed_dropped(self):
         for name in voice_profiles():
             scenario = voice.scenario(name)
-            self.assertFalse({"seed_links", "seed_start_offsets_ms", "seed_after_ttfa_offsets_ms"} & scenario.keys(), name)
-            if scenario["kind"] == "downlink-blackout":
-                self.assertTrue(scenario["about"].endswith("starting half a second in."))
+            seed_fields = {"seed_links", "seed_start_offsets_ms", "seed_after_ttfa_offsets_ms"}
+            if scenario["kind"] == "uplink-blackout":
+                self.assertTrue({"seed_links", "seed_start_offsets_ms"} <= scenario.keys(), name)
+            elif scenario["kind"] == "downlink-blackout":
+                self.assertTrue({"seed_links", "seed_after_ttfa_offsets_ms"} <= scenario.keys(), name)
+            else:
+                self.assertFalse(seed_fields & scenario.keys(), name)
+            if scenario["kind"] == "downlink-blackout" and name.endswith("-start"):
+                self.assertTrue(scenario["about"].endswith("starting with its first speech."))
         with patch.object(matrix, "POLICY", registry.policy(registry.EPOCHS[4])):
             up, down, first, clean = (voice.scenario(name) for name in ("blackout-500-mid", "tts-blackout-500-mid", "tts-blackout-500-start", "clean"))
         self.assertNotIn("seed_links", clean)

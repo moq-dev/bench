@@ -25,16 +25,16 @@ H.264 + Opus everywhere, built-in congestion control and adaptation only.
 
 Relay and SFU rows run every impaired scenario twice (sender impaired, then receiver impaired). `moq-js-direct` runs both modes everywhere because its two ends run different stacks. Symmetric direct rows run once because the bottleneck always follows the media.
 
-### Voice AI (`voice-epoch-3`)
+### Voice AI (`voice-epoch-4`)
 
 Audio-only turn-taking calls (Opus 48 kHz mono at 32 kbps, plus explicit raw 24 kHz mono PCM16 for `ws-pcm16`).
 
 | Adapter | Transport | Topology | Max-latency cap |
 | --- | --- | --- | --- |
-| `moq-native-direct` | QUIC | Rust `moq` ↔ Rust `moq` | Yes (150 / 750 / 3000 ms) |
-| `moq-native-relay` | QUIC | Rust `moq` → `moq-relay` → Rust `moq` | Yes (150 / 750 / 3000 ms) |
-| `moq-js-direct` | WebTransport | Chromium ↔ Bun agent | Yes (150 / 750 / 3000 ms) |
-| `moq-js-relay` | WebTransport | Chromium ↔ `moq-relay` ↔ Bun agent | Yes (150 / 750 / 3000 ms) |
+| `moq-native-direct` | QUIC | Rust `moq` ↔ Rust `moq` | Yes (100 / 1000 / 5000 ms) |
+| `moq-native-relay` | QUIC | Rust `moq` → `moq-relay` → Rust `moq` | Yes (100 / 1000 / 5000 ms) |
+| `moq-js-direct` | WebTransport | Chromium ↔ Bun agent | Yes (100 / 1000 / 5000 ms) |
+| `moq-js-relay` | WebTransport | Chromium ↔ `moq-relay` ↔ Bun agent | Yes (100 / 1000 / 5000 ms) |
 | `webrtc-chrome-default` | WebRTC UDP | Chromium ↔ Chromium (stock) | None |
 | `webrtc-chrome-tuned` | WebRTC UDP | Chromium ↔ Chromium (RED + in-band FEC + audio NACK) | None |
 | `webrtc-livekit-sfu` | WebRTC UDP | Chromium ↔ LiveKit SFU ↔ Chromium | None |
@@ -42,7 +42,7 @@ Audio-only turn-taking calls (Opus 48 kHz mono at 32 kbps, plus explicit raw 24 
 | `ws-opus` | WebSocket TCP | Go `wss://` (Opus 32 kbps) | None |
 | `ws-pcm16` | WebSocket TCP | Go `wss://` (uncompressed 24 kHz PCM16) | None |
 
-**Scenarios**: `clean`, uplink blackouts (`blackout-{500,1500}-{mid,end}`), downlink TTS blackouts (`tts-blackout-{500,2000}`), mid-turn IP change (`nat-rebind`), speaking while dialing (`cold-connect-{20,80,200}`), and double-talk acoustic echo cancellation (`aec`, browser rows only). Rows that enforce a skip ceiling run every caller test (except `aec`) at 150 ms, 750 ms, and 3000 ms.
+**Scenarios**: `clean`, uplink blackouts (`blackout-{500,1500}-{mid,end}`), downlink TTS blackouts (`tts-blackout-{500,1500}-{start,mid}`), mid-turn IP change (`nat-rebind`), speaking while dialing (`cold-connect-{20,80,200}`), and double-talk acoustic echo cancellation (`aec`, browser rows only). Rows that enforce a skip ceiling run every caller test (except `aec`) at 100 ms, 1000 ms, and 5000 ms.
 
 ## Measurement & Anti-Tamper Guarantees
 
@@ -81,7 +81,7 @@ nix develop --override-input moq path:../moq --command just quick
 
 ```bash
 nix develop --command just av            # Full A/V matrix (default output: runs/1/new-run)
-nix develop --command just voice         # Full Voice matrix (default output: runs/voice-epoch-3/new-run)
+nix develop --command just voice         # Full Voice matrix (default output: runs/voice-epoch-4/new-run)
 nix develop --command just site          # Build the static site locally with synthetic data
 nix develop --command just fix           # Format Nix files and .envrc
 ```

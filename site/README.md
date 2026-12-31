@@ -17,7 +17,7 @@ nix develop ..#publish --command test/run               # build, lint, type-chec
 
 The installer links `site/node_modules` to a shared copy under `$BENCH_CACHE_DIR/site-modules` (by default `~/.cache/moq-bench/site-modules`). Run it again after changing the lockfile. To edit dependencies locally, unlink the symlink first and run `bun install` in `site`. The installer keeps real directories local.
 
-Use `python3 -m publish preview` instead of `synthetic` to inspect local diagnostic captures. Public builds (`BENCH_PUBLIC=1`) refuse unpublished data. To rehearse a staged Voice epoch, pass `--epoch <n>` to `publish` and set `BENCH_VOICE_EPOCH=<n>` for the site build. Neither shows a staged epoch as published.
+Use `python3 -m publish preview` instead of `synthetic` to inspect local diagnostic captures. Public builds (`BENCH_PUBLIC=1`) refuse unpublished data. To inspect a retained Voice epoch, pass `--epoch <n>` to `publish` and set `BENCH_VOICE_EPOCH=<n>` for the site build. Only the active epoch is published.
 
 ## Design invariants
 

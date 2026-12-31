@@ -5,7 +5,7 @@ import { calibrate, open, openRoom, publish } from "../chromium/driver.mjs";
 
 const config = JSON.parse(readFileSync(process.argv[2], "utf8"));
 // Epoch 4 routes the browser AEC row through the shared PulseAudio room. The old Web Audio
-// convolution remains selected for active Epoch 3 runs until the staged epoch is cut over.
+// convolution remains available for retained Epoch 3 compatibility runs.
 const room = config.epoch >= 4 && config.call.echo ? await openRoom(config.room) : null;
 let interrupt;
 const { page, close, call, dials, version } = await open({

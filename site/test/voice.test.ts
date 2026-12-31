@@ -519,7 +519,7 @@ test("each seed's dropout is drawn where that seed had it", async () => {
 
 test("a test says the whole range of moments its seeds dropped at", () => {
 	const scenario = structuredClone(run.scenarios["blackout-500-mid"]);
-	expect(conditions(scenario)).toContain("100% loss from 2.5 s to 3 s");
+	expect(conditions(scenario)).toContain("100% loss from 2.5–2.85 s to 3–3.35 s");
 	const moved = (by: number) => {
 		const links = structuredClone(scenario.links);
 		for (const { steps } of [links.up, links.down]) for (const step of steps) step.at_s += by;

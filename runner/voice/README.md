@@ -5,11 +5,11 @@ prerequisites as the [shared runner](../README.md): unprivileged user
 namespaces, iproute2 >= 6.7, Linux kernel >= 6.13).
 
 The full matrix is defined in [`matrix.py`](matrix.py) and
-[`profiles/voice-epoch-3/policy.toml`](../../profiles/voice-epoch-3/policy.toml)
-(epoch 3, schema 20, the `active` one in [`epochs.toml`](../../profiles/voice/epochs.toml)):
+[`profiles/voice-epoch-4/policy.toml`](../../profiles/voice-epoch-4/policy.toml)
+(epoch 4, schema 23, the `active` one in [`epochs.toml`](../../profiles/voice/epochs.toml)):
 
 ```sh
-quest gate nix develop --command python3 -m runner.voice runs/voice-epoch-3/new-run
+quest gate nix develop --command python3 -m runner.voice runs/voice-epoch-4/new-run
 quest gate nix develop --command python3 -m runner.voice .tmp/call --adapter webrtc-chrome-tuned --profile nat-rebind --seed 1
 ```
 
@@ -19,8 +19,8 @@ Diagnostic flags (`--adapter`, `--profile`, `--min-latency-ms`,
 any filter, `--seed`, `--keep-failed`, or `--resume` makes the run diagnostic
 (omits `index.json`, grades one seed at a time, and runs Clean first). A Voice
 latency override also requires one of those diagnostic flags; full publications
-refuse bound overrides, use the epoch policy's own limits (`0 ms` min, `750 ms`
-default max plus the `150 ms` and `3000 ms` sweep), and publish atomically only
+refuse bound overrides, use the epoch policy's own limits (`0 ms` min, `1000 ms`
+default max plus the `100 ms` and `5000 ms` sweep), and publish atomically only
 after every seed passes.
 
 ## Metrics and epochs
@@ -35,7 +35,7 @@ publisher, static reports, synthetic data and the site all read it through
 - **Stage an epoch:** add its policy folder and its entry in
   [`epochs.toml`](../../profiles/voice/epochs.toml), and set `staged`. `--epoch <n>` on `runner.voice`, `publish` and
   `grader/voice-calibrate` then restarts the command in that epoch, and `BENCH_VOICE_EPOCH` carries it to every
-  child process. A staged epoch can't be published, and `publish report` and the site show it only while it is selected.
+  child process. A selected retired epoch can be inspected, but only the active epoch is published by default.
 - **Cut over:** move `active` to it and remove `staged`. Retired epochs stay listed so that their runs stay readable.
 
 ## Adapter contract
@@ -172,9 +172,9 @@ bytes must still be sent after loss begins (`unsent_share` and `raw.blackout` in
 
 `aec` runs only on browser rows (`VoiceRow.aec`, where `presentation == "browser"`).
 Chrome and LiveKit use libwebrtc's AEC3. MoQ JS runs uncancelled as the
-`aec_mode: "off"` reference in staged Epoch 4, with its complete
+`aec_mode: "off"` reference in Epoch 4, with its complete
 `MediaStreamTrack.getSettings()` object recorded in `capture_settings`.
-Active Epoch 3 bundles retain `aec_mode: "browser-baseline"`. Non-browser rows
+Retained Epoch 3 bundles keep `aec_mode: "browser-baseline"`. Non-browser rows
 reject `aec`.
 
 Each profile step records due and applied times and is voided if `>= 1 s` late.
@@ -207,18 +207,18 @@ because they have no skip ceiling to set. The runner refuses duplicate
   `uplink.trailing_lost_ms` (unreceived active 10 ms steps after the last
   received speech, excluding pauses). `end_of_turn_ms` is `null` if no speech
   arrived or `trailing_lost_ms >= 200 ms`.
-- Voice schema 20 and later (current epoch 3) adds `uplink.speech_arrived_ms`
+- Voice schema 20 and later adds `uplink.speech_arrived_ms`
   for the same 10 ms of speech: when the stack delivered that chunk to the
   agent, before real-time playout of queued audio ahead of it. Speech arriving
   in a late burst scores lower on `speech_arrived_ms` than on `end_of_turn_ms`,
   so neither is quoted alone. Both are `null` together when `>= 200 ms` of the
   ending is missing.
-- Voice schema 21 (staged epoch 4) adds `downlink.added_delay_ms`: the peak
+- Voice schema 21 (Epoch 4) adds `downlink.added_delay_ms`: the peak
   delay of the reply speech that arrived, less the delay of the first of it. It
   is `0` for an unbroken reply, and `null` when no speech arrives and on `aec`.
   A stack that skips late speech adds little and loses more, so it is never
   shown without reply coverage and gaps, and it gates nothing.
-- Voice schema 22 (staged epoch 4) rounds each step’s total wait to nanoseconds
+- Voice schema 22 (Epoch 4) rounds each step’s total wait to nanoseconds
   so an exact 2 ms wait always breaks that step during alignment.
 
 Clean gates apply to the `clean` scenario in Epochs 2 and 3. From Epoch 4 they also
@@ -266,7 +266,7 @@ at agent hand-off with no device delay (an agent feeds an ASR, not a speaker).
 | `browser` | When Chromium plays the buffer, with `presentation: {"audio_output_ms": 30}` in the manifest | Changes nothing; refuses any other device |
 
 - Agent `timestamps.json` holds hand-off times in `audio` (including Chromium
-  agents, but see the staged Epoch 4 below); an agent manifest with `presentation` voids the run. A clock wait
+  agents); an agent manifest with `presentation` voids the run. A clock wait
   `>= 2 ms` inside a 10 ms step breaks playback per the
   [grader rules](../../grader/README.md#output-and-formulas).
 - An agent that queues speech behind what it is still playing also logs
@@ -277,7 +277,7 @@ at agent hand-off with no device delay (an agent feeds an ASR, not a speaker).
   hands audio over only as it plays, so `VoiceRow.browser_agent` rows log no
   `received` array and both numbers are equal; the runner rejects a capture
   that logs `received` on a browser-agent row or omits it on another.
-- From staged Epoch 4 (schema 21), `received` replaces `audio` for those agents. They run no
+- From Epoch 4 (schema 21), `received` replaces `audio` for those agents. They run no
   48 kHz playout clock, and the runner rejects one that logs it. The harness makes that clock in
   [`grader/voice/clock.py`](../../grader/voice/clock.py) from the arrivals and the floor in
   `agent.min_latency_ms`, the same way for every row. Pion's queue still drops

@@ -306,7 +306,7 @@ class VoiceNetem(Isolated):
             (slow / name).chmod(0o755)
         source = self.root / "source"
         stamp_reply(None, source)
-        cell = VoiceCell("moq-native-direct", "tts-blackout-500")
+        cell = VoiceCell("moq-native-direct", "tts-blackout-500-mid")
         policy = scenario_policy(cell.profile)
         with (patch.dict(os.environ, PATH=f"{slow}:{os.environ['PATH']}"),
               patch.object(VoiceRow, "executable", self.fixture(seconds=2))):
@@ -319,8 +319,8 @@ class VoiceNetem(Isolated):
     @on_linux
     def test_unfair_replies_void_the_run(self):
         # With 50 payloads sent up front, less than half of the reply is left for the loss.
-        long_tts = self._long_tts()
-        cases = [(VoiceCell("moq-native-direct", long_tts), {"burst": 50}),
+        long_tts = "tts-blackout-500-mid"
+        cases = [(VoiceCell("moq-native-direct", long_tts), {"burst": 100}),
                  (VoiceCell("moq-native-direct", long_tts), {"speed": 1000}),
                  (VoiceCell("ws-opus", long_tts), {"speed": 1})]
         reasons = ("unsent when the downlink blackout began", "outran the shared schedule", "fell behind the shared schedule")

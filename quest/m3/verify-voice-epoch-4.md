@@ -10,37 +10,31 @@ compatibility branches through the cutover commit so rollback remains atomic.
 
 ## Plan
 
-- Rehearse the full staged Voice Epoch 4 matrix with `--epoch 4` on Linux and
-  `nixos`. [moq-dev/bench#332](https://github.com/moq-dev/bench/issues/332)
-  calibrated its pilot on x86_64-linux and aarch64-linux
-  (`pilot_chip_samples = 11`, `pilot_seed = 3`, `min_visqol_mos = 4.4`), and
-  `grader/voice-calibrate --verify --epoch 4` passes. Verify objective Clean
-  capture gates, `buzz_ms == 0`, 16 kbps Opus and telephone-band rejection,
-  kernel netem and NAT-rebind evidence, blackout offsets and durations,
-  `downlink.added_delay_ms` coverage pairing, and all 32 profiles / 207 cells.
-- Finish the three-seed browser AEC sweep through the unified room. Verify
-  `echoCancellation: false` for MoQ JS, paired WER/entity/ERLE/AECMOS results,
-  and that every working canceller beats the uncancelled baseline by at least
-  10 dB ERLE, stays below 60% WER, and beats the uncancelled baseline WER in
-  every seed. Keep #250 open until this evidence is complete.
-- Verify retained Voice Epochs 1 and 3 together with staged Epoch 4 through
-  the site and report compatibility build. Check every page, chart, player,
-  timeline, `llms.txt`, and `publish report` output, including older receipts
-  without embedded table metadata or `downlink.added_delay_ms`.
-- In the cutover commit, rename active-epoch profile and chart names to the
-  `tts-blackout-{500,1500}-{start,mid}` and `-max-{100,5000}` forms in
-  `runner/quick.py`, the Voice adapter live tests, `runner/test_voice*.py`,
-  `publish/test_publish.py`, `site/test/voice.test.ts`, `runner/fixtures/tc.json`,
-  and the README, runner, voice, grader, and publish documentation. Flip
-  `active = 4` in `profiles/voice/epochs.toml` only after the pre-cutover
-  rehearsal is green. Keep the Epoch 3 compatibility branches until the
-  post-merge default rehearsal is green, then remove them in a follow-up.
-- After merge, stay clear of the monthly `0 8 2 * *` cron and dispatch the
-  default Voice `rehearse`. Revert the whole cutover commit immediately if it
-  fails. Confirm every cron-enabled suite has a green default rehearsal on the
-  exact same `main` commit before fast-forwarding `release/bench`, following
-  [Promoting a release](/publish/README.md#promoting-a-release).
-- Run `just check` and `just ci`.
+- The Epoch 4 rehearsal passed on Linux and aarch64 (`rehearse voice epoch 4`, run
+  52909635651, commit 0a3b8df8). Calibration verification, objective Clean
+  gates, kernel netem and NAT-rebind evidence, blackout schedules, latency
+  pairing, and the full staged matrix were green before cutover.
+- The three-seed browser AEC evidence is recorded in
+  [`profiles/voice-epoch-4/calibration.md`](../../profiles/voice-epoch-4/calibration.md).
+  It includes ERLE, `uplink.wer`, `aec.double_talk_wer`, entity accuracy,
+  AECMOS, and paired speech coverage for all 15 captures. `uplink.wer` is the
+  gate column. `aec.double_talk_wer` does not separate every row in every seed.
+- The site, report, grader, runner, quick diagnostics, tests, fixtures, and
+  documentation now agree on active Epoch 4 with no staged epoch. Published
+  Epochs 1 and 3 remain immutable, and Epoch 3 compatibility branches remain
+  until the post-merge default rehearsal is green.
+- After merge, dispatch the default Voice `rehearse` outside the monthly cron
+  window. Revert this whole cutover commit if it fails. Run green default
+  rehearsals for every cron-enabled suite on the same commit before promoting
+  `release/bench`, then remove the Epoch 3 compatibility branches in a follow-up.
+
+## Waiting
+
+- Maintainer (action): Prepare and hold merge. Do not merge or queue this PR.
+  After the Jan 2 08:00 UTC Voice cron has finished publishing, verify the
+  default Voice rehearsal and the same-commit default rehearsals for every
+  cron-enabled suite, then merge this held PR. If a rehearsal fails, revert the
+  whole cutover commit before retrying.
 
 ## Hosts
 

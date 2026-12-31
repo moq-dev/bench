@@ -1,6 +1,6 @@
 # Black-box grader
 
-Shared media stamper and offline graders for A/V (epoch 1, schema 14) and Voice AI (epoch 3, schema 20).
+Shared media stamper and offline graders for A/V (epoch 1, schema 14) and Voice AI (epoch 4, schema 23).
 
 Run from the repository root. The sender starts playing both stamped tracks
 at the same monotonic clock reading, at 30 frames and 48,000 samples per
@@ -312,8 +312,8 @@ It prints Markdown tables, writes `.tmp/voice-calibrate/verify.json` (override w
 
 ```sh
 nix develop --command grader/voice-calibrate --verify             # the active epoch
-nix develop --command grader/voice-calibrate --verify --epoch <n>  # a staged one
-nix develop --command grader/voice-calibrate --verify --all-epochs # active and staged epochs
+nix develop --command grader/voice-calibrate --verify --epoch <n>  # an explicitly selected epoch
+nix develop --command grader/voice-calibrate --verify --all-epochs # every listed epoch, including retained ones
 ```
 
 Voice policy, pilot, and calibrator changes must also run `just ci` (or
