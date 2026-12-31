@@ -513,7 +513,8 @@ class VoiceGolden(unittest.TestCase):
         self.assertEqual(scores["trailing_lost_ms"], 100)
         self.assertIsNone(scores["end_of_turn_ms"])
 
-    def test_speech_arrived_leaves_out_only_the_wait_to_play(self):
+    @voice_epoch(3)
+    def test_epoch_three_arrival_includes_the_intra_chunk_discount(self):
         """The same capture, handed over on time, in one late burst, out of order, and with its ending late or lost."""
         reference = fixture()[: 96 * 960]
         corpus = {"transcript": "hello", "speech_windows_ms": [[0, 1900]]}

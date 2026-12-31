@@ -242,6 +242,10 @@ test("a reply dropout shows its start or its added delay by place, and older epo
 		build({ BENCH_DATA: folder({ voice: retained(3) }) }),
 	]);
 	for (const { code, text, broken } of [now, before]) expect([code, text, broken]).toEqual([0, "", []]);
+	expect(now.llms).toContain(`charts/${start}.svg`);
+	expect(now.llms).toContain(`charts/${mid}.svg`);
+	expect(before.llms).toContain("charts/tts-blackout-2000.svg");
+	expect(before.llms).not.toContain("charts/tts-blackout-500.svg");
 	const reply = (built: typeof now) =>
 		(built.html.get("/voice/") ?? "").split('aria-labelledby="reply"')[1].split("</section>")[0];
 	const bar = (scenario: string, adapter: string) => {

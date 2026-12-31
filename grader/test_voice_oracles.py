@@ -11,6 +11,8 @@ import numpy as np
 
 from . import audio, perceptual
 from .audio import STEP, VOICE_PILOT, pilot
+from .test_voice import voice_epoch
+from .voice import clock
 from .voice.rir import VAD_RMS, derive_masks, score_aec, synthesize_echo
 from .voice.report import TURN_LOSS_MS
 from .voice.score import score_uplink as _score_uplink
@@ -66,19 +68,27 @@ class Turn(unittest.TestCase):
         return [[0, int(edges[0])], [int(edges[1]), int(edges[2])], [int(edges[2]) + 10, 20 * CHUNKS - 10 * int(random.integers(0, 6))]]
 
     def score(self, capture, chunks, windows, origin=0.0):
-        """Log when each chunk arrived, and when an agent that plays them in order and in real time reached it."""
-        blocks, free = [], -math.inf
-        for index, at in enumerate(chunks):
-            start = max(at, free)
-            free = start + 20
-            blocks.append(dict(sample=CHUNK * index, capture_ms=origin + start))
-        self.path.write_text(json.dumps(dict(origin_ms=origin, audio=blocks, received=[
-            dict(sample=CHUNK * index, received_ms=origin + at) for index, at in enumerate(chunks)])))
-        return score_uplink(self.reference, capture, {**VOICE_PILOT, "transcript": "hi", "speech_windows_ms": windows},
-                            hypothesis="hi", timestamps=self.path)
+        """Only Epoch 3 has the agent log both arrivals and playout."""
+        log = dict(origin_ms=origin, received=[
+            dict(sample=CHUNK * index, received_ms=origin + at) for index, at in enumerate(chunks)])
+        if clock.EPOCH < 4:
+            free = -math.inf
+            log["audio"] = []
+            for index, at in enumerate(chunks):
+                start = max(at, free)
+                free = start + 20
+                log["audio"].append(dict(sample=CHUNK * index, capture_ms=origin + start))
+        self.path.write_text(json.dumps(log))
+        return score_uplink(self.reference, capture, {"transcript": "hi", "speech_windows_ms": windows},
+                            hypothesis="hi", timestamps=self.path, min_latency_ms=0)
 
     def test_arrival_and_playout(self):
         """Only heard speech counts, timed once by its arrival and once by a real-time player."""
+        for epoch in (3, 4):
+            with self.subTest(epoch=epoch), voice_epoch(epoch):
+                self.arrival_and_playout(epoch)
+
+    def arrival_and_playout(self, epoch):
         ended = {True: 0, False: 0}
         for seed in range(50):
             random = rng(1, seed)
@@ -120,8 +130,9 @@ class Turn(unittest.TestCase):
                 if turn is not None:
                     last = max(heard)
                     self.assertAlmostEqual(turn, played[last // 2] - last // 2 * 20, delta=1e-6)
-                    # A chunk arrives whole, while playout reaches its second step 10 ms later.
-                    self.assertAlmostEqual(speech, arrived[last // 2] - last * 10, delta=1e-6)
+                    # Epoch 4 removes only the queue wait. Epoch 3 also removed time within a chunk.
+                    sent = last * 10 if epoch == 3 else last // 2 * 20
+                    self.assertAlmostEqual(speech, arrived[last // 2] - sent, delta=1e-6)
                     self.assertLessEqual(speech, turn + 1e-6)
                 moved, _ = self.score(capture, arrivals[chunks].tolist(), windows, shift)
                 for key in ("speech_coverage_pct", "trailing_lost_ms", "underruns", "end_of_turn_ms", "speech_arrived_ms"):

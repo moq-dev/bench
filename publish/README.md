@@ -161,6 +161,18 @@ shares nothing with the ones that hold a token:
 - Each job fetches what the one before it uploaded by artifact ID, which a later artifact can't take over. A re-run of a measuring dispatch whose `measure` job was skipped instead fetches that run's sealed `run` artifact by the current workflow run ID. `publish` takes an immutable sealed artifact ID, so a later rerun cannot replace the selected capture. `deploy` re-runs keep their normal site-artifact downloads.
 - None of this can make a compromised contender's numbers true.
 
+### Rehearsing a staged Voice epoch
+
+Before changing the active Voice epoch, dispatch a rehearsal on `main` with the staged number.
+
+```bash
+gh workflow run bench.yml -R moq-dev/bench -f action=rehearse -f suite=voice -f epoch=4
+```
+
+The runner and `publish check` both use the selected epoch. A/V and actions other than `rehearse` ignore
+this input. The run is titled `rehearse voice epoch 4`. Only a rehearsal with the epoch input blank
+checks the default for release promotion. After cutover, repeat the default rehearsals below.
+
 ## Promoting a release
 
 Both suites publish from one branch, `release/bench`, which only ever fast-forwards along `main`. What lands on `main`
@@ -178,7 +190,7 @@ then promote from a clean checkout of that commit, where the pre-push hook runs 
 gh workflow run bench.yml -R moq-dev/bench -f action=rehearse -f suite=av
 gh workflow run bench.yml -R moq-dev/bench -f action=rehearse -f suite=voice
 gh run list -R moq-dev/bench --workflow bench.yml --status success --json displayTitle,headSha \
-  --jq '.[] | select(.displayTitle | startswith("rehearse"))'
+  --jq '.[] | select(.displayTitle == "rehearse av" or .displayTitle == "rehearse voice")'
 git push origin <verified-main-sha>:refs/heads/release/bench
 ```
 

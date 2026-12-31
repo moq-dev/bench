@@ -10,14 +10,24 @@ export const GET: APIRoute = ({ site }) => {
 		list.length
 			? `\n### What is not equal\n\n${list.map((note) => `- ${note.adapters ? `${note.adapters.map((name) => `\`${name}\``).join(", ")}: ` : ""}${note.about}`).join("\n")}\n`
 			: "";
-	const reports = (alias: string, chart?: string) =>
-		`- [Clean metrics, pins and chart URLs](${new URL(`${alias}/summary.json`, site)})\n- [Tables and recordings](${new URL(`${alias}/results.md`, site)})\n${chart ? `- [Example SVG](${new URL(`${alias}/charts/${chart}.svg`, site)})\n` : ""}`;
+	const reports = (alias: string, charts: Map<string, string>) =>
+		[
+			`- [Clean metrics, pins and chart URLs](${new URL(`${alias}/summary.json`, site)})`,
+			`- [Tables and recordings](${new URL(`${alias}/results.md`, site)})`,
+			...[...charts].map(([label, name]) => `- [${label}](${new URL(`${alias}/charts/${name}.svg`, site)})`),
+		].join("\n");
+	// The publisher orders tests by increasing duration and plots the longest dropout at each placement.
+	const reply = new Map<string, string>();
+	for (const name of voice?.groups.reply?.scenarios ?? []) {
+		const place = voice.scenarios[name].placement;
+		const label = place === "start" ? "Reply start and TTFA" : place === "mid" ? "Mid-reply added delay" : "Reply TTFA";
+		reply.set(`${label} vs. speech coverage (SVG)`, name);
+	}
 	const suites = [
 		av &&
-			`## Video calls\n\nStart at ${new URL("latest.json", site)}.\n\n${reports("latest", "clean-sender-bitrate-vmaf")}\n${markdown(DOCS, av, av.suites)}${formatNotes(av.notes)}`,
-		// The last reply test drops out for longest, and latest in the reply. How long depends on the epoch.
+			`## Video calls\n\nStart at ${new URL("latest.json", site)}.\n\n${reports("latest", new Map([["Example SVG", "clean-sender-bitrate-vmaf"]]))}\n\n${markdown(DOCS, av, av.suites)}${formatNotes(av.notes)}`,
 		voice &&
-			`## Voice AI\n\nStart at ${new URL("voice-latest.json", site)}.\n\n${reports("voice-latest", voice.groups.reply?.scenarios.at(-1))}\n${markdown(VOICE_DOCS, voice, voice.groups)}${formatNotes(voice.notes)}`,
+			`## Voice AI\n\nStart at ${new URL("voice-latest.json", site)}.\n\n${reports("voice-latest", reply)}\n\n${markdown(VOICE_DOCS, voice, voice.groups)}${formatNotes(voice.notes)}`,
 	].filter(Boolean);
 	return new Response(`# bench.moq.dev
 
