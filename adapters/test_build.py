@@ -172,7 +172,11 @@ class Live(unittest.TestCase):
 
             with (built(ROOT / "adapters" / name / "run" for name in names),
                   ThreadPoolExecutor(min(len(names), pool_size("browser"), 8)) as pool):
-                cases = [(name, mode) for name in names for mode in
+                # The Epoch 2 WebSocket arm is a receiver-only playback row. Its
+                # build is still exercised above, but it has no sender capture
+                # contract for this source-oriented smoke matrix.
+                capture_names = names - {"moq-js-ws"}
+                cases = [(name, mode) for name in capture_names for mode in
                          (("sender", "receiver") if name == "moq-js-direct" else ("sender",))]
                 captures = {case: pool.submit(record, *case) for case in cases}
             for case, result in captures.items():
