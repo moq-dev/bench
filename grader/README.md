@@ -306,18 +306,26 @@ from the agent's first hand-off. The [Voice runner](../runner/voice/README.md#vo
 
 `grader/voice-calibrate` checks the Voice graders without any contender adapter.
 It prints Markdown tables, writes `.tmp/voice-calibrate/verify.json` (override with
-`--output`) and exits nonzero on failure.
+`--output`) and exits nonzero on failure. The `voice-corpus-live` gate invokes
+`--all-epochs`, which writes one report per selectable epoch such as
+`.tmp/voice-calibrate/verify-epoch-<n>.json`.
 
 ```sh
 nix develop --command grader/voice-calibrate --verify             # the active epoch
 nix develop --command grader/voice-calibrate --verify --epoch <n>  # a staged one
+nix develop --command grader/voice-calibrate --verify --all-epochs # active and staged epochs
 ```
+
+Voice policy, pilot, and calibrator changes must also run `just ci` (or
+`just voice-verify`) on `x86_64-linux` before merge. The gate runs on every
+eligible host, while this host-specific check catches floating-point and
+ViSQOL alignment regressions that can differ across architectures.
 
 It grades the whole pinned corpus with the live recognizer: Clean twice, Opus and
 24 kHz PCM16 round trips, pilot cancellation, and impairments that must lower the scores. Jitter-buffer time
 stretch must keep its coverage and reply quality, while Opus concealment, repeats, noise, silence
 and splices must fail Clean. Replies through 16 kbps Opus or the 300-3400 Hz telephone band must
-score below the Clean ViSQOL floor. `just voice-verify` runs it through `quest test`, and the nightly tier
+score below the Clean ViSQOL floor. `just voice-verify` runs it through `quest test`, and the gate tier
 runs it when the Voice graders or corpus pins change.
 
 The verifier also compares real speech with clock jitter, stalls, clipping,
