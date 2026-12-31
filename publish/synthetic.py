@@ -17,7 +17,7 @@ from grader.perceptual import DNSMOS_MODEL
 from grader.report import EPOCH, SCHEMA_VERSION
 from grader.video import freeze
 from runner.bundle import fingerprint, index
-from runner import netns, flows, cross_traffic, wire, presentation
+from runner import netns, flows, cross_traffic, presentation
 from runner.matrix import MOQ_REV, POLICY, ROWS, SEEDS, Cell, matrix
 from runner.netns import IMPAIRED_IP, PEER_IP
 from runner.transport import WIRE_MS, merge, transitions, verify, wire_sample
@@ -142,7 +142,7 @@ def impairment(cell: Cell, seed: int, observed: dict, wire: Path) -> dict:
     scheduled = 5000 + 1000 * POLICY["warmup_s"]
     capacity = profile.get(cell.direction, {}).get("rate", {}).get("bits_per_second", 4_000_000)
     per_ms = (0.5 + 0.5 * draw(cell, seed, "link").random()) * min(capacity, 4_000_000) / 8000
-    cross = cross_traffic.cross_traffic_spec(profile.get(cell.direction, {}))
+    cross = netns.cross_traffic_spec(profile.get(cell.direction, {}))
     queue_bytes = cross_traffic.cross_traffic_queue_bytes(profile[cell.direction]) if cross is not None else 0
 
     def reading(ms):

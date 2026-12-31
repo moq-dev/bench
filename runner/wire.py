@@ -18,7 +18,7 @@ STARTUP_MS = 2 * BIND_MS
 
 from .flows import FlowObserver
 from . import netns
-from .netns import ROLE, WIRE_GAP_MS, check_schedule, check_support, mismatch, now, setup
+from .netns import Link, ROLE, WIRE_GAP_MS, check_schedule, check_support, mismatch, now, setup
 
 def on_clock(stamp_ms, started_ms):
     """Whether a role read this stamp from `now`'s clock since the capture started."""

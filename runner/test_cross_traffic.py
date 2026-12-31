@@ -13,7 +13,7 @@ class CrossTrafficSchema(unittest.TestCase):
 
     def test_defaults_and_schedule(self):
         config = {"rate": self.rate, "cross_traffic": {"start": "10s", "stop": "25s"}}
-        self.assertEqual(cross_traffic.cross_traffic_spec(config)["flows"], 1)
+        self.assertEqual(netns.cross_traffic_spec(config)["flows"], 1)
         self.assertEqual(cross_traffic.cross_traffic_queue_bytes(config), 500_000)
         self.assertEqual(cross_traffic.cross_traffic_schedule(config, 1_000_000), (1_010_000, 1_025_000))
 
@@ -32,7 +32,7 @@ class CrossTrafficSchema(unittest.TestCase):
             {"start": "1s", "stop": "1s"},
         ):
             with self.subTest(cross=cross), self.assertRaises(ValueError):
-                cross_traffic.cross_traffic_spec({"rate": self.rate, "cross_traffic": cross})
+                netns.cross_traffic_spec({"rate": self.rate, "cross_traffic": cross})
 
     def test_packet_voice_path_cannot_silently_use_packet_queue(self):
         with self.assertRaisesRegex(ValueError, "byte-bounded tbf"):
@@ -51,7 +51,7 @@ class CrossTrafficCounters(unittest.TestCase):
         # large TCP flow as media merely because it was observed first.
         filters = [{**row, "pref": int(row["pref"])} for row in filters]
         self.assertEqual(netns.media_counter(filters)["bytes"], 5000)
-        self.assertEqual(cross_traffic.cross_traffic_counter(filters)["bytes"], 3000)
+        self.assertEqual(netns.cross_traffic_counter(filters)["bytes"], 3000)
 
     def test_old_single_matchall_counter_stays_supported(self):
         filters = self.filters(**{"0": 1234})
@@ -107,8 +107,8 @@ while netns.now() < stop + 1000:
 traffic.stop()
 traffic.sample({"up": up.counters(), "down": down.counters()})
 snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
-offered = cross_traffic.cross_traffic_counter(snapshot["up"]["egress_filters"])["bytes"]
-delivered = cross_traffic.cross_traffic_counter(snapshot["down"]["ingress_filters"])["bytes"]
+offered = netns.cross_traffic_counter(snapshot["up"]["egress_filters"])["bytes"]
+delivered = netns.cross_traffic_counter(snapshot["down"]["ingress_filters"])["bytes"]
 traffic.evidence(offered, delivered)
 print(traffic.peak_backlog_bytes, int(ramp_ms or -1), trough, offered, delivered)
 '''
@@ -156,8 +156,8 @@ while netns.now() < traffic.scheduled_stop_ms:
 traffic.stop()
 snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
 offered = traffic._sender_report["offered_bytes"]
-sent = cross_traffic.cross_traffic_counter(snapshot["down"]["egress_filters"])["bytes"]
-delivered = cross_traffic.cross_traffic_counter(snapshot["up"]["ingress_filters"])["bytes"]
+sent = netns.cross_traffic_counter(snapshot["down"]["egress_filters"])["bytes"]
+delivered = netns.cross_traffic_counter(snapshot["up"]["ingress_filters"])["bytes"]
 traffic.evidence(sent, delivered)
 print(traffic.peak_backlog_bytes, traffic.start_backlog_bytes, trough, int(ramp_ms or -1), offered, sent, delivered)
 '''

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from grader.audio import read_wav
 from grader.voice.recovery import graded_outages
-from .. import netns, flows, cross_traffic, wire
+from .. import netns, flows
 from ..common import MOQ_REV
 from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch
 from ..wire import verify_server

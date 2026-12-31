@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from grader.voice.recovery import graded_outages
-from .. import netns, flows, cross_traffic, wire as wire_mod
+from .. import netns, wire as wire_mod
 from ..netns import mismatch
 from .matrix import VOICE_EPOCH, impairment_steps, scenario_policy
 

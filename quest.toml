@@ -180,7 +180,7 @@ run = "python3 -m unittest -v runner.test_netem_oracle"
 [tests.cross-traffic]
 tier = "gate"
 phase = "fast"
-paths = ["runner/__init__.py", "runner/netns.py", "runner/cross_traffic.py", "runner/flows.py", "runner/wire.py", "runner/testing.py", "runner/test_cross_traffic.py"]
+paths = ["runner/__init__.py", "runner/netns.py", "runner/cross_traffic.py", "runner/testing.py", "runner/test_cross_traffic.py"]
 run = "python3 -m unittest -v runner.test_cross_traffic"
 
 [tests.shipping-chromium]

@@ -6,15 +6,18 @@ import platform
 import re
 import subprocess
 import time
-from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
+# The private PID namespace reaps every process in the tree with its first one.
 UNSHARE = ("unshare", "-Urmn", "--pid", "--fork", "--kill-child")
 IMPAIRED_IP = "10.231.0.1"
 PEER_IP = "10.231.0.2"
 REBOUND_IP = "10.231.0.3"
+# Keep this listener outside Linux's normal ephemeral range on the existing
+# veth addresses so the runner can prove that competing flow uses the media
+# bottleneck without changing ICE candidate sets.
 CROSS_TRAFFIC_PORT = 19231
 CROSS_TRAFFIC_SOURCE_PORT = CROSS_TRAFFIC_PORT + 1
 MAX_CROSS_TRAFFIC_FLOWS = 64
@@ -24,6 +27,7 @@ FRAME = 1500 + ETHERNET
 PACKET = 1200
 LINE_RATE = "100gbit"
 LINE_LIMIT = 100_000
+# Coarse, because the host monitor already voids a supervisor that waited for the CPU.
 STEP_LATE_MS = 1000
 WIRE_MS = 100
 WIRE_GAP_MS = 150
@@ -430,5 +434,6 @@ def check_schedule(label, due_ms, actual_ms, limit_ms):
                          f"due_ms={due_ms} actual_ms={actual_ms} delta_ms={delta} limit_ms={limit_ms}")
 def mismatch(field, expected, actual, reason):
     return ValueError(f"{reason}: field={field} expected={expected!r} actual={actual!r}")
+# Roles cannot change the supervisor's routes or queues, inject packets or join its other namespace.
 ROLE = ("setpriv", "--bounding-set=-net_admin,-net_raw,-sys_admin", "--")
 

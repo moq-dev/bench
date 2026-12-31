@@ -6,7 +6,7 @@ import tomllib
 from pathlib import Path
 
 from grader.voice.recovery import FIRST_EPOCH
-from .. import netns, flows as flows_mod, cross_traffic, wire as wire_mod
+from .. import netns, flows as flows_mod, wire as wire_mod
 from ..common import DEVICE
 from ..netns import now
 from .contract import read_json

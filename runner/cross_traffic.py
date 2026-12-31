@@ -4,9 +4,7 @@ import json
 import select
 import subprocess
 import sys
-import time
-
-from .netns import (CROSS_TRAFFIC_PORT, CROSS_TRAFFIC_SOURCE_PORT, IMPAIRED_IP, PEER_IP, ROLE, STEP_LATE_MS, backlog, bottleneck, netem_qdisc, cross_traffic_spec, duration, media_counter, cross_traffic_counter, check_schedule, Link, now)
+from .netns import (CROSS_TRAFFIC_PORT, CROSS_TRAFFIC_SOURCE_PORT, IMPAIRED_IP, PEER_IP, ROLE, STEP_LATE_MS, backlog, netem_qdisc, cross_traffic_spec, duration, media_counter, cross_traffic_counter, check_schedule, now)
 
 def bottleneck_qdisc(queues):
     """Select the byte-bounded bottleneck, falling back to the netem queue."""

@@ -318,7 +318,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
         raise mismatch("steps", schedule, observed, "missing impairment steps")
     wire_mod.verify_phase_schedule(report["steps"], timestamp_key="applied_ms", counter_key=None, phase_key=None)
     cross_direction = next((direction for direction in LINKS
-                            if cross_traffic.cross_traffic_spec(profile.get(direction, {}))), None)
+                            if netns.cross_traffic_spec(profile.get(direction, {}))), None)
     if cross_direction is not None:
         evidence = report.get("cross_traffic")
         if not isinstance(evidence, dict):
@@ -350,7 +350,7 @@ def scored(cell: Cell, report: dict):
         netns.check_schedule("scored seconds read", due, reading.get("time_ms"), netns.STEP_LATE_MS)
     # The outermost queue's backlog includes the queues inside it.
     profile = tomllib.loads(cell.profile(SEEDS[0]))
-    cross = cross_traffic.cross_traffic_spec(profile.get(cell.direction, {}))
+    cross = netns.cross_traffic_spec(profile.get(cell.direction, {}))
     if cross is None:
         before, after = (queue["bytes"] + queue["backlog"] for queue in (
             reading[cell.direction]["qdiscs"][0] for reading in (first, last)))
@@ -359,7 +359,7 @@ def scored(cell: Cell, report: dict):
         # counter. This keeps warmup backlog out of the score while counting
         # packets that drain after the score begins.
         def media_score_counter(reading):
-            delivered = cross_traffic.cross_traffic_counters(reading, cell.direction)["media_delivered"]["bytes"]
+            delivered = netns.cross_traffic_counters(reading, cell.direction)["media_delivered"]["bytes"]
             backlog = reading[cell.direction]["qdiscs"][0].get("backlog", 0)
             if type(backlog) is not int or backlog < 0:
                 raise ValueError("invalid media queue backlog")
@@ -493,7 +493,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     for direction, link in LINKS.items():
         netns.impair(link, profile.get(direction, {}), netns.netem_seed(profile, direction))
     cross_direction = next((direction for direction in LINKS
-                            if cross_traffic.cross_traffic_spec(profile.get(direction, {}))), None)
+                            if netns.cross_traffic_spec(profile.get(direction, {}))), None)
     traffic = (cross_traffic.CrossTraffic(supervisor.namespace, cross_direction, profile[cross_direction], LINKS)
                if cross_direction is not None else None)
     if traffic is not None:
@@ -608,7 +608,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                   pids=dict(impaired=impaired_pid, peer=peer.pid), flows=observer.evidence(),
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
     if traffic is not None:
-        counts = cross_traffic.cross_traffic_counters(snapshots[-1], cross_direction)
+        counts = netns.cross_traffic_counters(snapshots[-1], cross_direction)
         report["cross_traffic"] = traffic.evidence(
             counts["cross_traffic_offered"]["bytes"], counts["cross_traffic_delivered"]["bytes"])
     (runner_dir / "impairment.json").write_text(json.dumps(report))
