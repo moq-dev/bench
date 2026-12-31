@@ -88,7 +88,7 @@ run = "python3 -m unittest discover -v -s adapters/moq-js-relay"
 
 [tests.moq-js-ws]
 tier = "pr"
-paths = ["adapters/moq-js-ws/**", "adapters/moq-js-relay/**", "adapters/moq_relay.py", "adapters/chromium/driver.mjs", "adapters/chromium/browser.py", "adapters/chromium/y4m.py", "runner/matrix.py", "runner/transport.py", "runner/host.py", "runner/common.py", "runner/__init__.py", "grader/__init__.py", "grader/av/**", "grader/registry.py", "profiles/av/**", "profiles/epoch-1/**", "profiles/epoch-2/**", "flake.lock", "publish/catalog.json", "publish/synthetic.py"]
+paths = ["adapters/moq-js-ws/**", "adapters/moq-js-relay/**", "adapters/moq_relay.py", "adapters/chromium/driver.mjs", "adapters/chromium/browser.py", "adapters/chromium/y4m.py", "runner/**", "grader/**", "profiles/av/**", "profiles/epoch-*/**", "profiles/voice/**", "profiles/voice-epoch-*/**", "flake.lock", "publish/catalog.json", "publish/synthetic.py"]
 run = "python3 -m unittest -v adapters/moq-js-ws/test_adapter.py"
 
 [tests.moq-js-ws-live]
