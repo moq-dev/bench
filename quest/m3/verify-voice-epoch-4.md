@@ -10,10 +10,12 @@ compatibility branches through the cutover commit so rollback remains atomic.
 
 ## Plan
 
-- The Epoch 4 rehearsal passed on Linux and aarch64 (`rehearse voice epoch 4`, run
-  52909635651, commit 0a3b8df8). Calibration verification, objective Clean
-  gates, kernel netem and NAT-rebind evidence, blackout schedules, latency
-  pairing, and the full staged matrix were green before cutover.
+- The Epoch 4 rehearsal passed on the x86_64 `nixos` runner (`rehearse voice
+  epoch 4`, run 52909635651, commit 0a3b8df8). The three-seed browser AEC
+  sweep ran separately on `azure-arm` (aarch64). Calibration verification,
+  objective Clean gates, kernel netem and NAT-rebind evidence, blackout
+  schedules, latency pairing, and the full staged matrix were green before
+  cutover.
 - The three-seed browser AEC evidence is recorded in
   [`profiles/voice-epoch-4/calibration.md`](../../profiles/voice-epoch-4/calibration.md).
   It includes ERLE, `uplink.wer`, `aec.double_talk_wer`, entity accuracy,
@@ -23,18 +25,20 @@ compatibility branches through the cutover commit so rollback remains atomic.
   documentation now agree on active Epoch 4 with no staged epoch. Published
   Epochs 1 and 3 remain immutable, and Epoch 3 compatibility branches remain
   until the post-merge default rehearsal is green.
-- After merge, dispatch the default Voice `rehearse` outside the monthly cron
-  window. Revert this whole cutover commit if it fails. Run green default
-  rehearsals for every cron-enabled suite on the same commit before promoting
-  `release/bench`, then remove the Epoch 3 compatibility branches in a follow-up.
+- After the Jan 2 08:00 UTC Voice cron finishes publishing, the maintainer
+  merges this PR. On that same `main` commit, dispatch the default Voice and
+  A/V `rehearse` jobs. Revert this whole cutover commit if either fails. Once
+  both are green, fast-forward `release/bench` to that commit before the next
+  cron, then remove the Epoch 3 compatibility branches in a follow-up.
 
 ## Waiting
 
-- Maintainer (action): Prepare and hold merge. Do not merge or queue this PR.
-  After the Jan 2 08:00 UTC Voice cron has finished publishing, verify the
-  default Voice rehearsal and the same-commit default rehearsals for every
-  cron-enabled suite, then merge this held PR. If a rehearsal fails, revert the
-  whole cutover commit before retrying.
+- Maintainer (action): Hold this PR without merging or queueing it until the
+  Jan 2 08:00 UTC Voice cron has finished publishing. Then merge it, dispatch
+  the default Voice and A/V rehearsals on that same `main` commit, and revert
+  the whole cutover if either fails. After both pass, fast-forward
+  `release/bench` before the next cron, then remove the Epoch 3 compatibility
+  branches in a follow-up.
 
 ## Hosts
 

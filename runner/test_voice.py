@@ -452,9 +452,9 @@ class VoiceRunner(Isolated):
         duplicate = 1000 if registry.SELECTED.number >= 4 else 750
         with patch.object(matrix, "VOICE_SWEPT_LATENCY_MS", (duplicate, 750)), self.assertRaisesRegex(ValueError, rf"repeats another: .*-max-{duplicate}"):
             matrix.validate_profiles()
-        short_tts = "tts-blackout-500-start" if registry.SELECTED.number >= 4 else "tts-blackout-500"
+        short_tts = "tts-blackout-500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-500"
         copy = {**matrix.POLICY["scenarios"], "tts-blackout-501": scenario_policy(short_tts)}
-        with patch.dict(matrix.POLICY, scenarios=copy), self.assertRaises(ValueError):
+        with patch.dict(matrix.POLICY, scenarios=copy), self.assertRaisesRegex(ValueError, "repeats another: tts-blackout-501"):
             matrix.validate_profiles()
 
     def test_clean_and_publication(self):
@@ -1196,7 +1196,8 @@ class VoiceRunner(Isolated):
             report.write_text(json.dumps({**good_report(), "epoch": EPOCH - 1}))
             with self.assertRaisesRegex(ValueError, "changed evidence"):
                 index(self.root, completed)
-            with self.assertRaisesRegex(ValueError, "unsupported voice report schema|voice provenance"):
+            expected = "missing or invalid voice provenance text_normalizer_version" if EPOCH >= 4 else "unsupported voice report schema"
+            with self.assertRaisesRegex(ValueError, expected):
                 index(self.root, {**completed, (cell, seed): bundle.fingerprint(path)})
 
     def test_index_carries_contention_rerun_provenance(self):
