@@ -10,7 +10,7 @@ without failing on a missing ref, independently of Voice Epoch 4 cutover.
 
 ## Plan
 
-Decided 2026-12-30 (maintainer, `/quest-plan` from 2026-12-31 24h PR audit):
+Decided 2026-12-31 (maintainer, `/quest-plan` from 2026-12-31 UTC 24h PR audit):
 
 - ✅ Bootstrap `release/bench` now on `main` (active A/V Epoch 1 + Voice Epoch
   3) rather than blocking initial branch creation on Voice Epoch 4 cutover,

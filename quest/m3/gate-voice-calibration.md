@@ -3,14 +3,16 @@
 ## Goal
 
 Promote `grader/voice-calibrate --verify` from `nightly` into the path-scoped
-`gate` tier in `quest.toml` and verify both the active Voice epoch and any
-staged Voice epoch so cross-architecture ViSQOL or alignment regressions on
-`x86_64-linux` (like `#332` introduced by PR `#279`) fail `just ci` before
-merge while staying cached for PRs that do not touch Voice grading or policies.
+`gate` tier in `quest.toml`, verifying both the active Voice epoch and any
+staged Voice epoch on every host that runs `just ci` (ordered after live
+captures to avoid CPU contention), and document the `x86_64-linux` verification
+requirement for Voice policy/pilot changes so cross-architecture ViSQOL or
+alignment regressions (like `#332` introduced by PR `#279`) are caught before
+merge while unrelated PRs remain cached.
 
 ## Plan
 
-Decided 2026-12-30 (maintainer, `/quest-plan` from 2026-12-31 24h PR audit):
+Decided 2026-12-31 (maintainer, `/quest-plan` from 2026-12-31 UTC 24h PR audit):
 
 - ✅ Gate `grader/voice-calibrate --verify` in `quest.toml`'s `gate` tier for
   both active and staged Voice epochs while keeping `#337`'s pilot calibration
@@ -23,30 +25,44 @@ Implementation steps:
 
 - **Support active + staged verification in `grader/voice/calibrate.py` /
   `grader/voice-calibrate`**:
-  - Either add a `--all-epochs` (or `--active-and-staged`) mode or invoke
-    `grader/voice-calibrate --verify` once for `ACTIVE` and (when `STAGED` is
-    set in `profiles/voice/epochs.toml`) once with `--epoch <STAGED>` without
-    hardcoding epoch numbers in `quest.toml` (so Voice Epoch 4 cutover and
-    future Voice Epoch 5 staging require zero `quest.toml` edits).
+  - Add a `--all-epochs` (or `--active-and-staged`) mode in
+    `grader/voice/calibrate.py` that runs `--verify` for `ACTIVE` and (when
+    `STAGED` is set in `profiles/voice/epochs.toml`) for `STAGED` without
+    hardcoding epoch numbers in `quest.toml`, so Voice Epoch 4 cutover and
+    future Voice Epoch 5 staging require zero `quest.toml` edits.
   - Keep calibration output paths distinct per epoch (e.g.
     `.tmp/voice-calibrate/verify-epoch-<n>.json`) so running both epochs in one
-    command does not clobber the first report.
-- **Promote `voice-corpus-live` in `quest.toml`**:
+    command does not clobber the first report, and update `--output` help text
+    in `grader/voice/calibrate.py` to match.
+- **Promote and schedule `voice-corpus-live` in `quest.toml`**:
   - Change `[tests.voice-corpus-live]` in `quest.toml` from `tier = "nightly"`
-    to `tier = "gate"` (keep `paths` tightly scoped to `grader/voice-calibrate`,
-    `grader/voice/**`, `grader/__init__.py`, `grader/audio.py`,
-    `grader/perceptual.py`, `grader/stamp.py`, `grader/report.py`,
-    `grader/y4m.py`, `profiles/voice/**`, `profiles/voice-epoch-*/**`, and
-    `flake.lock` so `libopus`/`visqol` pin bumps also invalidate the cache,
-    while unrelated runner/adapter/site PRs hit the cache cleanly).
-  - Confirm `test_cache.py` passes with the updated paths and command, and
-    verify both active (Epoch 3) and staged (Epoch 4, fixed by PR `#337`)
-    pass `grader/voice-calibrate --verify` on `x86_64-linux`.
+    to `tier = "gate"` and point `run` at the active+staged mode.
+  - Order `voice-corpus-live` after the main-phase real-time live Voice suites
+    (e.g. `after = ["voice-webrtc-pion-live", "voice-moq-native-netem",
+    "voice-staged-live"]`, since `phase = "fast"` suites already finish before
+    main-phase tasks start) so its 6-worker ViSQOL/ASR workload never starves
+    live netem captures, and record its measured runtime in `## Validation`.
+  - Keep all existing `paths` on `[tests.voice-corpus-live]` (`quest.toml:160`,
+    including `grader/av/**`, `grader/registry.py`, `profiles/epoch-*/**`, and
+    `profiles/av/**` required by `test_cache.py` via `grader/report.py`) and
+    add `flake.lock` so `libopus`/`visqol` pin bumps also invalidate the cache.
+  - Check whether installed `quest` supports a per-test `arch` / `platform`
+    gate constraint; because `just ci` otherwise caches per host architecture
+    (meaning a PR run solely on `aarch64-linux` still does not execute the
+    `x86_64-linux` pass automatically), document in `grader/README.md` that
+    Voice policy/pilot/calibrator PRs must run `just ci` (or
+    `just voice-verify`) on `x86_64-linux` before merge and update
+    `grader/README.md` to reflect the `gate`-tier status and per-epoch output
+    path.
 - **Tests & validation**:
+  - Confirm `python3 -m unittest -v test_cache` passes with the updated paths
+    and command.
   - Add a unit test in `grader/test_voice.py` covering the multi-epoch
-    invocation helper (active-only vs. active + staged selection).
+    invocation helper (active-only vs. active + staged selection) and distinct
+    per-epoch output paths.
   - Run `just check` and `just ci` on `x86_64-linux` (verifying
-    `voice-corpus-live` executes cleanly for both active and staged epochs).
+    `voice-corpus-live` passes cleanly for both active Epoch 3 and staged
+    Epoch 4 after `#337`).
 
 ## Hosts
 
