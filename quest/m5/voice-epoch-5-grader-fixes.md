@@ -21,6 +21,10 @@ hunt):
   Voice Epochs 1, 3, and 4 remain 100% immutable per `AGENTS.md` Rule 6
   (rejected: editing ungated `grader/voice/score.py` and changing published
   Voice Epoch 3/4 outputs).
+- ✅ Bump the Voice Epoch 5 `schema_version` in both
+  `profiles/voice/epochs.toml` and `profiles/voice-epoch-5/policy.toml` with
+  these scoring changes, then update the schema projection and tests so resumed
+  captures cannot mix pre-fix and post-fix formulas.
 
 Implementation steps:
 

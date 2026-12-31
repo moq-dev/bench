@@ -85,9 +85,11 @@ Implementation steps:
     so a dead post-rebind path never hangs ~127 s on TCP SYN timeout or kills
     the agent mid-outage. Trace the caller timeout through `peer.js`'s
     `await exchanging`/`exchange('/restart', offer)` path and test both
-    timeout-before-connect and abort-after-agent-accept. A timeout must still
-    fail the capture through the caller's existing error path and remain a
-    genuine outage in the graded evidence.
+    timeout-before-connect and abort-after-agent-accept. From Epoch 4 onward,
+    a failed or timed-out `/restart` must not reach `reportError` or reject the
+    caller's outage completion. The caller must finish with `outage = true` and
+    publish its outage evidence. Earlier epochs retain the existing failure
+    path, and a genuine outage remains gradable.
 - **Unit and live tests**:
   - Add unit tests for `adapters/voice-webrtc-livekit/` (`SignalReconnecting` /
     `Reconnecting` monotonic clock shift and empty `/route` history),

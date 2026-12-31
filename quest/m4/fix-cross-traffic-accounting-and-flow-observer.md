@@ -25,9 +25,10 @@ hunt):
   literals in `runner/cross_traffic.py:83-185` into an importable Python helper
   module so linting, type-checking, and direct unit tests cover EOF handling
   and multi-flow multiplexing (rejected: patching inline string literals).
-- ✅ Order the sender rewrite after the in-progress `ground-cross-traffic-
-  trough-test` work and re-measure that trough after the rewrite, because
-  changing sender multiplexing can stale its measured floor.
+- ✅ Order the sender rewrite after the in-progress `#344` Cubic trough
+  calibration quest (`quest/m3/ground-cross-traffic-trough-test` branch) and
+  re-measure that trough after the rewrite, because changing sender
+  multiplexing can stale its measured floor.
 
 Implementation steps:
 
