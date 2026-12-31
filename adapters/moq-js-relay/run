@@ -47,7 +47,13 @@ def main():
                     thread.start()
                     # The publisher announces this after its source ends, while the receiver's
                     # WebSocket remains live. Capture the stock relay's accepted socket then.
-                    await_file(args.control_dir / "sent")
+                    sent = args.control_dir / "sent"
+                    while not sent.exists():
+                        thread.join(0.005)
+                        if not thread.is_alive():
+                            if failure:
+                                raise failure[0]
+                            raise RuntimeError("receiver browser exited before sent")
                     relay_sessions = relay.websocket_sessions()
                     thread.join()
                     if failure:
