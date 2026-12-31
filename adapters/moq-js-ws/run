@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export BENCH_MOQ_JS_WS=1
+exec "$(dirname "$0")/../moq-js-relay/run" "$@"

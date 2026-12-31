@@ -65,27 +65,21 @@ async function abandoned() {
 	}
 }
 
-/** Record which WebCodecs implementation actually ran, or null when none had to. */
-function backend(name: "AudioEncoder" | "AudioDecoder", method: string) {
-	const prototype = globalThis[name].prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
-	const original = prototype[method];
-	let used = false;
-	prototype[method] = function (...args) {
-		used = true;
-		return original.apply(this, args);
-	};
-	return (idle = false) => {
-		if (!used && idle) return null;
-		if (!used) throw new Error(`no ${name}.${method} calls`);
-		return `libav.js ${name}`;
-	};
-}
-
 // Compiling the codec blocks the event loop, so finish before opening any session.
 if (globalThis.AudioEncoder || !(await Libav.polyfill())) throw new Error("expected libav.js WebCodecs");
 install();
-const encoding = backend("AudioEncoder", "encode");
-const decoding = backend("AudioDecoder", "decode");
+/** Check the libav.js constructors selected for this process without wrapping their prototypes. */
+function webcodecs(name: "AudioEncoder" | "AudioDecoder", method: "encode" | "decode") {
+	const constructor = globalThis[name] as unknown as {
+		name?: string;
+		prototype?: Record<string, unknown>;
+	} | undefined;
+	if (typeof constructor !== "function" || typeof constructor.prototype?.[method] !== "function")
+		throw new Error(`missing libav.js ${name}`);
+	return `libav.js ${constructor.name || name}`;
+}
+const encoding = webcodecs("AudioEncoder", "encode");
+const decoding = webcodecs("AudioDecoder", "decode");
 
 const uplink = new Moq.Origin.Producer();
 const downlink = new Moq.Origin.Producer();
@@ -109,7 +103,7 @@ const speech = route.broadcast.createTrack("audio", Container.trackInfo({ priori
 if (!catalog || !speech) throw new Error("tracks already exist");
 new Json.Snapshot.Producer<Catalog.Root>({ track: catalog, deltas: false }).update(
 	Catalog.encode({ audio: { renditions: { audio: voice } } } as Catalog.Root),
-	Moq.Time.Timestamp.now(),
+	Moq.Time.Timestamp.fromInstant(Moq.Clock.now()),
 );
 route.announce();
 
@@ -138,7 +132,7 @@ if (config.listen) {
 			url: new URL(config.connect),
 			publish: downlink.consume(),
 			consume: uplink,
-			websocket: { enabled: false },
+			websocket: false,
 			webtransport: { serverCertificateHashes: [{ algorithm: "sha-256", value: Buffer.from(config.pin, "hex") }] },
 		}),
 	);
@@ -240,6 +234,16 @@ async function listen(subscribed: () => void) {
 	let last = Number.NEGATIVE_INFINITY;
 	let subscriptions = 0;
 	let config_: Catalog.AudioConfig | undefined;
+	const expired = Symbol("recovery timeout");
+	const timeout = config.epoch >= 4
+		? received("utterance_started").then(({ monotonic_ms }: { monotonic_ms: number }) =>
+				new Promise<symbol>((resolve) => {
+					const delay = Math.max(0, monotonic_ms + config.prompt_ms + config.recovery_timeout_ms - monotonic());
+					setTimeout(() => resolve(expired), delay);
+				}),
+			)
+		: new Promise<symbol>(() => {});
+	let timedOut = false;
 	let outage = false;
 	const hangup =
 		config.epoch >= 4 && !config.overlap
@@ -293,7 +297,12 @@ async function listen(subscribed: () => void) {
 			// so a constructor failure can close the subscription that was created immediately before it.
 			track = undefined;
 			for (;;) {
-				const next = await orHangup(consumer.next());
+				const next = await Promise.race([orHangup(consumer.next()), timeout]);
+				if (next === expired) {
+					timedOut = true;
+					finished = true;
+					break;
+				}
 				if (!next || outage) break;
 				if (failure) throw failure;
 				if (next.kind === "gap") gaps.push({ after: timestamps.length, ms: next.duration.asMillis() });
@@ -327,6 +336,7 @@ async function listen(subscribed: () => void) {
 			try { root?.close(); } catch (error) { console.error("failed to close root", error); }
 		}
 		if (finished) {
+			if (timedOut) break;
 			outage = !config.overlap && !answers();
 			break;
 		}
@@ -339,6 +349,7 @@ async function listen(subscribed: () => void) {
 		throw new Error(`decoded ${blocks.length} blocks from ${timestamps.length} packets`);
 	return {
 		outage,
+		timed_out: timedOut,
 		blocks,
 		arrivals,
 		timestamps,
@@ -355,7 +366,29 @@ let speaking: ReturnType<typeof reply> | undefined;
 const heard = await listen(() => {
 	if (config.overlap) speaking ??= received("recording").then(reply);
 });
-const spoken = heard.outage ? { origin: null, handoffs: [], frames: 0, bytes: 0, delivered_ms: null } : await (speaking ?? reply());
+if (heard.outage || heard.timed_out) {
+	const origin = (await received("utterance_started")).monotonic_ms;
+	if (heard.timed_out) signal("abort", { event: "abort", monotonic_ms: origin });
+	await received("done");
+	writeFileSync(config.pcm, Buffer.concat(heard.blocks.map((block) => Buffer.from(block.buffer))));
+	writeFileSync(config.result, JSON.stringify({
+		arrivals: heard.arrivals,
+		timestamps: heard.timestamps,
+		uplink_bytes: heard.uplinkBytes,
+		gaps: heard.gaps,
+		subscriptions: heard.subscriptions,
+		rendition: heard.rendition,
+		max_latency_ms: heard.max_latency_ms,
+		timed_out: heard.timed_out,
+		reply: { origin, delivered_ms: 0, handoffs: [], bytes: 0, frames: 0 },
+		sessions,
+		encoder_backend: null,
+		decoder_backend: heard.blocks.length ? decoding : null,
+		bun: Bun.version,
+	}));
+	process.exit(0);
+}
+const spoken = await (speaking ?? reply());
 await received("done");
 writeFileSync(config.pcm, Buffer.concat(heard.blocks.map((block) => Buffer.from(block.buffer))));
 writeFileSync(
@@ -368,10 +401,11 @@ writeFileSync(
 		subscriptions: heard.subscriptions,
 		rendition: heard.rendition,
 		max_latency_ms: heard.max_latency_ms,
+		timed_out: heard.timed_out,
 		reply: spoken,
 		sessions,
-		encoder_backend: encoding(heard.outage),
-		decoder_backend: decoding(heard.outage),
+		encoder_backend: heard.outage || spoken.frames === 0 ? null : encoding,
+		decoder_backend: heard.blocks.length ? decoding : null,
 		bun: Bun.version,
 	}),
 );

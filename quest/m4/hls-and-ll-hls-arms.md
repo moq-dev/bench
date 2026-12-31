@@ -14,8 +14,7 @@ Decided 2026-12-27 (maintainer, `/quest-import` for
 [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228)):
 
 - ✅ Split the LL-HLS and classic HLS playback arms into one focused `[M]`
-  quest in `quest/m4/` gated on
-  [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md),
+  quest in `quest/m4/`, gated on the staged Epoch 2 playback plumbing,
   sharing one `hls.js` + `moq export hls` adapter core parameterized only by
   stock LL-HLS vs. classic HLS mode (rejected: add to Epoch 1; build bespoke
   HLS packaging or separate duplicate adapters).
@@ -93,9 +92,9 @@ Implementation steps:
   - Register adapter files and tests in `quest.toml` (`test_cache.py`) and run
     `just check` and `just ci`.
 
-## Required
+## Waiting
 
-- [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - provides Epoch 2 profiles, `hls-tcp` / `ll-hls-tcp` transports, receiver-only playback topology, and runner-owned TCP anti-bypass verification
+- moq-dev/moq: wait until [moq-dev/moq#15050](https://github.com/moq-dev/moq/issues/15050) (expose peer route and served-payload byte telemetry in `moq export hls` so `AGENTS.md` Rule 3 can populate `encoded_bytes.down` without forbidden Rule 8 workarounds) lands on `moq-dev/moq` `main`. Check: [moq-dev/moq#15050](https://github.com/moq-dev/moq/issues/15050) is closed on upstream `main` and `moq export hls --help` exposes peer/egress telemetry (bumping `flake.lock` is this quest's first implementation step).
 
 ## Hosts
 

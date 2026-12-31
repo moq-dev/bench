@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from "bun:test";
+import { EPOCHS as AV_EPOCHS, STAGED as AV_STAGED } from "@/lib/av/registry";
 import { KNOWN } from "@/lib/data";
 import { EPOCHS, STAGED } from "@/lib/voice/registry";
 import { accept, acceptVoice, build, data, folder, raw, rawVoice, retained, texts, voice, whole } from "./fixture";
@@ -6,6 +7,22 @@ import { accept, acceptVoice, build, data, folder, raw, rawVoice, retained, text
 test("the site knows the epochs and schemas emitted by both graders", () => {
 	for (const run of [raw(), rawVoice()]) {
 		expect(KNOWN[run.suite][run.epoch]).toBe(run.schema_version);
+	}
+});
+
+test("the staged A/V schema is readable only when selected", () => {
+	if (AV_STAGED === undefined) return;
+	const staged = { ...raw(), epoch: AV_STAGED, schema_version: AV_EPOCHS[AV_STAGED], kind: "preview" as const };
+	const held = process.env.BENCH_AV_EPOCH;
+	try {
+		delete process.env.BENCH_AV_EPOCH;
+		expect(() => accept(staged)).toThrow("is staged");
+		process.env.BENCH_AV_EPOCH = String(AV_STAGED);
+		expect(accept(staged).epoch).toBe(AV_STAGED);
+		expect(() => accept({ ...staged, kind: "published" })).toThrow("is staged");
+	} finally {
+		if (held === undefined) delete process.env.BENCH_AV_EPOCH;
+		else process.env.BENCH_AV_EPOCH = held;
 	}
 });
 
@@ -113,7 +130,7 @@ test("refuses a Voice cell without what its own test scores", () => {
 test("a Voice run without its own tables gets those of its schema", () => {
 	const { tables: carried, ...bare } = rawVoice();
 	expect(acceptVoice(bare).tables).toEqual(carried);
-	for (const epoch of [1, 2, 3]) {
+	for (const epoch of [1, 3]) {
 		const old = retained(epoch);
 		expect([old.epoch, "tables" in old]).toEqual([epoch, false]);
 		const { tables, metrics } = acceptVoice(old);
@@ -150,15 +167,15 @@ test("builds retained Voice runs, and shows a metric that only the run names", a
 		cell.summary[key] = { median: 1234, iqr: 0, min: 1234, max: 1234 };
 	}
 	const built = await Promise.all(
-		[retained(1), retained(2), retained(3), grown].map((voice) => build({ BENCH_DATA: folder({ voice }) })),
+		[retained(1), retained(3), grown].map((voice) => build({ BENCH_DATA: folder({ voice }) })),
 	);
 	for (const { code, text, broken } of built) expect([code, text, broken]).toEqual([0, "", []]);
 	const pages = ["/voice/data/", "/voice/trends/", "/voice/clean/", "/voice/clean/ws-opus/"];
 	const shows = (label: string) =>
 		built.map(({ html }) => pages.map((page) => (html.get(page) ?? "").includes(label)).join());
 	const [all, none] = [true, false].map((each) => pages.map(() => each).join());
-	expect(shows("Last speech arrives late")).toEqual([none, none, all, all]);
-	expect(shows("Made up delay")).toEqual([none, none, none, all]);
+	expect(shows("Last speech arrives late")).toEqual([none, all, all]);
+	expect(shows("Made up delay")).toEqual([none, none, all]);
 }, 60_000);
 
 test("builds a preview without reply tests, and explains a max latency drawn at the very end of its scale", async () => {

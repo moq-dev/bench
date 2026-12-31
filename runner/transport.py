@@ -51,13 +51,14 @@ SENDER_FIELDS = {"sender", "encoder", "audio_bitrate_bps", "opus_mode", "publish
 RECEIVER_FIELDS = {"receiver", "decoder", "audio_decoder", "decoded_sizes", "latency_budget", "player", "received_bytes"}
 SIMULCAST_FIELDS = {"encodings", "sdp_rids", "sdp_video_codecs", "layers"}
 # Each role can report its own share of these.
-SPLIT = {"versions", "simulcast", "ladder", "connection", "ends", "audio", "audio_energy"}
+SPLIT = {"versions", "simulcast", "ladder", "connection", "ends", "audio", "audio_energy", "relay_sessions"}
 
 
 def verify_role(cell: Cell, role: str, observed: dict):
     """Apply the same ownership rules to a live role and its retained evidence."""
     row = ROWS[cell.adapter]
-    shared = dict(adapter=cell.adapter, mode=cell.mode, topology=row.topology, transport=row.transport)
+    expected_transport = row.peer_transport if role == "peer" and row.peer_transport else row.transport
+    shared = dict(adapter=cell.adapter, mode=cell.mode, topology=row.topology, transport=expected_transport)
     components = row.peer_components if role == "peer" else row.impaired_components
     bytes_role = "impaired" if cell.mode == "sender" else row.receiver_bytes_role
     if not isinstance(observed, dict):
@@ -70,8 +71,10 @@ def verify_role(cell: Cell, role: str, observed: dict):
         raise mismatch(f"{role}.versions", sorted(components), pins, "wrong set of component pins")
     sending = (role == "impaired") == (cell.mode == "sender")
     forbidden = {"synthetic", "peer"} | (RECEIVER_FIELDS if sending else SENDER_FIELDS)
-    if role != "peer" or row.topology not in ("relay", "sfu"):
+    if role != "peer" or row.topology not in ("relay", "sfu", "playback-relay"):
         forbidden.add("server_pid")
+    if role != "peer" or row.transport != "websocket-tcp":
+        forbidden.add("relay_sessions")
     if role != bytes_role:
         forbidden.add("encoded_bytes")
     if wrong := forbidden.intersection(observed):
@@ -87,7 +90,7 @@ def verify_role(cell: Cell, role: str, observed: dict):
             raise ValueError(f"expected {role} simulcast fields {sorted(layers)}")
     elif "simulcast" in observed:
         raise ValueError(f"unexpected {role} simulcast fields")
-    if row.topology == "relay":
+    if row.topology in ("relay", "playback-relay"):
         rung = "active_renditions" if sending else "catalog_renditions"
         if simulcast.section(observed, "ladder").keys() != {rung}:
             raise ValueError(f"expected {role} ladder.{rung}")
@@ -95,6 +98,13 @@ def verify_role(cell: Cell, role: str, observed: dict):
         raise ValueError(f"unexpected {role} ladder fields")
     if role == bytes_role and simulcast.section(observed, "encoded_bytes").keys() != {cell.direction}:
         raise ValueError(f"expected {role} encoded_bytes.{cell.direction}")
+    if role == "peer" and row.transport == "websocket-tcp":
+        sessions = observed.get("relay_sessions")
+        if not isinstance(sessions, list) or not sessions:
+            raise ValueError("expected accepted WebSocket sessions from relay /sessions")
+        for session in sessions:
+            if not isinstance(session, dict) or session.get("transport") != "websocket":
+                raise ValueError("relay /sessions included a non-WebSocket session")
 
 
 def route_key(row):
@@ -121,7 +131,10 @@ def merge(cell: Cell, impaired: dict, peer: dict):
     merged = peer | impaired
     # Only split sections may contribute distinct keys. In particular the two
     # codec observations, when present, must agree as complete values.
-    for key in (peer.keys() & impaired.keys()) - {path}:
+    duplicate = (peer.keys() & impaired.keys()) - {path}
+    if row.topology == "playback-relay":
+        duplicate.discard("transport")
+    for key in duplicate:
         near, far = impaired[key], peer[key]
         if key in SPLIT:
             if not isinstance(near, dict) or not isinstance(far, dict) or any(
@@ -140,7 +153,10 @@ def verify_peer(cell: Cell, manifest: dict):
     peer = manifest.get("peer")
     verify_role(cell, "peer", peer)
     path = route_key(row)
-    for key in peer.keys() - {path}:
+    keys = peer.keys() - {path}
+    if row.topology == "playback-relay":
+        keys.discard("transport")
+    for key in keys:
         far, merged = peer[key], manifest.get(key)
         # merge() joins these by field, so the peer holds only its own share.
         if key in SPLIT and isinstance(far, dict) and isinstance(merged, dict):
@@ -154,6 +170,27 @@ def media_flow(cell, report):
     """Select the flow carrying the clip, not a parallel hedged QUIC dial."""
     paths = netns.media_flows(report.get("flows"), ROWS[cell.adapter].transport, LINKS["up"].interface)
     return netns.primary_flow(paths, cell.direction)
+
+
+def media_flow_bytes(cell, report):
+    """Count all established TCP connections to one HLS endpoint."""
+    paths = netns.media_flows(report.get("flows"), ROWS[cell.adapter].transport, LINKS["up"].interface)
+    if ROWS[cell.adapter].transport in {"hls-tcp", "ll-hls-tcp"}:
+        return sum(flow[cell.direction] for flow in paths)
+    return netns.primary_flow(paths, cell.direction)[cell.direction]
+
+
+def verify_tcp_hop(row, hop, flow):
+    """Require the runner's established TCP tuple for every TCP playback arm."""
+    if row.transport not in {"websocket-tcp", "hls-tcp", "ll-hls-tcp"}:
+        return
+    if not isinstance(flow, dict) or flow.get("protocol") != "tcp" or flow.get("established") is not True:
+        raise mismatch("hop", "an established TCP tuple", flow, "TCP media did not cross both namespaces")
+    expected = {"local": flow.get("local"), "remote": flow.get("remote")}
+    endpoint(expected["local"], netns.IMPAIRED_IP)
+    endpoint(expected["remote"], netns.PEER_IP)
+    if not isinstance(hop, dict) or hop.get("local") != expected["local"] or hop.get("remote") != expected["remote"]:
+        raise mismatch("hop", expected, hop, "stack and runner disagree on the TCP media tuple")
 
 
 def wire_sample(reading, origin):
@@ -233,6 +270,13 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     endpoint(hop.get("local"), netns.IMPAIRED_IP)
     flow = media_flow(cell, report)
     netns.check_pair(hop, netns.flow_pair(flow))
+    verify_tcp_hop(row, hop, flow)
+    if row.transport == "websocket-tcp":
+        expected = {"remote": flow["local"]}
+        sessions = manifest.get("relay_sessions", ())
+        if not any(session.get("remote") == expected["remote"]
+                   for session in sessions if isinstance(session, dict)):
+            raise mismatch("relay_sessions", expected, sessions, "relay did not report the accepted WebSocket peer socket")
     check_ice_pair(row, hop, manifest.get("peer", {}))
 
     min_req, max_req = cell.latency_budget
@@ -277,7 +321,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     crossed = report[cell.direction]["bytes"]
     if type(encoded) is not int or encoded <= 0 or 2 * crossed < encoded:
         raise mismatch(f"encoded_bytes.{cell.direction}", f"0 < bytes <= {2 * crossed}", encoded, "invalid or bypassed media")
-    if 2 * flow[cell.direction] < encoded:
+    if 2 * media_flow_bytes(cell, report) < encoded:
         raise mismatch("flow bytes", f">= {encoded / 2}", flow, "media bypassed the selected flow")
     counts = scored(cell, report)
     if wire is not None:
@@ -436,6 +480,8 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
             args += ["--min-latency-ms", str(min_latency_ms)]
         if max_latency_ms is not None:
             args += ["--max-latency-ms", str(max_latency_ms)]
+        if role == "impaired" and row.transport in {"websocket-tcp", "hls-tcp", "ll-hls-tcp"}:
+            args += ["--transport", row.transport]
         if (role == "impaired") == (mode == "sender"):
             args += ["--input-video", source / "video.y4m", "--input-audio", source / "audio.wav"]
         else:

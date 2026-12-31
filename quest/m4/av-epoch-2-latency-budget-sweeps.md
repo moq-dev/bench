@@ -50,7 +50,7 @@ Implementation steps:
   - **`runner/matrix.py`**: set `can_decoupled=True` on `moq-native-direct`,
     `moq-native-relay`, `moq-js-direct`, and `moq-js-relay` (and `moq-js-ws` if
     already registered, so this quest and
-    [Add MoQ JS QMux WebSocket playback arm](/quest/m4/moq-js-qmux-websocket-arm.md)
+    Add MoQ JS QMux WebSocket playback arm
     remain order-independent). Keep `webrtc-*` at
     `can_floor_min=True, can_cap_max=False` (WebRTC enforces `min` via
     `jitterBufferTarget` and reports `applied_max_ms: null`) and `hls-ll` /
@@ -96,11 +96,6 @@ Implementation steps:
     checks pass.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Bump moq flake pin for Epoch 2 bounded auto delay](/quest/m4/bump-moq-pin-for-epoch-2.md) - pins `@moq/watch` bounded `{ min, max }` delay from `moq#14779`
-- [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - stages `profiles/epoch-2/` and `--epoch 2` selection without altering Epoch 1
-
 ## Hosts
 
 - linux - live two-netns netem captures and adapter latency-budget verification run on Linux
@@ -108,6 +103,5 @@ Implementation steps:
 ## Related
 
 - [Render A/V latency-budget frontiers on bench.moq.dev](/quest/m4/av-latency-frontier-site.md) - site frontier plots consuming the Epoch 2 swept `run.json` metadata
-- [Add MoQ JS QMux WebSocket playback arm](/quest/m4/moq-js-qmux-websocket-arm.md) - shares `adapters/moq-js-relay/page.js` and should also enable `can_decoupled=True`
 - [Add LL-HLS and classic HLS playback arms](/quest/m4/hls-and-ll-hls-arms.md) - appears at stock defaults on the same `av-bloat` frontier
 - [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - unified Epoch 2 rehearsal and cutover

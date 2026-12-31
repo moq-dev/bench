@@ -92,6 +92,25 @@ class Runner(Folder):
                              snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999),
                              scored=self.scored("low-bw"))
 
+    def test_playback_topology_is_receiver_only_and_scoped(self):
+        row = replace(ROWS["moq-js-relay"], transport="hls-tcp", topology="playback-relay",
+                      supported_scenarios=("clean", "av-bloat", "cellular-step"), can_decoupled=False)
+        with patch.dict(ROWS, {"playback": row}):
+            found = [cell for cell in matrix() if cell.adapter == "playback"]
+        self.assertEqual({(cell.scenario, cell.mode) for cell in found},
+                         {("clean", "receiver"), ("av-bloat", "receiver"), ("cellular-step", "receiver")})
+
+    def test_hls_byte_floor_counts_all_established_connections(self):
+        row = replace(ROWS["moq-js-relay"], transport="hls-tcp")
+        report = {"flows": [
+            dict(local="10.231.0.1:4000", remote="10.231.0.2:5000", interface="veth-a", protocol="tcp", established=True, down=40, up=1),
+            dict(local="10.231.0.1:4001", remote="10.231.0.2:5000", interface="veth-a", protocol="tcp", established=True, down=35, up=1),
+            dict(local="10.231.0.1:4002", remote="10.231.0.2:5000", interface="veth-a", protocol="tcp", established=True, down=25, up=1),
+        ]}
+        cell = replace(SENDER, mode="receiver")
+        with patch.dict(ROWS, {SENDER.adapter: row}):
+            self.assertEqual(transport.media_flow_bytes(cell, report), 100)
+
     def scored(self, scenario, before=(700, 0), after=(1700, 0), late=(3, 5), offered=(1000, 2400)):
         """Read these root (bytes, backlog) as the scored seconds begin and end, this many ms late."""
         begin = 5000 + 1000 * POLICY["warmup_s"]
@@ -1673,6 +1692,15 @@ with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as tap:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 netns.media_flows([flow | bad], "websocket", "veth-c")
 
+    def test_tcp_playback_hop_requires_runner_tuple_and_ports(self):
+        row = replace(ROWS["moq-js-relay"], transport="hls-tcp", topology="playback-relay")
+        flow = dict(local="10.231.0.1:4567", remote="10.231.0.2:4444", protocol="tcp", established=True)
+        transport.verify_tcp_hop(row, dict(local=flow["local"], remote=flow["remote"]), flow)
+        for bad in ({**flow, "local": "10.231.0.1"}, {**flow, "remote": "10.231.0.3:4444"},
+                    {**flow, "established": False}, {**flow, "protocol": "udp"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                transport.verify_tcp_hop(row, {"local": bad["local"], "remote": bad["remote"]}, bad)
+
     @on_linux
     def test_raw_udp_peers_and_namespace_isolation(self):
         """No connect(), adapter or socket table. Even an extra local send must invalidate the capture."""
@@ -1805,6 +1833,10 @@ class Commands(unittest.TestCase):
                           for cell in matrix()}, expected["av"])
         self.assertEqual({name: self.sent(network.LINKS, tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(3)), flat)
                           for name in voice_profiles()}, expected["voice"])
+
+    def test_staged_av_epoch_reaches_capture_supervisor_environment(self):
+        with patch.dict(os.environ, {"BENCH_AV_EPOCH": "2"}):
+            self.assertEqual(supervisor.runtime_env()["BENCH_AV_EPOCH"], "2")
 
     def test_bad_packet_queues(self):
         rate = dict(bits_per_second=1_000_000, burst=1500, queue="500ms")

@@ -5,6 +5,7 @@ import re
 import signal
 import subprocess
 import time
+import json
 from urllib.request import urlopen
 
 
@@ -68,16 +69,17 @@ def egress(metrics):
 class Relay(Process):
     """Discover only the services this role needs. The caller's stack reaps even a failed startup."""
 
-    def __init__(self, stack, work, binary, bind, *, web_ip=None, metrics=True, log="info"):
+    def __init__(self, stack, work, binary, bind, *, web_ip=None, web_bind=None, metrics=True, log="info"):
         command = [binary, "--listen", f"{bind}:0", "--auth-public", "", "--listen-tls-generate", web_ip or "localhost"]
-        if web_ip:
-            command += ["--web-http-listen", "127.0.0.1:0"]
+        if web_ip or web_bind:
+            command += ["--web-http-listen", f"{web_bind or '127.0.0.1'}:0"]
         if metrics:
             command += ["--internal-listen", "127.0.0.1:0"]
         super().__init__(stack, "relay", work, *command, log=log)
         self.address = self.listener("quic")
         self.port = int(self.address.rpartition(":")[2])
         self.metrics = self.listener("internal") if metrics else None
+        self.web_port = int(self.listener("http").rpartition(":")[2]) if (web_ip or web_bind) else None
         if web_ip:
             with urlopen(f"http://{self.listener('http')}/certificate.sha256") as response:
                 self.pin = response.read().decode().strip()
@@ -90,3 +92,17 @@ class Relay(Process):
             raise ValueError("relay metrics disabled")
         with urlopen(f"http://{self.metrics}/metrics") as response:
             return egress(response.read().decode())
+
+    def websocket_sessions(self):
+        """Return the relay's live accepted WebSocket sessions from its stock ops endpoint."""
+        if not self.metrics:
+            raise ValueError("relay sessions require the internal listener")
+        with urlopen(f"http://{self.metrics}/sessions") as response:
+            sessions = json.load(response).get("sessions")
+        if not isinstance(sessions, list):
+            raise ValueError("relay /sessions did not return a session list")
+        websocket = [session for session in sessions
+                     if isinstance(session, dict) and session.get("transport") == "websocket"]
+        if not websocket:
+            raise ValueError("relay /sessions reported no accepted WebSocket session")
+        return websocket

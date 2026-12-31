@@ -30,7 +30,7 @@ from .voice.recovery import graded_outages
 from .voice import normalize as normalizer
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
-from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, to_caller_ms, word_error_rate
+from .voice.score import _active_steps, _activity, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, to_caller_ms, word_error_rate
 from .voice.clock import _alignment, _clock, agent_clock, manifests, playout_floor
 
 
@@ -187,7 +187,7 @@ class Registry(unittest.TestCase):
         for epoch in registry.EPOCHS.values():
             self.assertEqual(registry.policy(epoch)["epoch"], epoch.number)
         with self.assertRaisesRegex(ValueError, "is not epoch 3"):
-            registry.policy(registry.EPOCHS[3]._replace(policy=registry.EPOCHS[2].policy))
+            registry.policy(registry.EPOCHS[3]._replace(policy=registry.EPOCHS[1].policy))
 
     def test_replies_drop_at_the_start_and_the_middle_for_each_length(self):
         for number in range(4, max(registry.EPOCHS) + 1):
@@ -220,10 +220,6 @@ class Registry(unittest.TestCase):
         for bad in (dict(active=2), dict(active=1, staged=1), dict(active=1, stage=2)):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "epoch"):
                 registry._epochs(dict(epochs={"1": epoch}, **bad))
-        for published in (False, "false"):
-            with self.subTest(published=published), self.assertRaisesRegex(ValueError, "unpublished"):
-                registry._epochs(dict(epochs={"1": dict(epoch, published=published)}, active=1))
-
     def test_refuses_a_score_shown_without_its_pair(self):
         metric = dict(label="New", about="New.", unit="ms", better="lower", table="caller", type="number")
 
@@ -328,9 +324,8 @@ class VoiceGolden(unittest.TestCase):
                 clock = np.arange(len(capture)) / 48
                 with patch.object(perceptual, "score_dnsmos", return_value={}) as dns:
                     score_uplink(stamped, capture, {"transcript": "hi"}, hypothesis="hi")
-                    for scenario in ("clean", "aec"):
-                        score_downlink(stamped, capture, clock, Path(temp), scenario=scenario, corpus=VOICE_PILOT, burst_origin_ms=0)
-                self.assertEqual(dns.call_count, 3)
+                    score_downlink(stamped, capture, clock, Path(temp), corpus=VOICE_PILOT, burst_origin_ms=0)
+                self.assertEqual(dns.call_count, 2)
                 for call in dns.call_args_list:
                     np.testing.assert_array_equal(call.args[0], speech)
 
@@ -458,26 +453,6 @@ class VoiceGolden(unittest.TestCase):
         caller = to_caller_ms(clock + 70, {0: 0, 960: 480})
         self.assertEqual(_transcript_words(result, caller), ([("hello", 0), ("world", 20)], {0, 2}))
         np.testing.assert_array_equal(to_caller_ms(clock, {}), clock)
-
-    def test_barge_in_clock_gap_is_silence(self):
-        samples = np.zeros(48_000, dtype=np.int16)
-        clock = np.r_[np.arange(4_800, dtype=float) / 48, 300 + np.arange(43_200, dtype=float) / 48]
-        samples[:4_800] = 1000
-        result, _ = _barge_in_metrics(samples, clock, 0)
-        self.assertEqual(result["barge_in_stop_ms"], 100)
-
-    def test_barge_in_stop_and_residual_leak(self):
-        samples = np.zeros(48_000, dtype=np.int16)
-        samples[4_800:10_560] = 1_000
-        samples[16_800:18_240] = 1_000
-        clock = np.arange(len(samples), dtype=float) / 48
-        result, _ = _barge_in_metrics(samples, clock, 100)
-        self.assertAlmostEqual(result["barge_in_stop_ms"], 120, delta=10)
-        self.assertGreaterEqual(result["barge_in_post_stop_leak_ms"], 20)
-        late = np.zeros(60_000, dtype=np.int16)
-        late[4_800:45_600] = 1_000
-        late_result, _ = _barge_in_metrics(late, np.arange(len(late), dtype=float) / 48, 100)
-        self.assertAlmostEqual(late_result["barge_in_stop_ms"], 850, delta=10)
 
     def test_synthetic_rir_delay_and_active_power(self):
         render = np.repeat([1000, 0, 1000, 0, 0], 480)
@@ -705,8 +680,8 @@ class VoiceGolden(unittest.TestCase):
                        dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
         for version in (16, 17, 18, 19):
             validate(dict(current, schema_version=version))
-        # Epoch 2 began at schema 19.
-        validate(dict(current, epoch=2))
+        # Epoch 1 carried schema 19 before Epoch 3 added speech_arrived_ms.
+        validate(dict(current, epoch=1))
         for epoch, version in ((2, 18), (0, 19), (3, 19), (4, 20), (None, 19)):
             with self.subTest(epoch=epoch, version=version), self.assertRaisesRegex(ValueError, "unsupported voice report schema"):
                 validate(dict(current, epoch=epoch, schema_version=version))
@@ -1073,7 +1048,7 @@ class VoiceTracking(unittest.TestCase):
         pcm = fixture(audio.BLOCK)
         blocks = [dict(sample=0, capture_ms=21), dict(sample=240, capture_ms=28)]
         clock, _ = voice_clock._handoffs(dict(origin_ms=0, audio=blocks), len(pcm))
-        for epoch in (1, 2, 3, 4):
+        for epoch in (1, 3, 4):
             with self.subTest(epoch=epoch), voice_epoch(epoch):
                 matches, latency = voice_clock._alignment(pcm, pcm, clock, VOICE_PILOT)
                 self.assertEqual(latency, [21 if epoch < 4 else None] + [23] * 9)
@@ -1579,52 +1554,6 @@ class VoiceCorpus(CorpusFixture):
                 self.meta["far_lead_ms"] = lead_ms
                 self.run_grade(self.mic)
 
-    def test_stamped_barge_gap_leak_bytes_and_timeline(self):
-        self.conversation()
-        self.meta.update(scenario="barge-in", burst_origin_ms=980, barge_in_onset_ms=1105)
-        # Non-aligned onset, 120 ms to stop, 100 ms gap, 30 ms leak.
-        speaker = np.r_[np.zeros(30 * 48), self.render[:225 * 48],
-                        self.render[325 * 48:355 * 48], np.zeros(120 * 48)]
-        write_wav(self.capture / "downlink.wav", speaker)
-        self.clock("downlink_timestamps.json", 990, [(0, 970), (255, 1325)])
-        wire = self.capture / "wire_bytes_series.jsonl"
-        wire.write_text("".join(json.dumps(dict(timestamp_ms=t, down_bytes=b)) + "\n"
-                                for t, b in [(1100, 100), (1200, 300), (1300, 700), (1500, 900)]))
-        report, rows = self.run_grade(self.mic)
-        down = report["downlink"]
-        self.assertEqual(down["ttfa_ms"], 20)
-        self.assertEqual(down["barge_in_stop_ms"], 120)
-        self.assertEqual(down["barge_in_post_stop_leak_ms"], 30)
-        self.assertEqual(down["post_interrupt_wire_bytes"], 290)
-        self.assertEqual(down["post_interrupt_tail_wire_bytes"], 790)
-        self.assertEqual(rows[10]["barge_in_onset_ms"], 105)
-        self.assertEqual(rows[22]["barge_in_silence_start_ms"], 225)
-        self.assertEqual(rows[25]["barge_in_phase"], "silent")
-        self.assertEqual([row["sample_10ms"] for row in rows if row["barge_in_phase"] == "leak"], [32, 33, 34])
-        self.assertEqual(rows[22]["barge_in_phase"], "silent")
-        for key in ("barge_in_stop_ms", "barge_in_post_stop_leak_ms", "post_interrupt_wire_bytes", "post_interrupt_tail_wire_bytes"):
-            for bad in (-1, float("nan"), float("inf")):
-                with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
-                    validate({**report, "downlink": {**down, key: bad}})
-
-    def test_barge_requires_speaker_onset_and_valid_wire(self):
-        self.conversation()
-        self.meta["render_tap"] = False
-        with self.assertRaisesRegex(ValueError, "live render tap"):
-            self.run_grade(self.mic)
-        self.meta.update(scenario="barge-in")
-        with self.assertRaisesRegex(ValueError, "onset"):
-            self.run_grade(self.mic)
-        self.meta["barge_in_onset_ms"] = 1100
-        wire = self.capture / "wire_bytes_series.jsonl"
-        for points in ([(1000, 5), (1200, 2)], [(1200, 5)], [(1100, 1), (1090, 2)]):
-            wire.write_text("".join(json.dumps(dict(timestamp_ms=t, down_bytes=b)) + "\n" for t, b in points))
-            with self.assertRaisesRegex(ValueError, "wire"):
-                self.run_grade(self.mic)
-        (self.capture / "downlink.wav").unlink()
-        with self.assertRaisesRegex(ValueError, "downlink.wav"):
-            self.run_grade(self.mic)
-
     def test_aec_partial_mic_gap_charges_missing_speech(self):
         self.conversation(timed=True)
         # Drop caller 250..300 ms from PCM while retaining the wall-clock gap.
@@ -1641,14 +1570,6 @@ class VoiceCorpus(CorpusFixture):
         self.assertFalse(rows[26]["matched"])
         self.assertTrue(rows[26]["aec_double_talk"])
         self.assertEqual(rows[30]["latency_ms"], 80)
-
-    def test_barge_short_trailing_silence_is_not_a_stop(self):
-        self.conversation()
-        self.meta.update(scenario="barge-in", barge_in_onset_ms=1100)
-        write_wav(self.capture / "downlink.wav", np.r_[self.render[:200 * 48], np.zeros(99 * 48)])
-        report, _ = self.run_grade(self.mic)
-        self.assertIsNone(report["downlink"]["barge_in_stop_ms"])
-        self.assertIsNone(report["downlink"]["barge_in_post_stop_leak_ms"])
 
 
 class VoiceCalibration(CorpusFixture):

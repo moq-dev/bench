@@ -54,6 +54,34 @@ test('a page tied to an endpoint cannot leave it', { timeout: 60_000 }, async (t
 	await assert.rejects((await start(t, source, { endpoint })).call('stray'), /unexpected transport/);
 });
 
+test('transport-aware dial guards reject fallback and accept the selected TCP arm', { timeout: 60_000 }, async (t) => {
+	const endpoint = '127.0.0.1:9';
+	const ws = `globalThis.run = () => { new WebTransport('https://${endpoint}/').ready.catch(() => {}); return new Promise(() => {}); };`;
+	await assert.rejects((await start(t, ws, { endpoint, transport: 'websocket-tcp' })).call('run'), /unexpected WebTransport/);
+	const hls = `globalThis.run = () => { fetch('http://${endpoint}/playlist.m3u8'); return new Promise(() => {}); };`;
+	const session = await start(t, hls, { endpoint, transport: 'hls-tcp' });
+	await assert.rejects(session.call('run'), /Failed to fetch/);
+});
+
+test('HLS watching rejects every off-endpoint HTTP request', { timeout: 60_000 }, async (t) => {
+	const endpoint = '127.0.0.1:9';
+	const session = await start(t, `globalThis.run = () => {
+		fetch('http://127.0.0.1:10/playlist.m3u8').catch(() => {});
+		return new Promise(() => {});
+	};`, { endpoint, transport: 'hls-tcp' });
+	await assert.rejects(session.call('run'), /unexpected HLS request/);
+});
+
+test('HLS watching ignores non-network data and blob URLs', { timeout: 60_000 }, async (t) => {
+	const session = await start(t, `globalThis.run = async () => {
+		const script = URL.createObjectURL(new Blob(['export default 1'], { type: 'text/javascript' }));
+		await import(script);
+		await fetch('data:text/plain,local');
+		return 'ok';
+	};`, { endpoint: '127.0.0.1:9', transport: 'hls-tcp' });
+	assert.equal(await session.call('run'), 'ok');
+});
+
 test("the page's clock lands on the host's", { timeout: 60_000 }, async (t) => {
 	const { page, call } = await start(t, 'globalThis.now = () => performance.now();');
 	const { rtt, toHost, toPage } = await calibrate(page);

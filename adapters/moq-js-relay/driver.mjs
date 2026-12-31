@@ -8,7 +8,7 @@ const describe = ({ endpoint }) => ({
 });
 
 await drive(describe, async ({ page, call, dials, config, signal, signaled }) => {
-	await call("connect", { endpoint: config.endpoint, pin: config.pin });
+	await call("connect", { endpoint: config.endpoint, pin: config.pin, transport: config.transport });
 	if (config.sending) {
 		await page.exposeFunction("started", (origin_ms) => signal("origin.json", { origin_ms }));
 		await call("publish", config.ladder);

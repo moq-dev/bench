@@ -95,7 +95,8 @@ the same fixtures under `.tmp/sources/40`, `.tmp/sources/60` and so on.
 Use a new or empty output directory. The stamper publishes all requested
 lengths together after FFmpeg succeeds and the frame and sample counts match.
 
-`grader/grade` also accepts `--drop-ms <ms>` and `--recovery-ms <ms>` (both
+`grader/grade` accepts `--epoch <number>` to select the A/V epoch (defaulting to
+the active epoch), plus `--drop-ms <ms>` and `--recovery-ms <ms>` (both
 relative to source start, inside the scored clip) to compute sustained recovery
 metrics on dynamic scenarios, and `--threads 1` to set the shared VMAF, FFmpeg
 filter, and x264 budget for parallel grading (the budget is split between the

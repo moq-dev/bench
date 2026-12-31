@@ -201,56 +201,6 @@ def _hypothesis(samples, supplied=None, cache=None):
     return transcribe(perceptual.resample_16k(samples), cache)
 
 
-def _wire_bytes(path, onset, stop):
-    """Interpolate the cumulative downlink counter at onset, stop and drain."""
-    times, counts = [], []
-    for line in Path(path).read_text().splitlines():
-        row = json.loads(line)
-        stamp = row.get("timestamp_ms", row.get("time_ms", row.get("capture_ms")))
-        count = row.get("down_bytes")
-        if type(stamp) not in (int, float) or not math.isfinite(stamp) or (times and stamp <= times[-1]):
-            raise ValueError("invalid wire byte timestamp")
-        if type(count) is not int or count < 0 or (counts and count < counts[-1]):
-            raise ValueError("wire series requires non-decreasing cumulative down_bytes")
-        times.append(stamp)
-        counts.append(count)
-    if not times or not times[0] <= onset <= times[-1] or (stop is not None and onset + stop > times[-1]):
-        raise ValueError("wire byte series does not cover requested interval")
-    initial = np.interp(onset, times, counts)
-    through_stop = None if stop is None else round(np.interp(onset + stop, times, counts) - initial)
-    return through_stop, round(counts[-1] - initial)
-
-
-def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0):
-    """Count only complete 10 ms windows on the speaker clock, including gaps."""
-    if type(onset_ms) not in (int, float) or not math.isfinite(onset_ms) or onset_ms < 0:
-        raise ValueError("invalid barge-in onset timestamp")
-    relative = onset_ms - origin_ms
-    if not len(clock) or not clock[0] <= relative <= clock[-1]:
-        raise ValueError("barge-in onset outside speaker capture")
-    elapsed = clock - relative
-    length = round(elapsed[-1] * 48) + 1
-    speaker = _project_caller_grid(capture, elapsed, length)
-    active = window_power(speaker) >= VAD_RMS**2
-    stop = leak = None
-    leak_ticks = set()
-    quiet = 0
-    for index, audible in enumerate(active):
-        quiet = 0 if audible else quiet + 1
-        if quiet == 10:  # 100 ms sustained silence
-            stop = (index + 1 - quiet) * 10
-            leak_ticks = set(np.flatnonzero(active & (np.arange(len(active)) > index)))
-            leak = len(leak_ticks) * 10
-            break
-    through_stop, tail = _wire_bytes(wire_series, onset_ms, stop) if wire_series is not None else (None, None)
-    return {
-        "barge_in_stop_ms": stop,
-        "barge_in_post_stop_leak_ms": leak,
-        "post_interrupt_wire_bytes": through_stop,
-        "post_interrupt_tail_wire_bytes": tail,
-    }, leak_ticks
-
-
 def _word_times(corpus, count, duration_ms):
     values = corpus.get("word_timestamps_ms") if isinstance(corpus, dict) else None
     if not isinstance(values, list):
@@ -342,9 +292,10 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
         "audio_coverage_pct": 100 * sum(value is not None for value in latency) / max(len(latency), 1),
         "silence_pct": float(silence),
         "underruns": int(underruns),
-        "post_interrupt_wire_bytes": None,
         "hypothesis": text,
     }
+    if SCHEMA_VERSION <= 20:
+        scores["post_interrupt_wire_bytes"] = None
     scores["intelligible_turn_pct"] = float(_turn_intelligibility(corpus, text))
     # Count only active 10 ms steps, on the same grid as speech coverage.
     trailing = 0
@@ -378,7 +329,7 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     }
 
 
-def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, barge_in_onset_ms=None, wire_series=None, scenario="tts-burst", corpus=None, clock_origin_ms=0, leak_ticks=None, cache=None):
+def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, corpus=None, clock_origin_ms=0, cache=None):
     """Score a faster-than-real-time TTS burst with the shared audio scorer."""
     corpus = corpus or {}
     stamped = reference
@@ -415,22 +366,19 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, bar
     if SCHEMA_VERSION >= 21:
         # The first speech is in the peak, so an unbroken reply adds 0 and the clock's origin cancels out.
         result["added_delay_ms"] = float(max(latency[tick] for tick in received) - latency[received[0]]) if received else None
-    if scenario == "barge-in":
-        metrics, leaks = _barge_in_metrics(capture, clock, barge_in_onset_ms, wire_series, clock_origin_ms)
-        result.update(metrics)
-        if leak_ticks is not None:
-            leak_ticks.update(leaks)
-    else:
-        result.update({"post_interrupt_wire_bytes": None, "barge_in_stop_ms": None, "barge_in_post_stop_leak_ms": None, "post_interrupt_tail_wire_bytes": None})
+    if SCHEMA_VERSION <= 20:
+        result.update({"post_interrupt_wire_bytes": None, "barge_in_stop_ms": None,
+                       "barge_in_post_stop_leak_ms": None, "post_interrupt_tail_wire_bytes": None})
     return result, latency
 
 
 def empty_downlink(reference):
     """Score a reply that never came: nothing covered, all of it silent, and nothing to judge the sound of."""
     ticks = len(reference) // audio.STEP
-    nothing = dict.fromkeys(("true_peak_dbtp", "loudness_lufs", *perceptual.DNSMOS, "visqol_mos", "ttfa_ms",
-                             "post_interrupt_wire_bytes", "barge_in_stop_ms", "barge_in_post_stop_leak_ms",
-                             "post_interrupt_tail_wire_bytes"))
+    nothing = dict.fromkeys(("true_peak_dbtp", "loudness_lufs", *perceptual.DNSMOS, "visqol_mos", "ttfa_ms"))
+    if SCHEMA_VERSION <= 20:
+        nothing.update(dict.fromkeys(("post_interrupt_wire_bytes", "barge_in_stop_ms",
+                                      "barge_in_post_stop_leak_ms", "post_interrupt_tail_wire_bytes")))
     if SCHEMA_VERSION >= 21:
         nothing["added_delay_ms"] = None
     return {**nothing, "clicks": 0, "buzz_ms": 0, "clipped_samples": 0, "latency_ms": percentiles([]),
@@ -581,7 +529,6 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
     min_latency_ms = playout_floor(json.loads(manifest_path.read_text())) if manifest_path.exists() else None
     capture_path = capture_dir / "audio.wav"
     reference, capture = audio.read_wav(ref_path), audio.read_wav(capture_path)
-    wire = capture_dir / "wire_bytes_series.jsonl"
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         temp = Path(directory)
         result_dir = temp / "result"
@@ -598,7 +545,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
         )
         down = None
         downlink_path = capture_dir / "downlink.wav"
-        if scenario in ("aec", "barge-in") and not downlink_path.exists():
+        if scenario == "aec" and not downlink_path.exists():
             raise ValueError(f"{scenario} capture requires downlink.wav")
         if downlink_path.exists():
             asset = _select_asset(corpus, metadata, "downlink_reply", "downlink_asset_id")
@@ -612,13 +559,10 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
                                  or not math.isfinite(metadata["burst_origin_ms"])):
                 raise ValueError("missing or invalid burst_origin_ms")
             down_clock, down_origin = _clock(down_path, len(speaker))
-            leaks = set()
             down = partial(empty_downlink, down_ref) if not len(speaker) and _never_answered(capture_dir) else partial(
                 score_downlink,
                 down_ref, speaker, down_clock, temp, clock_origin_ms=down_origin,
-                burst_origin_ms=metadata.get("burst_origin_ms"),
-                wire_series=wire if wire.exists() else None, scenario=scenario, corpus=down_corpus,
-                barge_in_onset_ms=metadata.get("barge_in_onset_ms"), leak_ticks=leaks, cache=cache,
+                burst_origin_ms=metadata.get("burst_origin_ms"), corpus=down_corpus, cache=cache,
             )
         if down and parallel:
             with ThreadPoolExecutor(1) as pool:
@@ -647,7 +591,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
 
         phases = []
         heard, heard_ms = capture, details["heard_ms"]
-        if scenario in ("aec", "barge-in"):
+        if scenario == "aec":
             # Playout is already at the caller. Only received mic samples need
             # transit removed. With no mic clock, tick zero is the shared origin.
             origin = details["origin_ms"] if (capture_dir / "timestamps.json").exists() else down_origin
@@ -656,52 +600,37 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
             if len(details["clock"]):
                 count = max(count, round(details["clock"][-1] * 48) + 1)
             count = math.ceil(count / audio.STEP) * audio.STEP
-            if scenario == "barge-in":
-                heard, heard_ms = speaker, speaker_clock
-                onset = metadata["barge_in_onset_ms"] - origin
-                stop = downlink["barge_in_stop_ms"]
-                silence = onset + stop if stop is not None else None
-                first_tick = math.floor(onset / 10)
-                for index in range(count // audio.STEP):
-                    end = (index + 1) * 10
-                    if end <= onset:
-                        phases.append("pre")
-                    elif silence is None or end <= silence:
-                        phases.append("speaking")
-                    else:
-                        phases.append("leak" if index - first_tick in leaks else "silent")
-            else:
-                if metadata.get("render_tap") is not True:
-                    raise ValueError("AEC captures must declare a live render tap")
-                asset = _select_asset(corpus, metadata, "rir", "rir_asset_id")
-                rir = audio.read_wav(reference_dir / asset.get("path", asset.get("stamped_path", "")))
-                # Recover the matched capture positions from the shared audio
-                # scorer rather than correlating the downlink a second time.
-                matches = {
-                    tick * audio.STEP: int(np.searchsorted(down_clock, tick * 10 + lag - 0.5 / 48))
-                    for tick, lag in enumerate(down_latency) if lag is not None
-                }
-                clean = audio.cancel_matches(speaker, down_ref, matches, down_corpus, fit_gain=True)
-                # The room still carries what the speaker played before the caller spoke.
-                lead = max(0, math.ceil(-speaker_clock[0] * 48 / audio.STEP) * audio.STEP)
-                render = _project_caller_grid(clean, speaker_clock + lead / 48, lead + count)
-                _check_far_lead(render, -lead / 48, metadata["far_lead_ms"])
-                near = np.pad(_unstamp(reference, uplink_corpus), (0, count - len(reference)))
-                mic = _project_caller_grid(details["clean"], details["clock"], count)
-                echo = synthesize_echo(render, rir, metadata["acoustic_delay_ms"],
-                                       np.pad(near, (lead, 0)), metadata["enr_db"])[lead:]
-                active, far, talk = derive_masks(near, echo)
-                _check_capture_span(details["clock"], active | far)
-                aec, residual = score_aec(echo, mic, far, talk, details["token_ticks"])
-                aec["double_talk_wer"], aec["entity_accuracy_pct"] = _double_talk_text(
-                    uplink_asset, details["words"], active, talk
-                )
-                aec.update(perceptual.score_aecmos(render[lead:], near + echo, mic, cache))
-                report["aecmos_model_sha256"] = perceptual.AECMOS_MODEL[1]
-                report["aec"] = aec
-                for i in range(len(talk)):
-                    segment = "double-talk" if talk[i] else "far-end-only" if far[i] else "inactive"
-                    phases.append("residual echo" if residual[i] else segment)
+            if metadata.get("render_tap") is not True:
+                raise ValueError("AEC captures must declare a live render tap")
+            asset = _select_asset(corpus, metadata, "rir", "rir_asset_id")
+            rir = audio.read_wav(reference_dir / asset.get("path", asset.get("stamped_path", "")))
+            # Recover the matched capture positions from the shared audio scorer
+            # rather than correlating the downlink a second time.
+            matches = {
+                tick * audio.STEP: int(np.searchsorted(down_clock, tick * 10 + lag - 0.5 / 48))
+                for tick, lag in enumerate(down_latency) if lag is not None
+            }
+            clean = audio.cancel_matches(speaker, down_ref, matches, down_corpus, fit_gain=True)
+            # The room still carries what the speaker played before the caller spoke.
+            lead = max(0, math.ceil(-speaker_clock[0] * 48 / audio.STEP) * audio.STEP)
+            render = _project_caller_grid(clean, speaker_clock + lead / 48, lead + count)
+            _check_far_lead(render, -lead / 48, metadata["far_lead_ms"])
+            near = np.pad(_unstamp(reference, uplink_corpus), (0, count - len(reference)))
+            mic = _project_caller_grid(details["clean"], details["clock"], count)
+            echo = synthesize_echo(render, rir, metadata["acoustic_delay_ms"],
+                                   np.pad(near, (lead, 0)), metadata["enr_db"])[lead:]
+            active, far, talk = derive_masks(near, echo)
+            _check_capture_span(details["clock"], active | far)
+            aec, residual = score_aec(echo, mic, far, talk, details["token_ticks"])
+            aec["double_talk_wer"], aec["entity_accuracy_pct"] = _double_talk_text(
+                uplink_asset, details["words"], active, talk
+            )
+            aec.update(perceptual.score_aecmos(render[lead:], near + echo, mic, cache))
+            report["aecmos_model_sha256"] = perceptual.AECMOS_MODEL[1]
+            report["aec"] = aec
+            for i in range(len(talk)):
+                segment = "double-talk" if talk[i] else "far-end-only" if far[i] else "inactive"
+                phases.append("residual echo" if residual[i] else segment)
         (result_dir / "report.json").write_text(serialize(report))
         raw = uplink_asset.get("transcript", uplink_asset.get("text", uplink_asset.get("normalized_transcript", "")))
         transcript = dict(reference=raw, hypothesis=uplink["hypothesis"], entities=report["entities"], **provenance)
@@ -711,10 +640,6 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
             for i in range(len(phases) or len(latency)):
                 value = latency[i] if i < len(latency) else None
                 row = _tick(i, value, value is not None)
-                if scenario == "barge-in":
-                    row.update(barge_in_phase=phases[i], barge_in_onset_ms=onset,
-                               barge_in_silence_start_ms=silence, barge_in_stop_ms=stop,
-                               barge_in_post_stop_leak_ms=downlink["barge_in_post_stop_leak_ms"])
                 if scenario == "aec":
                     row.update(aec_erle_db=aec["erle_db"], aec_false_barge_in_rate_pct=aec["false_barge_in_rate_pct"],
                                aec_segment="far-end-only" if far[i] else phases[i],

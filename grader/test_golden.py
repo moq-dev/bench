@@ -19,7 +19,7 @@ import numpy as np
 from PIL import Image
 
 from . import audio, perceptual, video
-from .grade import clocks, grade
+from .grade import _round_wait, clocks, grade
 from .report import percentiles, serialize
 from .stamp import USER_AGENT, fetch, main as stamp_main, stamp
 from .y4m import FRAME_MS, Stream, Video, decode
@@ -94,6 +94,11 @@ def ffmpeg(*args):
 
 
 class Recovery(unittest.TestCase):
+    def test_round_wait_uses_capture_epoch(self):
+        self.assertFalse(_round_wait(None))
+        self.assertFalse(_round_wait(1))
+        self.assertTrue(_round_wait(2))
+
     def test_tail(self):
         self.assertEqual(percentiles(list(range(101))), dict(p50=50, p95=95, p99=99))
         self.assertIsNone(percentiles([]))
