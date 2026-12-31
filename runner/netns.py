@@ -484,8 +484,9 @@ def verify_cross_traffic_evidence(evidence: dict, config: dict, direction: str |
 
 _CROSS_TRAFFIC_SENDER = r'''
 import json, select, socket, struct, sys, time
-source, target, ports, flows, start_ms = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), float(sys.argv[5])
-initial_stop_ms = None if sys.argv[6] == "" else float(sys.argv[6])
+source, target, ports, flows, start_ms, connect_timeout = (sys.argv[1], sys.argv[2], int(sys.argv[3]),
+                                                           int(sys.argv[4]), float(sys.argv[5]), float(sys.argv[6]))
+initial_stop_ms = None if sys.argv[7] == "" else float(sys.argv[7])
 stop_ms = initial_stop_ms
 def read_stop():
     global stop_ms
@@ -506,7 +507,7 @@ sockets, offered = [], 0
 try:
     for index in range(flows):
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(1)
+        sock.settimeout(connect_timeout)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_CONGESTION, b'cubic')
         sock.bind((source, ports + index))
         sock.connect((target, 19231))
@@ -623,8 +624,10 @@ class CrossTraffic:
             raise RuntimeError("cross traffic already started")
         if self.sink is None:
             self.bind(scheduled_stop_ms)
+        rate = self.profile["rate"]["bits_per_second"]
+        connect_timeout = max(2.0, 1.0 + 2.0 * cross_traffic_queue_bytes(self.profile) * 8 / rate)
         sender_args = [sys.executable, "-c", _CROSS_TRAFFIC_SENDER, self.source, self.target,
-                       str(self.ports), str(self.flows), str(scheduled_start_ms),
+                       str(self.ports), str(self.flows), str(scheduled_start_ms), str(connect_timeout),
                        "" if scheduled_stop_ms is None else str(scheduled_stop_ms)]
         sender_namespace = self.namespace if self.direction == "down" else None
         sender_command = ["ip", "netns", "exec", sender_namespace, *ROLE, *sender_args] if sender_namespace else [*ROLE, *sender_args]

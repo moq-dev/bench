@@ -207,7 +207,8 @@ def scenario(group: str, name: str) -> dict:
         profile = Cell(next(iter(ROWS)), group, name, mode).profile_data(SEEDS[0])
         links[mode] = {way: link(profile.get(way, {})) for way in ("up", "down")}
     min_ms, max_ms = scenario_budget(name)
-    dynamic = bool(links["sender"]["up"]["steps"])
+    dynamic = any(link["steps"] or link["cross_traffic"] is not None
+                  for link in links["sender"].values())
     scored = [key for key, metric in CATALOG["metrics"].items() if dynamic or not metric.get("dynamic")]
     return dict(CATALOG["scenarios"][f"{group}/{name}"], duration_s=POLICY["duration_s"][name],
                 metrics=scored, preset=SCENARIO_PRESET.get(name), min_latency_ms=min_ms, max_latency_ms=max_ms, links=links)

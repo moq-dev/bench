@@ -142,15 +142,27 @@ def impairment(cell: Cell, seed: int, observed: dict, wire: Path) -> dict:
     scheduled = 5000 + 1000 * POLICY["warmup_s"]
     capacity = profile.get(cell.direction, {}).get("rate", {}).get("bits_per_second", 4_000_000)
     per_ms = (0.5 + 0.5 * draw(cell, seed, "link").random()) * min(capacity, 4_000_000) / 8000
+    cross = netns.cross_traffic_spec(profile.get(cell.direction, {}))
+    queue_bytes = netns.cross_traffic_queue_bytes(profile[cell.direction]) if cross is not None else 0
 
     def reading(ms):
         def side(direction):
             offered = int(per_ms * ms / (1 - profile.get(direction, {}).get("loss", 0)))
             stats = dict(bytes=offered, packets=offered // 1200)
             drops = ms // 3000 if cell.scenario != "clean" else 0
-            return dict(qdiscs=[dict(bytes=int(per_ms * ms), backlog=0, drops=drops),
-                                dict(options=dict(seed=netns.netem_seed(profile, direction)), drops=drops)],
-                        filters=[dict(options=dict(actions=[dict(stats=stats)]))])
+            filters = [dict(pref=20, options=dict(actions=[dict(stats=stats)]))]
+            result = dict(qdiscs=[dict(bytes=int(per_ms * ms), backlog=0, drops=drops),
+                                  dict(options=dict(seed=netns.netem_seed(profile, direction)), drops=drops)],
+                          filters=filters)
+            if cross is not None:
+                tcp = dict(bytes=max(1, offered // 2), packets=max(1, offered // 2400))
+                result["egress_filters"] = [
+                    dict(pref=pref, options=dict(actions=[dict(stats=tcp if pref in (10, 11) else stats)]))
+                    for pref in (10, 11, 20)]
+                result["ingress_filters"] = [
+                    dict(pref=pref, options=dict(actions=[dict(stats=tcp if pref in (10, 11) else stats)]))
+                    for pref in (10, 11, 20)]
+            return result
 
         return dict(time_ms=5000 + ms, up=side("up"), down=side("down"))
 
@@ -164,6 +176,16 @@ def impairment(cell: Cell, seed: int, observed: dict, wire: Path) -> dict:
                  up=crossed, down=crossed, snapshots=[reading(whole)], scored=[reading(warmup), reading(whole)],
                  steps=[dict(direction=way, at_ms=round(at), bits_per_second=rate, scheduled_ms=scheduled + at,
                              applied_ms=scheduled + at + 1) for at, way, rate in transitions(profile)])
+    if cross is not None:
+        start, stop = netns.cross_traffic_schedule(profile[cell.direction], 5000 + warmup)
+        value["cross_traffic"] = dict(
+            direction=cell.direction, protocol="tcp", cc="cubic", port=netns.CROSS_TRAFFIC_PORT,
+            flows=cross["flows"], queue_bytes=queue_bytes,
+            scheduled_start_ms=start, actual_start_ms=start + 1,
+            scheduled_stop_ms=stop, actual_stop_ms=stop + 1,
+            offered_bytes=100_000, delivered_bytes=90_000,
+            peak_backlog_bytes=queue_bytes,
+        )
     with wire.open("w") as file:
         for ms in range(0, whole + 1, WIRE_MS):
             print(json.dumps(wire_sample(reading(ms), 5000)), file=file)

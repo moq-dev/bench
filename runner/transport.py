@@ -355,8 +355,16 @@ def scored(cell: Cell, report: dict):
         before, after = (queue["bytes"] + queue["backlog"] for queue in (
             reading[cell.direction]["qdiscs"][0] for reading in (first, last)))
     else:
-        before, after = (netns.cross_traffic_counters(reading, cell.direction)["media_delivered"]["bytes"]
-                         for reading in (first, last))
+        # Add the media still queued at each boundary to the far-end ingress
+        # counter. This keeps warmup backlog out of the score while counting
+        # packets that drain after the score begins.
+        def media_score_counter(reading):
+            delivered = netns.cross_traffic_counters(reading, cell.direction)["media_delivered"]["bytes"]
+            backlog = reading[cell.direction]["qdiscs"][0].get("backlog", 0)
+            if type(backlog) is not int or backlog < 0:
+                raise ValueError("invalid media queue backlog")
+            return delivered + backlog
+        before, after = (media_score_counter(reading) for reading in (first, last))
     if after <= before:
         raise mismatch("scored_bytes", "> 0", after - before, f"no {cell.direction} traffic during the scored seconds")
     offered = {}
@@ -488,6 +496,10 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                             if netns.cross_traffic_spec(profile.get(direction, {}))), None)
     traffic = (netns.CrossTraffic(supervisor.namespace, cross_direction, profile[cross_direction], LINKS)
                if cross_direction is not None else None)
+    if traffic is not None:
+        # Bind the sink before Chromium or the encoder starts. Starting it from
+        # the sampler would make a process launch part of the wire timing.
+        traffic.bind()
     for link in LINKS.values():
         link.count_egress(cross_traffic=traffic is not None)
 
@@ -553,7 +565,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
             if traffic is not None:
                 if traffic.sender is None:
                     start, stop = netns.cross_traffic_schedule(profile[cross_direction], origin + begin)
-                    traffic.start(start, stop)
+                    traffic.start_sender(start, stop)
                 traffic.sample(sample, at_ms=origin + row["time_ms"])
             print(json.dumps(row), file=wire)
             if len(readings) < 2 and row["time_ms"] >= (begin, end_ms)[len(readings)]:

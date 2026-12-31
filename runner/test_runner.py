@@ -111,6 +111,29 @@ class Runner(Folder):
         with patch.dict(ROWS, {SENDER.adapter: row}):
             self.assertEqual(transport.media_flow_bytes(cell, report), 100)
 
+    @unittest.skipUnless("tcp-bloat" in POLICY["duration_s"], "Epoch 2 only")
+    def test_cross_traffic_score_accounts_for_media_at_queue_boundaries(self):
+        cell = Cell("webrtc-chrome-p2p", "bufferbloat", "tcp-bloat", "sender")
+
+        def filters(media, cross):
+            def item(pref, value):
+                return dict(pref=pref, options=dict(actions=[dict(stats=dict(bytes=value, packets=1))]))
+            return [item(10, cross), item(11, cross), item(20, media)]
+
+        first = dict(time_ms=5000 + 1000 * POLICY["warmup_s"],
+                     up=dict(qdiscs=[dict(bytes=0, backlog=100, drops=0)],
+                             egress_filters=filters(1000, 400), filters=[]),
+                     down=dict(qdiscs=[dict(bytes=0, backlog=0, drops=0)],
+                               egress_filters=filters(0, 0), ingress_filters=filters(850, 400), filters=[]))
+        last = dict(time_ms=first["time_ms"] + 35_000,
+                    up=dict(qdiscs=[dict(bytes=0, backlog=50, drops=0)],
+                            egress_filters=filters(5000, 800), filters=[]),
+                    down=dict(qdiscs=[dict(bytes=0, backlog=0, drops=0)],
+                              egress_filters=filters(0, 0), ingress_filters=filters(4600, 800), filters=[]))
+        verdict = transport.scored(cell, dict(origin_ms=5000, scored=[first, last]))
+        self.assertEqual(verdict["scored_bytes"], 3700)
+        self.assertEqual(verdict["offered_bytes"], 4000)
+
     def scored(self, scenario, before=(700, 0), after=(1700, 0), late=(3, 5), offered=(1000, 2400)):
         """Read these root (bytes, backlog) as the scored seconds begin and end, this many ms late."""
         begin = 5000 + 1000 * POLICY["warmup_s"]
