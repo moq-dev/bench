@@ -112,30 +112,34 @@ Implementation steps:
 
 ### Linux Cubic calibration
 
-The shared cross-traffic harness was measured on Linux 7.0.0 with three
-uncontended runs per queue. The 4 Mbit/s / 1 s queue (500,000 B) reached 80%
-backlog at 9,047–9,087 ms, first recorded a `tbf` drop at 9,848–9,873 ms,
-and measured first-cycle post-drop troughs of 380,014–383,042 B (median
-381,528 B). The 1 Mbit/s / 1.5 s queue (187,500 B) reached 80% at
-6,629–6,666 ms, first dropped at 7,256–7,301 ms, and measured first-cycle
-post-drop troughs of 136,260–137,774 B (median 136,260 B).
+Measured on Linux 7.0.0 with the shared cross-traffic harness: ten traced runs
+per queue on a shared host (load average 9-32), sampling `tbf` backlog and drops
+every ~50 ms with `ss -tinmo` and `nstat` alongside. Times are from the flow's
+scheduled start.
 
-The earlier 24,224 B reading came from the old fixed 5 s anchor, whose queue
-backlog was only 90,840 B. `ss -ti` showed the initial Cubic loss recovery
-with `cwnd` falling from about 183 to 127, `ssthresh=130`, and 58
-retransmits. It was therefore the initial slow-start recovery drain, not a
-steady-state trough. The live tests now anchor at the measured 80% fill point,
-wait for that drop/fall/recovery event, and measure the following cycle. The
-4 Mbit/s test uses a 20 s window and retains the 200,000 B occupancy floor.
-The 1 Mbit/s test retains the 75,000 B trough and start-backlog floors. Both
-tests retain the measured fill-time bound of less than 10 s and exclude
-stop-edge samples. Two anchored runs with this complete-cycle tracker measured
-136,260 B and 137,774 B. A ten-run shared-host stability sequence later
-produced one 31,794 B trough on run 5 while the 75,000 B floor remained in
-place. The host was concurrently loaded, and the sender's available process
-telemetry did not establish whether that event was scheduler starvation or a
-genuine Cubic cycle. The floor therefore remains unchanged and the PR is held
-for that decision.
+| | 4 Mbit/s / 1 s (500,000 B) | 1 Mbit/s / 1.5 s (187,500 B) |
+|---|---|---|
+| 80% fill | 9.04-9.10 s | 6.63-6.73 s |
+| First `tbf` drop | 9.85-9.89 s | 7.26-7.32 s |
+| Startup recovery low | 396,668-399,696 B | 136,260 B in seven runs; 19,682, 30,280, and 36,336 B in three |
+| Second loss epoch starts | 14.18-14.23 s | 21.15-21.21 s, or 11.76-11.81 s after a deep startup drain |
+| Lowest backlog after startup | 373,958-376,986 B | 136,260-145,344 B |
+
+- Slow start's overshoot drops for about 1-1.5 s, so its burst always spans many
+  samples. A trough must be read per loss epoch: a new epoch starts at the first
+  drop after an observed fall, since a full FIFO is the only source of drops.
+- The three deep 1 Mbit/s drains all fell in the startup recovery, bottoming
+  about 11.7 s after the start. Each run, and no other, counted one
+  `TCPLostRetransmit` and accrued 1.2-1.3 s of `rwnd_limited` time: the lost
+  retransmission left a hole that filled the receive window and stalled the
+  sender until it was repaired. At least 224,440 B stayed unsent and no RTO
+  fired, so neither sender starvation nor a timeout caused them. No later epoch
+  drained this way.
+- An anchor before the startup recovery ends can therefore see about 10% of the
+  1 Mbit/s queue. Place the `utterance` anchor after it, or before the first
+  drop, when choosing `pre_fill` and `min_start_backlog_ratio`.
+- `runner/test_cross_traffic.py` floors the post-startup low at 200,000 B and
+  75,000 B, bounds the fill at 10 s, and excludes stop-edge samples.
 
 ## Required
 

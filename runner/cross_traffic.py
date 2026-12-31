@@ -36,7 +36,6 @@ def cross_traffic_queue_bytes(config: dict, bits_per_second: int | None = None) 
     rate = config["rate"]
     bits_per_second = bits_per_second or rate["bits_per_second"]
     return round(backlog(rate, bits_per_second))
-
 def cross_traffic_schedule(config: dict, anchor_ms: float, *, pre_fill_ms: float = 1000) -> tuple[float, float]:
     """Resolve a profile window against the runner's monotonic anchor.
 
