@@ -156,9 +156,10 @@ paths = ["adapters/chromium/test_y4m.py", "adapters/chromium/y4m.py", "grader/__
 run = "python3 -m unittest -v adapters.chromium.test_y4m"
 
 [tests.voice-corpus-live]
-tier = "nightly"
-paths = ["grader/voice-calibrate", "grader/voice/**", "grader/__init__.py", "grader/audio.py", "grader/perceptual.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "profiles/voice/**", "profiles/voice-epoch-*/**", "grader/av/**", "grader/registry.py", "profiles/epoch-*/**", "profiles/av/**"]
-run = "grader/voice-calibrate --verify"
+tier = "gate"
+after = ["voice-webrtc-pion-live", "voice-moq-native-netem", "voice-staged-live"]
+paths = ["grader/voice-calibrate", "grader/voice/**", "grader/__init__.py", "grader/audio.py", "grader/perceptual.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "profiles/voice/**", "profiles/voice-epoch-*/**", "grader/av/**", "grader/registry.py", "profiles/epoch-*/**", "profiles/av/**", "flake.lock"]
+run = "grader/voice-calibrate --verify --all-epochs"
 
 [tests.voice-runner]
 tier = "pr"

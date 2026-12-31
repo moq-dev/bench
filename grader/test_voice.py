@@ -184,6 +184,14 @@ class Registry(unittest.TestCase):
         environment[registry.VARIABLE] = "2"
         self.assertIn("not an active or staged Voice epoch", ask().stderr)
 
+    def test_calibrate_multi_epoch_selection_and_reports(self):
+        self.assertEqual(calibrate.verification_epochs(False), (registry.SELECTED.number,))
+        self.assertEqual(calibrate.verification_epochs(True), registry.SELECTABLE)
+        output = Path("/tmp/voice-calibrate/verify.json")
+        self.assertEqual(calibrate.epoch_output_path(output, registry.SELECTABLE[0]),
+                         Path("/tmp/voice-calibrate/verify-epoch-%d.json" % registry.SELECTABLE[0]))
+        self.assertNotEqual(*(calibrate.epoch_output_path(output, number) for number in registry.SELECTABLE))
+
     def test_every_epoch_names_its_own_policy(self):
         for epoch in registry.EPOCHS.values():
             self.assertEqual(registry.policy(epoch)["epoch"], epoch.number)
