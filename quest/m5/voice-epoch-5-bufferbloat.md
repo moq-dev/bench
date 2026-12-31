@@ -144,6 +144,7 @@ scheduled start.
 ## Required
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - keeps Voice Epoch 4 cutover undisturbed before staging Epoch 5
+- [Fix cross-traffic accounting, sink lifecycle, and FlowObserver TCP scaling](/quest/m4/fix-cross-traffic-accounting-and-flow-observer.md) - fixes `CrossTraffic` sink lifecycle, EOF spin, and multi-flow HoL blocking before Voice Epoch 5 consumes it
 
 ## Hosts
 
