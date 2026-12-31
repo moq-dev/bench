@@ -21,6 +21,9 @@ hunt):
   Epoch 1 and Voice Epochs 1, 3, and 4 untouched per `AGENTS.md` Rule 6
   (rejected: gating uncreated Voice Epoch 5 branches in `m4` or leaving Epoch 2
   cutover ordering unenforced).
+- ✅ Bump the staged A/V `SCHEMA_VERSION` with the Epoch 2+ scoring change and
+  update its schema projection and tests together, because the new formula is
+  an immutable Rule 6 scoring change rather than a test-only oracle.
 - ✅ Add periodic/voiced synthetic speech generators alongside white noise in
   `grader/test_oracles.py` and `grader/test_voice_oracles.py` so `_spliced()`
   is genuinely exercised by randomized ground-truth oracles (rejected: relying
@@ -78,6 +81,10 @@ Implementation steps:
      `audio.measure()` / `evidence.render()` test with completely empty A/V
      audio (`len(pcm) == 0`, `"audio": []`).
 - Run `just check` and `just ci`.
+
+## Required
+
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes grader inputs until the rehearsed Epoch 4 cutover completes
 
 ## Related
 

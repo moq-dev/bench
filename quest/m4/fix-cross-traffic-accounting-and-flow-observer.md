@@ -25,6 +25,9 @@ hunt):
   literals in `runner/cross_traffic.py:83-185` into an importable Python helper
   module so linting, type-checking, and direct unit tests cover EOF handling
   and multi-flow multiplexing (rejected: patching inline string literals).
+- ✅ Order the sender rewrite after the in-progress `ground-cross-traffic-
+  trough-test` work and re-measure that trough after the rewrite, because
+  changing sender multiplexing can stale its measured floor.
 
 Implementation steps:
 
@@ -33,7 +36,7 @@ Implementation steps:
   - Extract `_CROSS_TRAFFIC_SENDER` and `_CROSS_TRAFFIC_SINK` into an
     importable module (`runner/cross_traffic_worker.py` or subcommands of
     `python3 -m runner.cross_traffic`).
-  - In `CrossTraffic.start_sender()` (`runner/cross_traffic.py:225-236`), when
+  - In `CrossTraffic.start_sender()` (`runner/cross_traffic.py:220-234`), when
     `self.sink` was previously started via `bind(scheduled_stop_ms=None)` (as in
     `runner/transport.py:501,566`), send the `"stop ..."` edge to
     `self.sink.stdin` (or call `schedule_stop()`), and ensure `stop()` always
@@ -45,7 +48,7 @@ Implementation steps:
   - Fix multi-flow (`flows > 1`) sender multiplexing: wait on `select` across
     all active `sockets` (plus `sys.stdin`) rather than blocking on a single
     writable-stalled socket and starving peer flows.
-  - In `CrossTraffic.sample()` (`runner/cross_traffic.py:269-272`), stop
+  - In `CrossTraffic.sample()` (`runner/cross_traffic.py:271-286`), stop
     updating `peak_backlog_bytes` once `at_ms > self.scheduled_stop_ms` so
     post-stop media backlog during the remaining scored window cannot satisfy
     the cross-traffic peak-backlog floor.
@@ -53,25 +56,27 @@ Implementation steps:
   `reading()`**:
   - In `runner/transport.py:354-381` (`scored()`), stop adding shared FIFO
     `qdiscs[0]["backlog"]` (which mixes media + TCP Cubic bytes) to
-    `media_delivered`. Measure media-only scored bytes cleanly from the
-    port-filtered media egress/ingress counters (or isolate media-only queue
-    backlog without counting TCP Cubic bytes) so `pre_fill` and late-draining
-    TCP bursts neither subtract up to `queue_bytes` from `scored_bytes` nor
-    spuriously fail `delivered - offered > netns.FRAME`.
+    `media_delivered`. Measure media-only scored bytes from the port-filtered
+    media counters and account for media queued at both score boundaries. The
+    accounting must retain media that was queued at the start and drains during
+    the score, exclude TCP Cubic bytes, and avoid spuriously failing
+    `delivered - offered > netns.FRAME`. Prove the boundary accounting against
+    a synthetic ground-truth oracle with warmup backlog, healthy queued media,
+    late TCP drain, and no-media cases, and require healthy captures to pass.
   - In `runner/transport.py:456-482` (`reading(start, cross=True)`), eliminate
     direction-order bias between `veth-a` (`up`) and `veth-b` (`down`) across
     separate `tc` IPC calls (sampling egress/ingress in the order that cannot
     double-count draining packets at `start=False` or drop in-flight packets at
     `start=True` for both `up` and `down` impaired directions).
 - **Fix `FlowObserver` per-packet `ss` storm on closed TCP flows**:
-  - In `runner/flows.py:139-142`, stop spawning two `ss` subprocesses
+  - In `runner/flows.py:150-152`, stop spawning two `ss` subprocesses
     (`established()` + `established(self.namespace)`) on *every* subsequent
     packet of a closed or unestablished TCP tuple (e.g., cache/throttle or
     record TCP handshake/FIN state directly from packet headers / one-shot
     lookup per flow) so short-lived `hls-tcp` or reset WebSocket flows cannot
     stall `AF_PACKET` draining and overflow `SO_RCVBUF`.
 - **Fix `netns.py` duration validation and `doctor.py` prerequisite parity**:
-  - In `runner/netns.py:237-305`, reject `NaN`, `inf`, and negative values in
+  - In `runner/netns.py:272-303`, reject `NaN`, `inf`, and negative values in
     `duration()` and `delay()`, and validate `batch["window"]` in `slot()` with
     `duration()`.
   - In `runner/doctor.py:67-125`, add the four hard checks already enforced by
@@ -102,3 +107,7 @@ Implementation steps:
 - [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md) - relies on `pre_fill` and `CrossTraffic` lifecycle
 - [Harden capture, resume, and publish verification parity and anti-tamper evidence binding](/quest/m3/harden-runner-publish-verification-parity.md) - sibling verification binding for `cross_traffic` receipts
 - [moq-dev/bench#344](https://github.com/moq-dev/bench/issues/344) - separate Cubic backlog trough floor calibration issue
+
+## Required
+
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes runner and cross-traffic inputs until the rehearsed Epoch 4 cutover completes

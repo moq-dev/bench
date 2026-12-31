@@ -39,11 +39,11 @@ Implementation steps:
     resumed A/V runs refuse mixed component versions between reused and freshly
     captured seeds.
   - Consolidate duplicated `_expected_moq_revision` / `PIN` checks
-    (`runner/transport.py:211-220,313-325` and
-    `runner/voice/contract.py:73-79,387-399`), five hand-rolled `ip:port`
+    (`runner/transport.py:211-220,244-256` and
+    `runner/voice/contract.py:73-79,352-360`), five hand-rolled `ip:port`
     parsers (`transport.py`, `flows.py`, `voice/contract.py`, `wire.py`,
     `netns.py`), and dead duplicates (`MAY_BE_EMPTY` in `runner/bundle.py:20`,
-    `"relay_sessions"` in `runner/transport.py:52` `SPLIT`).
+    `"relay_sessions"` in `runner/transport.py:54` `SPLIT`).
 - **Bind A/V `impairment.report.json` summaries and schedules to raw kernel
   evidence** (`AGENTS.md` Rules 2, 5):
   - In `runner/transport.py:verify()`, check each `steps[i]["scheduled_ms"]`
@@ -62,7 +62,7 @@ Implementation steps:
     and pre-step/post-step traffic flow directly from `report["snapshots"]`
     (matching Voice `verify_impairment()`).
 - **Bind Voice `nat-rebind` timing and recovered native `raw_timestamps`**:
-  - In `runner/voice/impairment.py:97-118,165-175`, verify `nat-rebind`
+  - In `runner/voice/impairment.py:77-99,196-197`, verify `nat-rebind`
     `scheduled_ms == anchor_ms + policy["rebind_ms"]` and check `rebound_ms`
     (not only pre-rotation `timestamp_ms`) against `STEP_LATE_MS`, updating
     `runner/test_voice.py:1433`'s fixture to use a realistic schedule.
@@ -99,3 +99,7 @@ Implementation steps:
 
 - [Fix cross-traffic accounting, sink lifecycle, and FlowObserver TCP scaling](/quest/m4/fix-cross-traffic-accounting-and-flow-observer.md) - shares `runner/cross_traffic.py` and `runner/transport.py` cross-traffic verification
 - [Fix macOS publish support, flake publish guard, Worker range/HEAD, and cache scopes](/quest/m3/fix-publish-macos-worker-and-cache-scopes.md) - sibling publish/Worker atomicity and infrastructure fixes
+
+## Required
+
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes runner and publisher verification inputs until the rehearsed Epoch 4 cutover completes

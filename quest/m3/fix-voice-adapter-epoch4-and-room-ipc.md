@@ -31,7 +31,7 @@ Implementation steps:
     store `offset` directly, matching `voice-webrtc-chrome/peer.js:7,42`) so
     `rebind_detected_monotonic_ms` is not off by `-performance.timeOrigin`
     (`~-1.7e12 ms`) when `SignalReconnecting` or `Reconnecting` fires.
-  - In `adapters/voice-webrtc-livekit/session.mjs:74`, return
+  - In `adapters/voice-webrtc-livekit/session.mjs:77`, return
     `peerHistory(server.logs).at(-1)?.split(':')[0] ?? null` so `/route` does
     not throw `TypeError` if queried before LiveKit logs an ICE pair.
 - **`adapters/voice-moq-native/src/caller.rs` post-rebind hop bug**:
@@ -50,15 +50,19 @@ Implementation steps:
   - Write `config.result` atomically (temp file + rename) at `agent.ts:374,395`
     so a mid-write crash cannot leave a truncated file that masks a non-zero
     exit in `adapters/voice-moq-js/run:81`.
-  - Close every `AudioData` created in `agent.ts:176-185` after
+  - Close every `AudioData` created in `agent.ts:189-198` after
     `encoder.encode(...)` and close the temporary `AudioContext` in
-    `adapters/voice-moq-js/page.js:55`.
-- **`adapters/chromium/room.py` IPC deadlock and mic-open race**:
-  - In `adapters/chromium/room.py:125-127`, replace `select.select([sys.stdin])`
+    `adapters/voice-moq-js/page.js:57`.
+- **`adapters/chromium/room.py` buffered-command and mic-open races**:
+  - In `adapters/chromium/room.py:130-132`, replace `select.select([sys.stdin])`
     + buffered `sys.stdin.readline()` with unbuffered `os.read(0, ...)` line
     framing so pipelined commands (`interrupt\nstop\n`) arriving in one 10 ms
-    tick never deadlock in Python's `TextIOWrapper` buffer.
-  - In `adapters/chromium/room.py:97-103`, catch `BlockingIOError` on the
+    tick cannot strand the second command in Python's `TextIOWrapper` buffer.
+    LiveKit currently awaits the `interrupt` reply before calling `stopRoom`
+    (`adapters/voice-webrtc-livekit/session.mjs:120-123,145-147`), so this is a
+    buffered-command race for concurrent or other callers, not a claim that
+    that LiveKit sequence deadlocks.
+  - In `adapters/chromium/room.py:105-111`, catch `BlockingIOError` on the
     `os.read(microphone, 1 << 16)` drain fallback when PulseAudio drains the
     pipe concurrently as Chromium opens the microphone.
   - In `adapters/chromium/driver.mjs:57-77` (and `voice-moq-js/caller.mjs:40`),
@@ -79,7 +83,11 @@ Implementation steps:
     `/restart` handler tolerate a caller abort/disconnect during Epoch 4+
     outage teardown (instead of throwing in `request.toArray()` -> `fail(error)`)
     so a dead post-rebind path never hangs ~127 s on TCP SYN timeout or kills
-    the agent mid-outage.
+    the agent mid-outage. Trace the caller timeout through `peer.js`'s
+    `await exchanging`/`exchange('/restart', offer)` path and test both
+    timeout-before-connect and abort-after-agent-accept. A timeout must still
+    fail the capture through the caller's existing error path and remain a
+    genuine outage in the graded evidence.
 - **Unit and live tests**:
   - Add unit tests for `adapters/voice-webrtc-livekit/` (`SignalReconnecting` /
     `Reconnecting` monotonic clock shift and empty `/route` history),

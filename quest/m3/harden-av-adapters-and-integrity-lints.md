@@ -52,9 +52,9 @@ Implementation steps:
     mode.
   - Add one shared RIFF/48 kHz/mono/PCM16 WAV header parser in
     `adapters/chromium/` and replace the four hardcoded 44-byte/unguarded
-    `indexOf("data")` parsers in `adapters/chromium/media.mjs:345`,
+    `indexOf("data")` parsers in `adapters/chromium/media.mjs:349`,
     `adapters/voice-webrtc-chrome/session.mjs:10`,
-    `adapters/voice-webrtc-livekit/session.mjs:124`, and
+    `adapters/voice-webrtc-livekit/session.mjs:128`, and
     `adapters/voice-moq-js/synthesizer.ts:18-21`.
   - Include `os.getpid()` in `adapters/control.py:8-13` temp filenames (matching
     `adapters/control.mjs:9`).
@@ -90,10 +90,12 @@ Implementation steps:
       stats-observer subclass stays cleanly permitted without an orphan
       allowlist entry (or replace `webrtc-stats.mjs:6` with a public LiveKit
       hook if available before extending the rule to `RTCPeerConnection`).
-      Also detect unallowlisted `._pc` reach-ins (replacing
-      `adapters/webrtc-mediasoup-sfu/peer.js:101-102` via public mediasoup
-      `transport.getStats()`/`produce` SDP info if available, or otherwise
-      documenting/limiting `._pc` strictly to read-only SDP inspection).
+      Also detect unallowlisted `._pc` reach-ins. Do not add a blanket
+      exemption. Replace `adapters/webrtc-mediasoup-sfu/peer.js:101-102` via
+      public mediasoup `transport.getStats()`/`produce` SDP info if available.
+      Any remaining read-only SDP inspection must have an explicit entry in
+      `adapters/integrity_allowlist.json` with its owning quest and a narrow
+      path/symbol, and the lint must fail closed for every other `._pc` use.
     - Expand `FIELDS` beyond the 4 backend keys to cover hardcoded `transport`,
       `video_codec`, `audio_codec`, `negotiated_codec`, `applied_min_ms`,
       `applied_max_ms`, and `audio_decoder`, and catch simple local-variable

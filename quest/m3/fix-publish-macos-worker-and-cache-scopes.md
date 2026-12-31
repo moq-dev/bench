@@ -60,7 +60,10 @@ Implementation steps:
     so runs without a `"dropout"` group do not raise `KeyError`.
   - In `publish/__main__.py:20-32`, replace `selected_registry()`'s fragile
     epoch-disjointness heuristic with explicit suite-scoped selection so
-    overlapping A/V and Voice epoch numbers never collide.
+    overlapping A/V and Voice epoch numbers never collide. Preserve the
+    existing suite-less `report`, `pull`, `diff`, and `synthetic` commands,
+    which do not accept `--suite`, by selecting their registry from the input
+    path or command context rather than requiring a new flag.
   - In `runner/quick.py:139-158`, validate A/V `report["epoch"]` against
     `av_registry.SELECTED.number` (matching Voice at line `156`), fix the
     off-by-one path depth check in BOTH branches (A/V `len(relative) < 7` and
@@ -101,3 +104,7 @@ Implementation steps:
 ## Related
 
 - [Harden capture, resume, and publish verification parity and anti-tamper evidence binding](/quest/m3/harden-runner-publish-verification-parity.md) - sibling publish/runner verification parity work
+
+## Required
+
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes publisher and cache inputs until the rehearsed Epoch 4 cutover completes

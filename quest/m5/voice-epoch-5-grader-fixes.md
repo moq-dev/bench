@@ -60,6 +60,7 @@ Implementation steps:
 
 - [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md) - Voice Epoch 5 must exist in `profiles/voice/epochs.toml` before Epoch 5+ grader branches can be selected and tested
 - [Add missing grader randomized oracles and gate A/V Epoch 2 alignment fix](/quest/m4/add-grader-oracles-and-staged-alignment-fixes.md) - adds the `check_splice_clock` hook in `grader/voice/align.py`
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes grader inputs until the rehearsed Epoch 4 cutover completes
 
 ## Related
 
