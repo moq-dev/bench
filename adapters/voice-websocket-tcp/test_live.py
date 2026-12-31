@@ -2,10 +2,14 @@
 
 import unittest
 
+from grader.voice import registry
+TTS_LONG = "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-1500-mid"
+
+
 from adapters.voice_live import Live, StagedRebind
 from runner.voice.matrix import VoiceCell
 
-SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-mid", "tts-blackout-2000", "nat-rebind")
+SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-mid", TTS_LONG, "nat-rebind")
 
 
 class WebSocket(Live):
@@ -60,7 +64,7 @@ class WebSocket(Live):
             self.track(folder, "downlink")
             self.assertGreater(manifest["agent"]["tcp"]["retransmits"], 0)
 
-        self.each("tts-blackout-2000", check)
+        self.each(TTS_LONG, check)
 
     def test_rebind_reconnects(self):
         def check(folder, manifest, _):

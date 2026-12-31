@@ -75,7 +75,7 @@ Override the pinned `moq` flake input locally to test upstream MoQ changes:
 nix develop --override-input moq path:../moq --command just quick
 ```
 
-`just quick` runs seed 1 across two adapters and seven diagnostic cells: `moq-native-direct` on A/V (`clean`, `cellular-step`, `av-bloat`) and `moq-js-direct` on Voice (`clean`, `blackout-1500-mid`, `tts-blackout-2000`, `nat-rebind`). It keeps all normal netem, runtime manifest, and Clean gates, never writes `index.json`, and prints paired metrics. Pass `--suite av|voice`, `--baseline`, `--adapter NAME`, `--resume`, or `--compare PATH` to narrow or diff a run. Output defaults to `.tmp/quick` (override with `BENCH_OUTPUT`).
+`just quick` runs seed 1 across two adapters and seven diagnostic cells: `moq-native-direct` on A/V (`clean`, `cellular-step`, `av-bloat`) and `moq-js-direct` on Voice (`clean`, `blackout-1500-mid`, `tts-blackout-1500-mid`, `nat-rebind`). It keeps all normal netem, runtime manifest, and Clean gates, never writes `index.json`, and prints paired metrics. Pass `--suite av|voice`, `--baseline`, `--adapter NAME`, `--resume`, or `--compare PATH` to narrow or diff a run. Output defaults to `.tmp/quick` (override with `BENCH_OUTPUT`).
 
 ### Full runs, site, and checks
 
@@ -101,7 +101,7 @@ After each suite's first publication, these URLs track its newest complete run:
 | Suite | Summary | Tables and recordings | Example chart |
 | --- | --- | --- | --- |
 | Video calls | [JSON](https://bench.moq.dev/latest/summary.json) | [Markdown](https://bench.moq.dev/latest/results.md) | [Cellular step timeline](https://bench.moq.dev/latest/charts/cellular-step-sender-timeline.svg) |
-| Voice AI | [JSON](https://bench.moq.dev/voice-latest/summary.json) | [Markdown](https://bench.moq.dev/voice-latest/results.md) | [Reply coverage and TTFA](https://bench.moq.dev/voice-latest/charts/tts-blackout-2000.svg) |
+| Voice AI | [JSON](https://bench.moq.dev/voice-latest/summary.json) | [Markdown](https://bench.moq.dev/voice-latest/results.md) | [Reply coverage and TTFA](https://bench.moq.dev/voice-latest/charts/tts-blackout-1500-mid.svg) |
 
 ## Documentation Map
 

@@ -305,8 +305,9 @@ class Registry(unittest.TestCase):
 
     def test_max_latency_scenarios_keep_their_base_kind(self):
         kinds = registry._kinds(registry.ACTIVE)
-        self.assertEqual(kinds["blackout-500-mid-max-150"], "uplink-blackout")
-        self.assertEqual(kinds["clean-max-3000"], "clean")
+        limits = (100, 5000) if registry.ACTIVE >= 4 else (150, 3000)
+        self.assertEqual(kinds[f"blackout-500-mid-max-{limits[0]}"], "uplink-blackout")
+        self.assertEqual(kinds[f"clean-max-{limits[1]}"], "clean")
 
     def test_non_mapping_sections_are_rejected(self):
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
@@ -1422,7 +1423,8 @@ class VoiceCorpus(CorpusFixture):
     def test_rebind_requires_observed_time_and_word_onsets(self):
         self.conversation()
         self.meta.update(rebind_ms=250)
-        for scenario in ("nat-rebind", "nat-rebind-max-150", "nat-rebind-max-3000"):
+        limits = (100, 5000) if registry.ACTIVE >= 4 else (150, 3000)
+        for scenario in ("nat-rebind", *(f"nat-rebind-max-{limit}" for limit in limits)):
             self.meta["scenario"] = scenario
             with self.subTest(scenario=scenario), self.assertRaisesRegex(ValueError, "word_timestamps_ms"):
                 self.run_grade(self.mic)

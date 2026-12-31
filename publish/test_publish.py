@@ -1233,7 +1233,7 @@ class Voice(Cases, unittest.TestCase):
     modules = ((voice_bundle, "voice_matrix"), (voice, "matrix"), (synthetic_voice, "matrix"))
     # One of each transport on Clean, then on one of them a dropout each way, a cold connect, a new address and echo.
     cells = [cell for cell in voice.matrix() if cell.profile == "clean" and cell.adapter in ("ws-pcm16", "ws-opus", "webrtc-chrome-default", "moq-js-relay")
-             or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", "tts-blackout-500")]
+             or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", ("tts-blackout-500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-500"))]
     impaired = next(cell for cell in cells if cell.profile == "blackout-1500-mid" and cell.adapter == "moq-js-direct")
 
     def test_selected_flow_must_carry_the_call(self):
@@ -1378,7 +1378,7 @@ class Voice(Cases, unittest.TestCase):
         self.assertEqual(catalog["adapters"].keys(), VOICE_ROWS.keys())
         self.assertEqual(len(voice.KINDS), len(catalog["groups"]))
         described = {name: voice.scenario(name) for name in voice_profiles()}
-        self.assertEqual(len(described), 30)
+        self.assertEqual(len(described), 32 if registry.SELECTED.number >= 4 else 30)
         self.assertNotIn("cellular", catalog["groups"])
         for scenario in described.values():
             if "blackout_ms" in scenario:
@@ -1390,7 +1390,8 @@ class Voice(Cases, unittest.TestCase):
         # Each caller test comes at every limit, shortest first. Replies and echo have only the default.
         for group, names in grouped.items():
             limits = [described[name]["budget_ms"] for name in names]
-            self.assertEqual(limits, [750] * len(names) if group in ("reply", "echo") else [150, 750, 3000] * (len(names) // 3), group)
+            expected = [1000] * len(names) if registry.SELECTED.number >= 4 and group in ("reply", "echo") else ([100, 1000, 5000] * (len(names) // 3) if registry.SELECTED.number >= 4 else ([750] * len(names) if group in ("reply", "echo") else [150, 750, 3000] * (len(names) // 3)))
+            self.assertEqual(limits, expected, group)
         self.assertLessEqual(catalog["scenarios"].keys(), described.keys())
         labels = Counter(text["label"] for text in described.values())
         self.assertEqual(set(labels.values()), {1}, labels)
@@ -1430,7 +1431,7 @@ class Voice(Cases, unittest.TestCase):
 
         rebind = next(cell for cell in self.cells if cell.profile == "nat-rebind").path / "2"
         tcp = next(cell for cell in self.cells if cell.adapter == "ws-opus").path / "2/adapter.json"
-        reply = next(cell for cell in self.cells if cell.profile == "tts-blackout-500").path / "2"
+        reply = next(cell for cell in self.cells if cell.profile == ("tts-blackout-500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-500")).path / "2"
         return {
             "voided: speech bypassed the link": ("byte floor", edit(cell / "adapter.json", lambda value: value["encoded_bytes"].update(up=3_000_000))),
             "voided: wrong protocol": ("wrong media protocol", edit(cell / "backend.json", lambda value: value["flows"][0].update(protocol="tcp"))),

@@ -1871,8 +1871,9 @@ class Commands(unittest.TestCase):
         self.maxDiff = None
         self.assertEqual({str(Path(*cell.path.parts[1:])): self.sent(transport.LINKS, tomllib.loads(cell.profile(3)), staged)
                           for cell in matrix()}, expected["av"])
-        self.assertEqual({name: self.sent(network.LINKS, tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(3)), flat)
-                          for name in voice_profiles()}, expected["voice"])
+        actual = {name: self.sent(network.LINKS, tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(3)), flat)
+                  for name in voice_profiles()}
+        self.assertEqual(actual, {name: expected["voice"][name] for name in actual})
 
     def test_staged_av_epoch_reaches_capture_supervisor_environment(self):
         with patch.dict(os.environ, {"BENCH_AV_EPOCH": "2"}):

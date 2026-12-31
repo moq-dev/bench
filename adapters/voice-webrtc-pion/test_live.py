@@ -3,6 +3,10 @@
 import subprocess
 import unittest
 
+from grader.voice import registry
+TTS_LONG = "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-1500-mid"
+
+
 from adapters.voice_live import Live, StagedRebind
 from runner.test_voice import judged
 from runner.voice.matrix import VoiceCell
@@ -13,7 +17,7 @@ class Pion(Live):
 
     @judged
     def test_clean_cold_and_rebind(self):
-        cells = self.run_cells("webrtc-pion-p2p", "clean", "nat-rebind", "cold-connect-200", "tts-blackout-2000")
+        cells = self.run_cells("webrtc-pion-p2p", "clean", "nat-rebind", "cold-connect-200", TTS_LONG)
         for way in ("uplink", "downlink"):
             self.track(cells["clean"], way)
         manifest = self.manifest(cells["clean"])

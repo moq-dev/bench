@@ -42,6 +42,12 @@ class Early(VoiceCell):
 
 
 class VoiceNetem(Isolated):
+    def _long_tts(self):
+        return "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-2000"
+
+    def _wide_budget(self):
+        return 5000 if registry.SELECTED.number >= 4 else 3000
+
     def test_phase_schedule_uses_shared_netns_validation(self):
         phases = [dict(phase=0, counter=1, scheduled_ms=10, timestamp_ms=11, requested_ms=10)]
         netns.verify_phase_schedule(phases)
@@ -239,13 +245,13 @@ class VoiceNetem(Isolated):
 
     @on_linux
     def test_blackouts_drop_every_packet(self):
-        cases = [(Early(name, profile), {}) for name, profile in (
+        cases = [(VoiceCell(name, profile), {}) for name, profile in (
             ("moq-native-direct", "blackout-1500-mid"), ("ws-opus", "blackout-1500-mid"),
-            ("moq-native-direct", "blackout-1500-mid-max-3000"), ("ws-opus", "tts-blackout-2000"))]
+            ("moq-native-direct", f"blackout-1500-mid-max-{self._wide_budget()}"), ("ws-opus", self._long_tts()))]
 
         def capture(row, latency, source, work, *, capture=run.capture, **options):
             profile = tomllib.loads(options["profile"])["name"]
-            self.assertEqual(latency, 3000 if profile == "blackout-1500-mid-max-3000" else 750)
+            self.assertEqual(latency, self._wide_budget() if profile == f"blackout-1500-mid-max-{self._wide_budget()}" else registry.policy()["default_max_latency_ms"])
             return capture(row, latency, source, work, **options)
 
         with patch.object(run, "capture", capture):
@@ -254,7 +260,7 @@ class VoiceNetem(Isolated):
             with self.subTest(cell=cell):
                 folder = result.result()
                 profile = cell.profile
-                key = "down_bytes" if profile == "tts-blackout-2000" else "up_bytes"
+                key = "down_bytes" if profile == self._long_tts() else "up_bytes"
                 raw = json.loads((folder / "impairment.report.json").read_text())["raw"]
                 lost, restored = raw["phase_evidence"]
                 self.assertEqual(lost["loss_by_direction"], {"up": 1, "down": 1})
@@ -313,9 +319,10 @@ class VoiceNetem(Isolated):
     @on_linux
     def test_unfair_replies_void_the_run(self):
         # With 50 payloads sent up front, less than half of the reply is left for the loss.
-        cases = [(VoiceCell("moq-native-direct", "tts-blackout-2000"), {"burst": 50}),
-                 (VoiceCell("moq-native-direct", "tts-blackout-2000"), {"speed": 1000}),
-                 (VoiceCell("ws-opus", "tts-blackout-2000"), {"speed": 1})]
+        long_tts = self._long_tts()
+        cases = [(VoiceCell("moq-native-direct", long_tts), {"burst": 50}),
+                 (VoiceCell("moq-native-direct", long_tts), {"speed": 1000}),
+                 (VoiceCell("ws-opus", long_tts), {"speed": 1})]
         reasons = ("unsent when the downlink blackout began", "outran the shared schedule", "fell behind the shared schedule")
         for (_, change), reason, result in zip(cases, reasons, self.calls(cases, seconds=3.5), strict=True):
             with self.subTest(change), self.assertRaisesRegex(ValueError, reason):

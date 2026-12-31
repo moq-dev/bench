@@ -261,6 +261,11 @@ def main():
         interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
         manifest = {**common, "mode": "sender", "hop": hop, "aec_mode": "fixture", "media_interface": interface,
                     "encoded_bytes": {"up": sent, "down": received}}
+        if args.epoch >= 4 and args.call_mode == "aec" and args.adapter.startswith("moq-js"):
+            manifest["aec_mode"] = "off"
+            manifest["capture_settings"] = {"echoCancellation": False, "noiseSuppression": False,
+                                              "autoGainControl": False, "voiceIsolation": False,
+                                              "sampleRate": 44100, "channelCount": 2}
         if tcp:
             manifest.update(tcp=hop, connections=connections)
         if stuck:

@@ -3,6 +3,10 @@
 import json
 import unittest
 
+from grader.voice import registry
+TTS_LONG = "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-1500-mid"
+
+
 import numpy as np
 
 from adapters.voice_live import ROOM, Live, StagedRebind
@@ -16,7 +20,7 @@ from runner.voice.matrix import AEC, AEC_KEYS, VoiceCell
 class LiveKit(Live):
     @judged
     def test_clean_cold_and_rebind(self):
-        cells = self.run_cells("webrtc-livekit-sfu", "clean", "nat-rebind", "cold-connect-200", "tts-blackout-2000")
+        cells = self.run_cells("webrtc-livekit-sfu", "clean", "nat-rebind", "cold-connect-200", TTS_LONG)
         for way in ("uplink", "downlink"):
             self.track(cells["clean"], way)
         manifest = self.manifest(cells["clean"])
