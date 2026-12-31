@@ -112,7 +112,7 @@ class Runner(Folder):
             self.assertEqual(transport.media_flow_bytes(cell, report), 100)
 
     @unittest.skipUnless("tcp-bloat" in POLICY["duration_s"], "Epoch 2 only")
-    def test_cross_traffic_score_accounts_for_media_at_queue_boundaries(self):
+    def test_CrossTrafficScore_accounts_for_media_at_queue_boundaries(self):
         cell = Cell("webrtc-chrome-p2p", "bufferbloat", "tcp-bloat", "sender")
 
         def filters(media, cross):
