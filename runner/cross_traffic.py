@@ -52,6 +52,7 @@ class TroughTracker:
         self.fill_bytes = fill_ratio * queue_bytes
         self.armed = False
         self.saw_drop = False
+        self.saw_fall = False
         self.post_drop_samples = 0
         self.trough = queue_bytes
         self._drops = 0
@@ -70,11 +71,13 @@ class TroughTracker:
             raise ValueError("cross-traffic queue drops moved backwards")
         previous_drops = self._drops
         self._drops = drops
+        drop_sample = drops > previous_drops
         if not self.armed:
             if backlog_bytes >= self.fill_bytes:
                 self.armed = True
+            if self.armed and drop_sample:
+                self.saw_drop = True
             return False
-        drop_sample = drops > previous_drops
         if drop_sample:
             self.saw_drop = True
             return False
@@ -82,6 +85,8 @@ class TroughTracker:
             return False
         self.post_drop_samples += 1
         self.trough = min(self.trough, backlog_bytes)
+        if backlog_bytes < self.fill_bytes:
+            self.saw_fall = True
         return True
 
     def result(self) -> int:
@@ -92,6 +97,8 @@ class TroughTracker:
             raise ValueError("cross-traffic queue observed no tbf drop after fill")
         if not self.post_drop_samples:
             raise ValueError("cross-traffic queue has no post-drop sample")
+        if not self.saw_fall:
+            raise ValueError("cross-traffic queue has no post-drop fall")
         return self.trough
 
 def cross_traffic_schedule(config: dict, anchor_ms: float, *, pre_fill_ms: float = 1000) -> tuple[float, float]:

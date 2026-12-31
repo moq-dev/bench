@@ -90,6 +90,9 @@ class TroughTrackerTests(unittest.TestCase):
         tracker.observe(400_000, 1, 20)
         with self.assertRaisesRegex(ValueError, "no post-drop sample"):
             tracker.result()
+        tracker.observe(499_620, 1, 30)
+        with self.assertRaisesRegex(ValueError, "no post-drop fall"):
+            tracker.result()
 
     def test_excludes_stop_edge_samples(self):
         tracker = self.tracker(stop=50)
@@ -105,6 +108,13 @@ class TroughTrackerTests(unittest.TestCase):
         tracker.observe(400_000, 2, 10)
         with self.assertRaisesRegex(ValueError, "moved backwards"):
             tracker.observe(400_000, 1, 20)
+
+    def test_counts_drop_seen_while_arming(self):
+        tracker = self.tracker()
+        tracker.observe(201_362, 0, 10)
+        tracker.observe(400_000, 1, 20)
+        tracker.observe(349_734, 1, 30)
+        self.assertEqual(tracker.result(), 349_734)
 
 
 @on_linux
@@ -146,11 +156,10 @@ snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)
 offered = netns.cross_traffic_counter(snapshot["up"]["egress_filters"])["bytes"]
 delivered = netns.cross_traffic_counter(snapshot["down"]["ingress_filters"])["bytes"]
 traffic.evidence(offered, delivered)
-print(traffic.peak_backlog_bytes, int(tracker.armed), tracker.result(), offered, delivered)
+print(traffic.peak_backlog_bytes, tracker.result(), offered, delivered)
 '''
-        peak, armed, trough, offered, delivered = map(int, in_netns("-c", script).strip().split())
+        peak, trough, offered, delivered = map(int, in_netns("-c", script).strip().split())
         self.assertGreaterEqual(peak, 400_000)
-        self.assertEqual(armed, 1)
         self.assertGreaterEqual(trough, 200_000)
         self.assertGreater(offered, 0)
         self.assertGreater(delivered, 0)
@@ -172,7 +181,10 @@ down.count_egress(cross_traffic=True)
 traffic = cross_traffic.CrossTraffic("peer", "down", profile, links)
 traffic.prefill()
 queue = cross_traffic.cross_traffic_queue_bytes(profile)
+deadline = netns.now() + 20_000
 while True:
+    if netns.now() >= deadline:
+        raise RuntimeError("cross-traffic pre-fill did not reach the fill floor")
     reading = {"up": up.counters(), "down": down.counters()}
     traffic.sample(reading)
     qdisc = cross_traffic.bottleneck_qdisc(reading["down"]["qdiscs"])
@@ -202,7 +214,7 @@ print(traffic.peak_backlog_bytes, traffic.start_backlog_bytes, tracker.result(),
         peak, start_backlog, trough, offered, sent, delivered = map(int, in_netns("-c", script).strip().split())
         self.assertGreaterEqual(peak, 150_000)
         self.assertGreaterEqual(start_backlog, 75_000)
-        self.assertGreater(trough, 0)
+        self.assertGreaterEqual(trough, 20_000)
         self.assertGreater(offered, 0)
         self.assertGreater(sent, 0)
         self.assertGreater(delivered, 0)
