@@ -207,7 +207,7 @@ adapter just to keep the cron safe, once `release/bench` is at a clean commit.
 
 ## One-time setup
 
-The workflow needs these, and all but the runner in step 7 and the branch in step 8 have existed since 2026-12-24. All names are exact.
+The workflow needs these, and all of them exist. All names are exact.
 Cloudflare items go in the account that owns `moq.dev`.
 
 1. R2 bucket `bench-moq-dev`, with public access off, since the Worker serves it. Lock the prefix `runs/` indefinitely
@@ -252,8 +252,8 @@ Cloudflare items go in the account that owns `moq.dev`.
    JSON
    ```
 
-   Then [promote](#promoting-a-release) a first commit that has `publish/ci/`, which creates it. Until it exists, `run` and the
-   schedule fail at their checkout, before measuring anything.
+   Then [promote](#promoting-a-release) a first commit that has `publish/ci/`, which creates it. Without the branch, `run`
+   and the schedule fail at their checkout, before measuring anything.
 
 ## When publishing fails
 
