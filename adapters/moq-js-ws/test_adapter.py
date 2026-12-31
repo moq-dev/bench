@@ -62,8 +62,10 @@ class MoqJsWebSocket(unittest.TestCase):
                         transport="websocket-tcp", versions={"moq": transport.MOQ_REV,
                         "chromium": "145.0.0.1"}, video_codec="h264", audio_codec="opus",
                         decoder="libavcodec", decoded_sizes={"1280x720": 1},
-                        relay_sessions=[{"transport": "websocket", "remote": "10.231.0.1:4000"}])
-        with self.assertRaises(ValueError):
+                        ladder={"catalog_renditions": []})
+        transport.verify_role(cell, "impaired", impaired)
+        impaired["relay_sessions"] = [{"transport": "websocket", "remote": "10.231.0.1:4000"}]
+        with self.assertRaisesRegex(ValueError, "cannot report these fields"):
             transport.verify_role(cell, "impaired", impaired)
 
     def test_websocket_session_peer_must_match_kernel_flow(self):
@@ -91,8 +93,10 @@ class MoqJsWebSocket(unittest.TestCase):
         with patch.object(transport.simulcast, "verify", return_value=0), \
              patch.object(transport, "scored", return_value={}):
             transport.verify(cell, 1, manifest, report, {"origin_ms": 5000})
-            manifest["relay_sessions"] = [{"transport": "websocket", "remote": "10.231.0.2:5000"}]
-            with self.assertRaises(ValueError):
+            bad_sessions = [{"transport": "websocket", "remote": "10.231.0.2:5000"}]
+            peer["relay_sessions"] = bad_sessions
+            manifest["relay_sessions"] = bad_sessions
+            with self.assertRaisesRegex(ValueError, "accepted WebSocket peer socket"):
                 transport.verify(cell, 1, manifest, report, {"origin_ms": 5000})
 
 
