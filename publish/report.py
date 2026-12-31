@@ -48,6 +48,14 @@ def number(value):
     return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
+def budget_label(scenario):
+    """Describe requested bounds as neutral metadata beside scored trade-offs."""
+    minimum, maximum = scenario.get("min_latency_ms"), scenario.get("max_latency_ms")
+    if minimum is None and maximum is None:
+        return None
+    return f"budget {minimum if minimum is not None else '—'}–{maximum if maximum is not None else '—'} ms"
+
+
 def metric(cell, key):
     if cell["status"] != "ok":
         return None
@@ -351,7 +359,9 @@ def markdown(data, base, pins):
         adapter, test = path.split("/", 1)
         values = " | ".join(spread(cell, key, units[key]) for key in columns)
         links = " ".join(f"[{seed}]({base}/{path}/{seed}/{media})" for seed in cell.get("seeds", {}))
-        lines.append(f"| {adapter} | {test} | {values} | {links or cell['status']} |")
+        scenario = data.get("scenarios", {}).get("/".join(test.split("/")[:2]))
+        label = f"{test} · {budget_label(scenario)}" if scenario and budget_label(scenario) else test
+        lines.append(f"| {adapter} | {label} | {values} | {links or cell['status']} |")
     return ("\n".join(lines) + "\n").encode()
 
 

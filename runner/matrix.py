@@ -3,7 +3,7 @@
 import copy
 import json
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, NamedTuple
 
@@ -14,17 +14,36 @@ from grader.av import registry
 PRESETS = POLICY["presets"]
 SCENARIO_PRESET = POLICY.get("scenario_preset", {})
 SCENARIOS = tomllib.loads((ROOT / registry.SELECTED.policy).with_name("scenarios.toml").read_text())["scenarios"]
-if SCENARIOS.keys() != POLICY["duration_s"].keys() or not SCENARIO_PRESET.keys() <= SCENARIOS.keys():
+SWEEPS = POLICY.get("sweeps", {})
+if (SCENARIOS.keys() != POLICY["duration_s"].keys() or not SCENARIO_PRESET.keys() <= SCENARIOS.keys()
+        or any(base not in SCENARIOS or any(preset not in PRESETS for preset in presets)
+               for base, presets in SWEEPS.items())):
     raise ValueError("A/V scenarios and policy disagree")
 GROUPS: dict[str, tuple[str, ...]] = {}
 for name, scenario in SCENARIOS.items():
     group = scenario["group"]
     GROUPS[group] = (*GROUPS.get(group, ()), name)
+    for preset in SWEEPS.get(name, ()):
+        GROUPS[group] += (f"{name}-{preset}",)
+
+# A swept scenario is a derived view of one immutable link profile. Keep the
+# base scenario in the profile and carry the derived identity separately so
+# netem seeds and schedules remain identical across the latency frontier.
+SWEEP_BASE = {f"{base}-{preset}": base for base, presets in SWEEPS.items() for preset in presets}
+SWEEP_PRESET = {f"{base}-{preset}": preset for base, presets in SWEEPS.items() for preset in presets}
+
+
+def base_scenario(scenario: str) -> str:
+    return SWEEP_BASE.get(scenario, scenario)
+
+
+def scenario_duration(scenario: str) -> int:
+    return POLICY["duration_s"][base_scenario(scenario)]
 
 
 def scenario_budget(scenario: str) -> tuple[int | None, int | None]:
     """Return the policy's (min_latency_ms, max_latency_ms) for a scenario, if preset."""
-    name = SCENARIO_PRESET.get(scenario)
+    name = SCENARIO_PRESET.get(scenario) or SWEEP_PRESET.get(scenario)
     if not name:
         return None, None
     preset = PRESETS[name]
@@ -98,13 +117,15 @@ class Row:
         raise ValueError(f"unknown topology: {self.topology}")
 
 
+MOQ_DECOUPLED = registry.SELECTED.number >= 2
+
 ROWS = {
-    "moq-native-direct": Row("quic", "direct", ("moq",), ("moq",), "runner", can_decoupled=False),
-    "moq-native-relay": Row("quic", "relay", ("moq",), ("moq", "moq-relay"), "runner", can_decoupled=False),
+    "moq-native-direct": Row("quic", "direct", ("moq",), ("moq",), "runner", can_decoupled=MOQ_DECOUPLED),
+    "moq-native-relay": Row("quic", "relay", ("moq",), ("moq", "moq-relay"), "runner", can_decoupled=MOQ_DECOUPLED),
     "moq-js-direct": Row("webtransport", "direct-browser-server", ("moq", "chromium"), ("moq",),
-                         ByMode(sender="runner", receiver="browser"), canvas=True, can_decoupled=False),
+                         ByMode(sender="runner", receiver="browser"), canvas=True, can_decoupled=MOQ_DECOUPLED),
     "moq-js-relay": Row("webtransport", "relay", ("moq", "chromium"), ("moq", "chromium", "moq-relay"),
-                        "browser", canvas=True, can_decoupled=False),
+                        "browser", canvas=True, can_decoupled=MOQ_DECOUPLED),
     "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), ("chromium",), "browser", can_cap_max=False),
     # LiveKit exposes egress through the impaired subscriber's RTCP sender reports.
     "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium",), ("chromium", "livekit"), "browser",
@@ -112,6 +133,16 @@ ROWS = {
     "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup-client"),
                                 ("chromium", "mediasoup-client", "mediasoup"), "browser", can_cap_max=False),
 }
+
+# Keep this quest order-independent with the staged WebSocket/HLS arms. If
+# those rows have already landed, apply their explicit capability contract here
+# without registering or duplicating their adapters.
+for name in ("moq-js-ws",):
+    if name in ROWS:
+        ROWS[name] = replace(ROWS[name], can_decoupled=MOQ_DECOUPLED)
+for name in ("hls-ll", "hls-classic"):
+    if name in ROWS:
+        ROWS[name] = replace(ROWS[name], can_floor_min=False, can_cap_max=False, can_decoupled=False)
 
 @dataclass(frozen=True)
 class Cell:
@@ -138,6 +169,10 @@ class Cell:
         )
 
     @property
+    def duration_s(self) -> int:
+        return scenario_duration(self.scenario)
+
+    @property
     def presentation(self):
         source = ROWS[self.adapter].presentation
         return getattr(source, self.mode) if isinstance(source, ByMode) else source
@@ -162,12 +197,16 @@ class Cell:
         """Mirror the complete link when the original bottleneck points the other way."""
         if self.scenario not in GROUPS.get(self.group, ()):
             raise ValueError(f"unknown A/V scenario {self.group}/{self.scenario}")
-        data = copy.deepcopy(SCENARIOS[self.scenario])
+        base = base_scenario(self.scenario)
+        data = copy.deepcopy(SCENARIOS[base])
         del data["group"]
-        name = data.pop("name", self.scenario)
+        name = data.pop("name", base)
         if self.scenario != "clean" and "rate" not in data[self.direction]:
             data["up"], data["down"] = data["down"], data["up"]
-        return dict(name=name, seed=seed, shared=True, **data)
+        profile = dict(name=name, seed=seed, shared=True, **data)
+        if self.scenario in SWEEP_BASE:
+            profile.update(scenario=self.scenario, base_scenario=base, preset=SWEEP_PRESET[self.scenario])
+        return profile
 
     def profile(self, seed: int) -> str:
         return tomli_w.dumps(self.profile_data(seed))

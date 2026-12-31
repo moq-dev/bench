@@ -53,6 +53,14 @@ class Evidence(unittest.TestCase):
         rungs = [{"width": 320 * scale, "height": 180 * scale} for scale in (4, 1, 2)]
         self.assertEqual([rung["height"] for rung in offered(rungs)], [180, 360, 720])
 
+    def test_page_wires_bounded_delay_and_runtime_bounds(self):
+        page = (Path(__file__).with_name("page.js")).read_text()
+        self.assertIn("Watch.Clock.Duration.millis(fixed)", page)
+        self.assertIn("min: Watch.Clock.Duration.millis(minLatencyMs)", page)
+        self.assertIn("max: Watch.Clock.Duration.millis(maxLatencyMs)", page)
+        self.assertIn("player.sync.in.delay.peek()", page)
+        self.assertIn("Math.max(minLatencyMs ?? 0, maxLatencyMs ?? 0)", page)
+
 
 if __name__ == "__main__":
     unittest.main()

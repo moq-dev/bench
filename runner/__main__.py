@@ -136,7 +136,7 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
         build(ROOT / "adapters" / cell.adapter / "run" for cell in cells)
         bundle = stage / "bundle"
         versions, sources = {}, {}
-        durations = sorted({POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario] for cell in cells})
+        durations = sorted({POLICY["warmup_s"] + cell.duration_s for cell in cells})
         with av_inputs(cache, ROOT / "grader/stamp", durations) as inputs:
             for seconds in durations:
                 source = inputs / str(seconds)
@@ -146,7 +146,7 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
 
             def record(cell, seed, work):
                 """Capture one run and return the input it played."""
-                source = sources[POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario]]
+                source = sources[POLICY["warmup_s"] + cell.duration_s]
                 print(cell.path / str(seed), flush=True)
                 pins = capture(cell, seed, source, work, references=inputs, keep_failed=keep_failed,
                                diagnostic=diagnostic is not None)

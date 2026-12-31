@@ -209,6 +209,62 @@ def playback(path):
     return [record for record in records if record.get("type") == "frame"], records[-1]
 
 
+def _milliseconds(value):
+    """Read a runtime duration in the forms used by the CLI metrics envelope."""
+    if type(value) in (int, float) and value >= 0:
+        return round(value)
+    if isinstance(value, dict) and set(value) == {"ms"} and type(value["ms"]) in (int, float) and value["ms"] >= 0:
+        return round(value["ms"])
+    if isinstance(value, str):
+        match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)ms", value)
+        if match:
+            return round(float(match[1]))
+    return None
+
+
+def latency_budget(manifest, min_ms, max_ms):
+    """Extract bounds from the player's runtime manifest, refusing guessed values."""
+    if min_ms is None and max_ms is None:
+        return None
+    candidates = [manifest]
+    for key in ("latency_budget", "config", "playout", "delay"):
+        value = manifest.get(key)
+        if isinstance(value, dict):
+            candidates.append(value)
+    observed = None
+    for candidate in candidates:
+        if isinstance(candidate.get("latency_budget"), dict):
+            observed = candidate["latency_budget"]
+            break
+        if any(key in candidate for key in ("applied_min_ms", "applied_max_ms", "play_delay_min", "play_delay_max",
+                                            "delay_min", "delay_max")):
+            observed = candidate
+            break
+    if observed is None:
+        raise ValueError("player metrics do not contain runtime latency bounds")
+    applied_min = observed.get("applied_min_ms", observed.get("play_delay_min", observed.get("delay_min")))
+    applied_max = observed.get("applied_max_ms", observed.get("play_delay_max", observed.get("delay_max")))
+    if applied_min is None and min_ms is not None:
+        applied_min = _milliseconds(observed.get("min"))
+    if applied_max is None and max_ms is not None:
+        applied_max = _milliseconds(observed.get("max"))
+    applied_min, applied_max = _milliseconds(applied_min), _milliseconds(applied_max)
+    result = dict(requested_min_ms=min_ms, requested_max_ms=max_ms,
+                  applied_min_ms=applied_min, applied_max_ms=applied_max)
+    if min_ms is not None and applied_min != min_ms or max_ms is not None and applied_max != max_ms:
+        raise ValueError(f"player runtime latency bounds disagree with request: {result}")
+    return result
+
+
+def validate_latency_bounds(min_ms, max_ms):
+    if min_ms is not None and (type(min_ms) is not int or min_ms < 0 or min_ms > 10_000):
+        raise ValueError("min_latency_ms must be an integer from 0 through 10000")
+    if max_ms is not None and (type(max_ms) is not int or max_ms < 0 or max_ms > 10_000):
+        raise ValueError("max_latency_ms must be an integer from 0 through 10000")
+    if min_ms is not None and max_ms is not None and min_ms > max_ms:
+        raise ValueError("min_latency_ms must not exceed max_latency_ms")
+
+
 def ladder(catalog, final=None):
     """The player reports the catalog, the publisher only its transmitted rungs."""
     video = sorted(catalog["video"]["renditions"].items(), key=lambda item: item[1]["codedWidth"])
@@ -300,12 +356,15 @@ def decoded(shown, video, relay):
 
 
 def play(args, stack, work, connection):
-    delay = ()
     min_ms = getattr(args, "min_latency_ms", None)
     max_ms = getattr(args, "max_latency_ms", None)
-    # `moq play` supports `auto` or a fixed duration (no bounded auto yet: moq#13803).
+    validate_latency_bounds(min_ms, max_ms)
+    delay = ()
     if min_ms is not None and min_ms == max_ms:
         delay = ("--delay", f"{min_ms}ms")
+    elif min_ms is not None or max_ms is not None:
+        delay = ("--delay", "auto", *(item for bound, value in (("--delay-min", min_ms), ("--delay-max", max_ms))
+                                       if value is not None for item in (bound, f"{value}ms")))
     return moq(stack, "player", work, connection, "play", *delay, "--output-video", args.output_video,
                "--output-audio", work / "stereo.wav", "--metrics", work / "metrics.ndjson")
 
@@ -366,13 +425,7 @@ def received(args, player, work, clocks, restamped=False):
     min_ms = getattr(args, "min_latency_ms", None)
     max_ms = getattr(args, "max_latency_ms", None)
     if min_ms is not None or max_ms is not None:
-        fixed = min_ms if min_ms is not None and min_ms == max_ms else None
-        result["latency_budget"] = dict(
-            requested_min_ms=min_ms,
-            requested_max_ms=max_ms,
-            applied_min_ms=fixed,
-            applied_max_ms=fixed,
-        )
+        result["latency_budget"] = latency_budget(played, min_ms, max_ms)
     return result
 
 
@@ -476,6 +529,10 @@ def main():
     parser.add_argument("--min-latency-ms", type=int)
     parser.add_argument("--max-latency-ms", type=int)
     args = parser.parse_args()
+    try:
+        validate_latency_bounds(args.min_latency_ms, args.max_latency_ms)
+    except ValueError as error:
+        parser.error(str(error))
     args.relay = args.adapter == "moq-native-relay"
     args.sending = (args.role == "impaired") == (args.mode == "sender")
     inputs = args.input_video, args.input_audio

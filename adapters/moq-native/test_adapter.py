@@ -240,6 +240,36 @@ class PlaybackStart(unittest.TestCase):
         self.assertEqual(adapter.playback_start(self.publisher), 1796506617265300)
 
 
+class LatencyBudget(unittest.TestCase):
+    def test_runtime_bounds_are_required_and_exact(self):
+        manifest = {"latency_budget": {"applied_min_ms": 200, "applied_max_ms": 1000}}
+        self.assertEqual(adapter.latency_budget(manifest, 200, 1000),
+                         dict(requested_min_ms=200, requested_max_ms=1000,
+                              applied_min_ms=200, applied_max_ms=1000))
+        with self.assertRaisesRegex(ValueError, "runtime latency bounds"):
+            adapter.latency_budget({}, 200, 1000)
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            adapter.latency_budget(manifest, 500, 1000)
+
+    def test_play_uses_fixed_or_bounded_auto_delay(self):
+        args = SimpleNamespace(min_latency_ms=200, max_latency_ms=1000, output_video=Path("video.y4m"))
+        with patch.object(adapter, "moq", return_value=None) as launch:
+            adapter.play(args, object(), Path("work"), ())
+        command = launch.call_args.args[4:]
+        self.assertEqual(command[:5], ("play", "--delay", "auto", "--delay-min", "200ms"))
+        self.assertEqual(command[5:7], ("--delay-max", "1000ms"))
+
+        args.min_latency_ms = args.max_latency_ms = 500
+        with patch.object(adapter, "moq", return_value=None) as launch:
+            adapter.play(args, object(), Path("work"), ())
+        self.assertEqual(launch.call_args.args[4:7], ("play", "--delay", "500ms"))
+
+    def test_bounds_reject_inverted_or_oversized_requests(self):
+        for bounds in ((1001, 1000), (0, 10001)):
+            with self.subTest(bounds=bounds), self.assertRaises(ValueError):
+                adapter.validate_latency_bounds(*bounds)
+
+
 class Decoded(unittest.TestCase):
     def frames(self, *sizes):
         return [dict(index=index, width=width, height=height) for index, (width, height) in enumerate(sizes)]
