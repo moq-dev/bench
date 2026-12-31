@@ -4,6 +4,7 @@
 import os
 import sys
 import tempfile
+from threading import Thread
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -22,18 +23,44 @@ RELAY = Path(os.environ["BENCH_MOQ_NATIVE"])
 def main():
     args = parse(__doc__)
     server = args.control_dir / "relay.json"
-    relay, versions, offered_bytes = None, {}, {}
+    relay, versions, offered_bytes, relay_sessions = None, {}, {}, None
     # The page's PCM passes through here, so keep it beside the output instead of in tmpfs.
     with tempfile.TemporaryDirectory(dir=args.manifest_out.parent) as directory:
         work = Path(directory)
         if args.role == "peer":
             with ExitStack() as stack:
-                relay = Relay(stack, args.manifest_out.parent, RELAY / "bin/moq-relay", "0.0.0.0", web_ip=args.local_ip)
-                address = {"port": relay.port, "pin": relay.pin}
+                websocket = os.environ.get("BENCH_MOQ_JS_WS") == "1"
+                relay = Relay(stack, args.manifest_out.parent, RELAY / "bin/moq-relay", "0.0.0.0",
+                              web_ip=args.local_ip, web_bind=args.local_ip if websocket else None)
+                address = {"port": relay.port, "web_port": relay.web_port, "pin": relay.pin}
                 publish(server, address)
                 if args.mode == "sender":
                     exporters = demand(stack, relay.port)
-                observed, decoded = browse(args, "127.0.0.1", address, work, ladder=True)
+                if websocket and args.mode == "receiver":
+                    result, failure = [], []
+                    def run_browser():
+                        try:
+                            result.append(browse(args, "127.0.0.1", address, work, ladder=True))
+                        except BaseException as error:
+                            failure.append(error)
+                    thread = Thread(target=run_browser)
+                    thread.start()
+                    # The publisher announces this after its source ends, while the receiver's
+                    # WebSocket remains live. Capture the stock relay's accepted socket then.
+                    announcement = args.control_dir / "sent"
+                    while not announcement.exists():
+                        thread.join(0.005)
+                        if not thread.is_alive():
+                            if failure:
+                                raise failure[0]
+                            raise RuntimeError("receiver browser exited before sent")
+                    relay_sessions = relay.websocket_sessions()
+                    thread.join()
+                    if failure:
+                        raise failure[0]
+                    observed, decoded = result[0]
+                else:
+                    observed, decoded = browse(args, "127.0.0.1", address, work, ladder=True)
                 if args.mode == "sender":
                     verify_demand(exporters)
                     publish(args.control_dir / "received", {})
@@ -53,12 +80,15 @@ def main():
             manifest = received(args, observed, decoded, work) | {
                 "ladder": {"catalog_renditions": offered(observed["renditions"])}}
     manifest |= offered_bytes | {
-        "adapter": "moq-js-relay", "mode": args.mode, "topology": "relay",
+        "adapter": "moq-js-ws" if os.environ.get("BENCH_MOQ_JS_WS") == "1" else "moq-js-relay",
+        "mode": args.mode, "topology": "playback-relay" if os.environ.get("BENCH_MOQ_JS_WS") == "1" else "relay",
         "transport": observed["transport"], "hop": observed["hop"],
         "connection": {args.role: {key: observed[key] for key in ("dials", "sessions")}},
         "versions": versions | {"moq": (PAGE / "revision").read_text(), "chromium": observed["chromium"]}}
     if relay:
         manifest["server_pid"] = relay.child.pid
+    if relay_sessions is not None:
+        manifest["relay_sessions"] = relay_sessions
     leave(args, manifest)
 
 

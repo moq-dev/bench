@@ -86,6 +86,17 @@ tier = "pr"
 paths = ["adapters/moq-js-relay/**", "adapters/moq_relay.py", "adapters/chromium/driver.mjs", "adapters/chromium/browser.py", "adapters/chromium/y4m.py"]
 run = "python3 -m unittest discover -v -s adapters/moq-js-relay"
 
+[tests.moq-js-ws]
+tier = "pr"
+paths = ["adapters/moq-js-ws/**", "adapters/moq-js-relay/**", "adapters/moq_relay.py", "adapters/chromium/driver.mjs", "adapters/chromium/browser.py", "adapters/chromium/y4m.py", "runner/**", "grader/**", "profiles/av/**", "profiles/epoch-*/**", "profiles/voice/**", "profiles/voice-epoch-*/**", "flake.lock", "publish/catalog.json", "publish/synthetic.py"]
+run = "python3 -m unittest -v adapters/moq-js-ws/test_adapter.py"
+
+[tests.moq-js-ws-live]
+tier = "gate"
+pass = ["BENCH_LIVE_SLOTS_BROWSER"]
+paths = ["adapters/moq-js-ws/**", "adapters/moq-js-relay/**", "adapters/moq_relay.py", "adapters/chromium/**", "adapters/live_slots.py", "runner/**", "grader/**", "profiles/epoch-*/**", "profiles/av/**", "profiles/voice/**", "profiles/voice-epoch-*/**", "flake.lock", "publish/catalog.json", "publish/synthetic.py"]
+run = "BENCH_AV_EPOCH=2 python3 -m unittest -v adapters/moq-js-ws/test_live.py"
+
 [tests.webrtc-stats]
 tier = "pr"
 paths = ["adapters/chromium/webrtc-stats.mjs", "adapters/chromium/webrtc-stats.test.mjs"]

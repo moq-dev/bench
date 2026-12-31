@@ -119,6 +119,8 @@ def manifest(cell: Cell, marked: bool, sizes) -> dict:
             catalog_renditions=[dict(name=f"{height}p", codec="avc1.42c01f", width=width, height=height) for width, height in SIZES])
         sender["ladder"] = dict(
             active_renditions=[dict(name=f"{height}p", frames_sent=300, bytes_sent=90000 << i) for i, (_, height) in enumerate(SIZES)])
+        if row.transport == "websocket-tcp":
+            peer["relay_sessions"] = [dict(transport="websocket", remote=hop["local"])]
         if cell.scenario == "clean" and cell.mode == "sender":
             seconds = POLICY["warmup_s"] + POLICY["duration_s"]["clean"]
             sender["publisher_reports"] = [

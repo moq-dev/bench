@@ -13,7 +13,11 @@ from chromium.browser import leave, parse, save  # noqa: E402,F401
 
 def browse(args, host, server, work, ladder):
     """Run the page against this server. Return what it observed, and decoded_sizes if it received."""
-    return browser.browse(args, HERE / "driver.mjs", work, endpoint=f"{host}:{server['port']}",
+    websocket = args.transport == "websocket-tcp"
+    if websocket:
+        host = args.peer_ip if args.role == "impaired" else "127.0.0.1"
+    port = server["web_port"] if websocket else server["port"]
+    return browser.browse(args, HERE / "driver.mjs", work, endpoint=f"{host}:{port}",
                           pin=server["pin"], ladder=ladder)
 
 

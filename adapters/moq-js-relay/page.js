@@ -32,13 +32,18 @@ let connection;
 let sessions = 0;
 let media;
 let offset;
-window.connect = async ({ endpoint, pin }) => {
+let expectedTransport;
+window.connect = async ({ endpoint, pin, transport = "webtransport" }) => {
 	media = await import(new URL("media.mjs", location.href).href);
 	offset = await media.monotonic();
+	expectedTransport = transport;
+	const websocket = transport === "websocket-tcp";
 	connection = new Publish.Net.Connection({
-		url: new URL(`https://${endpoint}/`),
-		websocket: false,
-		webtransport: { serverCertificateHashes: [{ algorithm: "sha-256", value: Uint8Array.fromHex(pin) }] },
+		url: new URL(`${websocket ? "http" : "https"}://${endpoint}/`),
+		// The pinned @moq/net rejects the removed websocket.enabled field. An object
+		// enables the stock fallback, while webtransport:false makes it the only dial.
+		websocket: websocket ? {} : false,
+		webtransport: websocket ? false : { serverCertificateHashes: [{ algorithm: "sha-256", value: Uint8Array.fromHex(pin) }] },
 	});
 	failed(connection.error);
 	connection.status.subscribe((status) => {
@@ -46,7 +51,12 @@ window.connect = async ({ endpoint, pin }) => {
 	});
 	await until(connection.status, (status) => status === "connected");
 };
-const session = () => ({ transport: connection.transport.peek(), sessions });
+const session = () => {
+	const transport = connection.transport.peek();
+	const expected = expectedTransport === "websocket-tcp" ? "websocket" : "webtransport";
+	if (transport !== expected) throw Error(`expected ${expected} transport, got ${transport}`);
+	return { transport: transport === "websocket" ? "websocket-tcp" : transport, sessions };
+};
 
 window.publish = async (ladder) => {
 	const encoder = webcodecs(VideoEncoder, "VideoEncoder", "encode");
