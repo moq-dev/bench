@@ -15,7 +15,7 @@ public Epoch 1 launch with:
   plotted together on `av-bloat`'s latency-vs-freeze frontier alongside WebRTC
   and HLS/LL-HLS.
 - A shared runner-owned competing bulk TCP Cubic cross-traffic engine in
-  `runner/netns.py` (with media-only `clsact` anti-bypass accounting) and the
+  `runner/cross_traffic.py` (with media-only `clsact` anti-bypass accounting) and the
   A/V `tcp-bloat` scenario (4 Mbps / 1 s FIFO queue).
 
 ## Plan

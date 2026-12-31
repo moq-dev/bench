@@ -26,4 +26,4 @@ be built and verified in parallel without weakening benchmark integrity.
 - [m5](/quest/m5/README.md): Voice Epoch 5 — competing-TCP bufferbloat
   scenarios (`caller-bloat`, `tts-bloat`) contrasting sustained 1.5 s FIFO
   queue bloat against hard blackouts, gated behind Voice Epoch 4 cutover and
-  the shared `runner/netns.py` cross-traffic core.
+  the shared `runner/cross_traffic.py` cross-traffic core.

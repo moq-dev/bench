@@ -15,7 +15,8 @@ from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_erro
 from grader.voice.recovery import graded_outages
 from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
 from runner.matrix import MOQ_REV
-from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration, protocol
+from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration
+from runner.flows import protocol
 from runner.voice.bundle import CALLER_TICKS, index, metric_keys
 from runner.voice.impairment import verify_impairment
 from runner.voice.presentation import SPEAKER
