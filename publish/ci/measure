@@ -3,12 +3,19 @@
 # whatever depends on the checkout belongs here. Renaming a stage or an input is a cutover (publish/README.md).
 #
 # Reads SUITE, RUN_ID, BUNDLE_RECIPIENT and RUNNER_TEMP, and runs from the root of the checkout.
+# Only a Voice rehearsal can select REHEARSAL_EPOCH.
 # Every contender's packages run on this machine, so it never gets a secret.
 set -eo pipefail
 
 environment() {
 	source "$RUNNER_TEMP/bench-env"
 }
+
+epoch=()
+if [[ $SUITE == voice && -n ${REHEARSAL_EPOCH:-} ]]; then
+	[[ $REHEARSAL_EPOCH =~ ^[1-9][0-9]*$ ]] || { echo "expected a positive Voice epoch" >&2; exit 2; }
+	epoch=(--epoch "$REHEARSAL_EPOCH")
+fi
 
 case ${1:-} in
 prepare)
@@ -49,11 +56,11 @@ run)
 	voice) module=runner.voice ;;
 	*) echo "unknown suite: $SUITE" >&2; exit 2 ;;
 	esac
-	python3 -m "$module" "$RUNNER_TEMP/$RUN_ID"
+	python3 -m "$module" "${epoch[@]}" "$RUNNER_TEMP/$RUN_ID"
 	;;
 check)
 	environment
-	python3 -m publish check --suite "$SUITE" "$RUNNER_TEMP/$RUN_ID" > /dev/null
+	python3 -m publish check --suite "$SUITE" "${epoch[@]}" "$RUNNER_TEMP/$RUN_ID" > /dev/null
 	;;
 seal)
 	environment
