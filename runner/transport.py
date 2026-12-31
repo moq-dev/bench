@@ -23,6 +23,11 @@ WIRE_MS = netns.WIRE_MS
 WIRE_GAP_MS = netns.WIRE_GAP_MS
 
 
+def duration_s(cell: Cell) -> int:
+    """Resolve a scenario duration while allowing fixture tests to replace this module's policy."""
+    return POLICY["duration_s"].get(cell.scenario, cell.duration_s)
+
+
 def endpoint(address, ip):
     """Accept only a bound port on the expected end of the impaired veth."""
     host, _, port = str(address).partition(":")
@@ -192,7 +197,7 @@ def wire_sample(reading, origin):
 def verify_wire(cell, report, path):
     """Require monotonic 100 ms link samples and exact score-boundary readings."""
     begin = round(1000 * POLICY["warmup_s"])
-    end = begin + round(1000 * POLICY["duration_s"][cell.scenario])
+    end = begin + round(1000 * duration_s(cell))
     boundaries = {due: wire_sample(reading, report["origin_ms"])
                   for due, reading in zip((begin, end), report["scored"])}
     netns.verify_wire_series(path, boundaries, LINKS, gap_ms=WIRE_GAP_MS)
@@ -283,8 +288,13 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     if report.get("backend") != "linux-netem":
         raise mismatch("backend", "linux-netem", report.get("backend"), "unsupported impairment backend")
     netns.verify_pids(report.get("pids"), {"impaired", "peer"})
-    if report.get("profile") != profile["name"] or type(report.get("seed")) is not int or report["seed"] != seed:
-        raise mismatch("profile/seed", (profile["name"], seed), (report.get("profile"), report.get("seed")),
+    if (report.get("profile") != profile["name"] or type(report.get("seed")) is not int
+            or report["seed"] != seed or any(report.get(key) != profile.get(key) for key in ("scenario", "base_scenario", "preset")
+                                             if key in profile)):
+        expected_identity = {key: profile[key] for key in ("scenario", "base_scenario", "preset") if key in profile}
+        actual_identity = {key: report.get(key) for key in expected_identity}
+        raise mismatch("profile/seed", (profile["name"], seed, expected_identity),
+                       (report.get("profile"), report.get("seed"), actual_identity),
                        "wrong impairment profile or seed")
     for direction in LINKS:
         count = report.get(direction, {}).get("bytes")
@@ -322,7 +332,7 @@ def scored(cell: Cell, report: dict):
     """
     begin = report["origin_ms"] + 1000 * POLICY["warmup_s"]
     first, last = report["scored"]
-    for reading, due in ((first, begin), (last, begin + 1000 * POLICY["duration_s"][cell.scenario])):
+    for reading, due in ((first, begin), (last, begin + 1000 * duration_s(cell))):
         netns.check_schedule("scored seconds read", due, reading.get("time_ms"), netns.STEP_LATE_MS)
     # The outermost queue's backlog includes the queues inside it.
     before, after = (queue["bytes"] + queue["backlog"] for queue in (
@@ -360,7 +370,7 @@ def capture(cell: Cell, seed: int, source: Path, work: Path, *, references=None,
                 (work / role).mkdir()
                 environments[role] = stack.enter_context(clean_env(Path(tmp) / role))
             config = dict(adapter=cell.adapter, executable=str(ROOT / "adapters" / cell.adapter / "run"), mode=cell.mode,
-                          warmup_s=POLICY["warmup_s"], scored_s=POLICY["duration_s"][cell.scenario],
+                          warmup_s=POLICY["warmup_s"], scored_s=duration_s(cell),
                           source=str(source), work=str(work), control=str(control), environments=environments,
                           min_latency_ms=min_ms, max_latency_ms=max_ms)
             command = [*netns.UNSHARE, "--mount-proc", sys.executable, "-m", "runner.transport"]
@@ -441,7 +451,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     """Impair the veth and run both roles across it, inside the new namespaces."""
     supervisor = netns.PhaseSupervisor(LINKS)
     profile = tomllib.loads(profile_toml)
-    if profile.keys() - {"name", "seed", "shared", *LINKS} or profile["shared"] is not True:
+    if profile.keys() - {"name", "seed", "shared", "scenario", "base_scenario", "preset", *LINKS} or profile["shared"] is not True:
         raise ValueError("unsupported impairment profile")
     for direction, link in LINKS.items():
         netns.impair(link, profile.get(direction, {}), netns.netem_seed(profile, direction))
@@ -531,7 +541,9 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
         if sent(*snapshots[-2:], direction) <= 0:
             raise ValueError(f"no traffic after the last impairment step on {direction}")
     totals = {direction: dict(bytes=sent(snapshots[0], snapshots[-1], direction)) for direction in LINKS}
+    identity = {key: profile[key] for key in ("scenario", "base_scenario", "preset") if key in profile}
     report = dict(backend="linux-netem", profile=profile["name"], seed=profile["seed"], warmup_s=warmup_s,
+                  **identity,
                   pids=dict(impaired=impaired_pid, peer=peer.pid), flows=observer.evidence(),
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
     (runner_dir / "impairment.json").write_text(json.dumps(report))

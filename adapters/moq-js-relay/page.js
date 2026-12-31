@@ -118,12 +118,22 @@ window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
 	const canvas = document.createElement("canvas");
 	canvas.style.cssText = "width:1280px;height:720px";
 	document.body.append(canvas);
-	// `@moq/watch` supports `"auto"` or a fixed duration (no bounded auto yet: moq#13803).
+	// Equal bounds select a fixed delay. Any other requested bounds select the shipped
+	// bounded automatic-delay mode, including one-sided bounds.
 	const fixed = minLatencyMs !== null && minLatencyMs === maxLatencyMs ? minLatencyMs : null;
+	const bounded = fixed === null && (minLatencyMs !== null || maxLatencyMs !== null);
+	const delay = fixed !== null
+		? Watch.Clock.Duration.millis(fixed)
+		: bounded
+			? {
+					...(minLatencyMs !== null ? { min: Watch.Clock.Duration.millis(minLatencyMs) } : {}),
+					...(maxLatencyMs !== null ? { max: Watch.Clock.Duration.millis(maxLatencyMs) } : {}),
+			  }
+			: undefined;
 	const player = new Watch.Player({
 		connection,
 		name,
-		...(fixed !== null ? { delay: Watch.Clock.Duration.millis(fixed) } : {}),
+		...(delay !== undefined ? { delay } : {}),
 		video: { canvas, visible: "always", backend: "2d" },
 		audio: { volume: 1 },
 	});
@@ -138,21 +148,24 @@ window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
 	const { sampleRate } = speaker.context;
 
 	window.watched = async (origin_ms) => {
-		await wait(TAIL_MS + (fixed ?? 0));
+		await wait(TAIL_MS + Math.max(minLatencyMs ?? 0, maxLatencyMs ?? 0));
 		unsubscribe();
 		if (player.audio.out.root.peek() !== speaker) throw Error("the player replaced its audio graph");
 		const { timestamps, presentation, non_silent } = await output.stop(origin_ms, offset);
 		if (presentation.decoded_frames < 1) throw Error("no decoded video frames");
 		if (!non_silent) throw Error("no decoded audio samples");
 		const { accelerated, trimmed, ...audio } = player.audio.out.stats.peek();
-		const { delay, maxDelay } = player.sync.out;
+		const { delay: outputDelay, maxDelay } = player.sync.out;
+		const inputDelay = player.sync.in.delay.peek();
+		const inputMin = inputDelay && typeof inputDelay === "object" ? inputDelay.min?.asMillis() ?? null : null;
+		const inputMax = inputDelay && typeof inputDelay === "object" ? inputDelay.max?.asMillis() ?? null : null;
 		const latencyBudget =
 			minLatencyMs !== null || maxLatencyMs !== null
 				? {
 						requested_min_ms: minLatencyMs,
 						requested_max_ms: maxLatencyMs,
-						applied_min_ms: fixed,
-						applied_max_ms: fixed,
+						applied_min_ms: fixed ?? inputMin,
+						applied_max_ms: fixed ?? inputMax ?? maxDelay.peek().asMillis(),
 					}
 				: undefined;
 		return {
@@ -171,7 +184,7 @@ window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
 			})),
 			codecs: { video: player.video.source.out.config.peek().codec, audio: player.audio.source.out.config.peek().codec },
 			player: {
-				delay_ms: delay.peek().asMillis(),
+				delay_ms: outputDelay.peek().asMillis(),
 				max_delay_ms: maxDelay.peek().asMillis(),
 				video: player.video.out.stats.peek(),
 				audio: { ...audio, accelerated_ms: accelerated.asMillis(), trimmed_ms: trimmed.asMillis() },

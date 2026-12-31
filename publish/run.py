@@ -16,7 +16,8 @@ from pathlib import Path
 from grader.report import EPOCH, SCHEMA_VERSION
 from grader.av import registry
 from runner.bundle import METRICS, fingerprint, index, regular, summarize, verify_seed
-from runner.matrix import GROUPS, POLICY, ROWS, SCENARIO_PRESET, SEEDS, Cell, matrix, scenario_budget
+from runner.matrix import (GROUPS, POLICY, ROWS, SCENARIO_PRESET, SEEDS, SWEEP_BASE, SWEEP_PRESET, Cell,
+                           base_scenario, matrix, scenario_budget)
 from runner.netns import duration
 from runner.transport import route_key
 from . import resources
@@ -41,6 +42,18 @@ HOST = dict(cpu=str, arch=str, cores=int, kernel=str)
 RUN_ID = re.compile(r"(\d{4}-\d\d-\d\dT\d{4}Z)-([0-9a-f]{7})")
 MAX_CONTENTION_RETRIES = 2
 CONTENTION_RERUN_KEYS = {"cell", "seed", "attempt", "reason", "timestamp_utc"}
+
+# Derived Epoch 2 sweep names share the immutable catalog description of their
+# base scenario. Their requested bounds are added by scenario() below.
+for group, names in GROUPS.items():
+    for name in names:
+        key = f"{group}/{name}"
+        base = f"{group}/{base_scenario(name)}"
+        if key not in CATALOG["scenarios"] and base in CATALOG["scenarios"]:
+            CATALOG["scenarios"][key] = dict(CATALOG["scenarios"][base])
+            preset = SWEEP_PRESET.get(name)
+            CATALOG["scenarios"][key]["label"] += f" · {preset}"
+            CATALOG["scenarios"][key]["about"] += f" Latency budget sweep preset {preset}."
 
 
 def folder(epoch: int) -> str:
@@ -109,7 +122,7 @@ def capture(root: Path, cell: Cell, seed: int, *, preview=False) -> tuple[dict, 
         peer = "receiver" if cell.mode == "sender" else "sender"
         pids = impairment["pids"]
         values.update(resources.measure(path, {cell.mode: pids["impaired"], peer: pids["peer"]}, peer,
-                                        manifest["peer"].get("server_pid"), (start, start + 1000 * POLICY["duration_s"][cell.scenario])))
+                                        manifest["peer"].get("server_pid"), (start, start + 1000 * cell.duration_s)))
     return verified.hashes, dict(
         metrics=values, resolutions=verified.report["video"]["resolution_histogram"],
         encoder=manifest["encoder"], decoder=manifest["decoder"],
@@ -202,8 +215,17 @@ def scenario(group: str, name: str) -> dict:
     min_ms, max_ms = scenario_budget(name)
     dynamic = bool(links["sender"]["up"]["steps"])
     scored = [key for key, metric in CATALOG["metrics"].items() if dynamic or not metric.get("dynamic")]
-    return dict(CATALOG["scenarios"][f"{group}/{name}"], duration_s=POLICY["duration_s"][name],
-                metrics=scored, preset=SCENARIO_PRESET.get(name), min_latency_ms=min_ms, max_latency_ms=max_ms, links=links)
+    base = base_scenario(name)
+    description = dict(CATALOG["scenarios"][f"{group}/{base}"])
+    preset = SCENARIO_PRESET.get(name) or SWEEP_PRESET.get(name)
+    if name in SWEEP_BASE:
+        description["label"] = f"{description['label']} · {preset}"
+        description["about"] = f"{description['about']} Latency budget sweep preset {preset}."
+    result = dict(description, duration_s=Cell(next(iter(ROWS)), group, name, "sender").duration_s,
+                  metrics=scored, preset=preset, min_latency_ms=min_ms, max_latency_ms=max_ms, links=links)
+    if name in SWEEP_BASE:
+        result["base_scenario"] = base
+    return result
 
 
 def machine() -> dict:

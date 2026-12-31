@@ -59,7 +59,7 @@ def verify_timeline(path, cell, manifest, video):
     frames = []
     unreadable, previous, newest = 0, -1, -1
     warmup = POLICY["warmup_s"] * FPS
-    end = warmup + POLICY["duration_s"][cell.scenario] * FPS
+    end = warmup + cell.duration_s * FPS
     seen_steady = False
     with path.open() as stream:
         for index, line in enumerate(stream):

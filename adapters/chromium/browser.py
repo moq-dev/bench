@@ -29,6 +29,13 @@ def parse(description):
     parser.add_argument("--max-latency-ms", type=int)
     parser.add_argument("--transport", default="webtransport")
     args = parser.parse_args()
+    for name in ("min_latency_ms", "max_latency_ms"):
+        value = getattr(args, name)
+        if value is not None and (value < 0 or value > 10_000):
+            parser.error(f"{name} must be from 0 through 10000")
+    if (args.min_latency_ms is not None and args.max_latency_ms is not None
+            and args.min_latency_ms > args.max_latency_ms):
+        parser.error("min_latency_ms must not exceed max_latency_ms")
     # The runner hands the media files to the role that sends or receives them.
     args.sending = (args.role == "impaired") == (args.mode == "sender")
     inputs = args.input_video, args.input_audio

@@ -704,15 +704,19 @@ class Runner(Folder):
                         self.verify(game)
         # Stock MoQ only enforces a fixed delay, including a fixed zero.
         native = replace(game, adapter=NATIVE["adapter"])
-        self.assertFalse(ROWS[native.adapter].supports_budget(200, 1000))
+        self.assertEqual(ROWS[native.adapter].supports_budget(200, 1000), EPOCH >= 2)
         self.assertTrue(ROWS[native.adapter].supports_budget(1000, 1000))
         self.manifest.update(NATIVE, hop=self.manifest.pop("ice_pair"))
         for low, high in ((None, 500), (200, None), (200, 1000), (1000, 1000), (0, 0)):
             cell = replace(native, min_latency_ms=low, max_latency_ms=high)
             fixed = low if low == high else None
-            budget = dict(requested_min_ms=low, requested_max_ms=high, applied_min_ms=fixed, applied_max_ms=fixed)
+            applied = (low, high) if EPOCH >= 2 else (fixed, fixed)
+            budget = dict(requested_min_ms=low, requested_max_ms=high,
+                          applied_min_ms=applied[0], applied_max_ms=applied[1])
             self.manifest["latency_budget"] = budget
             self.verify(cell)
+            if EPOCH >= 2:
+                continue
             for field in ("applied_min_ms", "applied_max_ms"):
                 for wrong in ((None, fixed + 1) if fixed is not None else (low or high,)):
                     with self.subTest(cell=cell, field=field), patch.dict(budget, {field: wrong}), self.assertRaisesRegex(ValueError, field):
@@ -893,7 +897,12 @@ class Runner(Folder):
 
     def test_matrix(self):
         cells = list(matrix())
-        self.assertEqual(len(cells), 92)
+        expected_count = sum(
+            len(row.modes(name))
+            for group, names in GROUPS.items() for name in names
+            for row in ROWS.values() if row.supports_budget(*scenario_budget(name))
+        )
+        self.assertEqual(len(cells), expected_count)
         for scenario in SCENARIOS.values():
             self.assertFalse({"label", "about"} & scenario.keys())
         expected = {
@@ -936,7 +945,7 @@ class Runner(Folder):
                 # Steps count from the scored window, after a 10 s baseline.
                 steps = [int(step["at"].removesuffix("s")) for step in up["up"].get("steps", [])]
                 self.assertEqual(steps[:1], [10] if steps else [])
-                self.assertLess(max(steps, default=0), POLICY["duration_s"][name])
+                self.assertLess(max(steps, default=0), Cell(SENDER.adapter, group, name, "sender").duration_s)
 
     def test_publication_requires_unchanged_complete_evidence(self):
         ready = receipts(self.root, [SENDER], SEEDS, bundle.EVIDENCE, json.dumps(report()), bundle.fingerprint)

@@ -152,9 +152,11 @@ def impairment(cell: Cell, seed: int, observed: dict, wire: Path) -> dict:
 
         return dict(time_ms=5000 + ms, up=side("up"), down=side("down"))
 
-    warmup, whole = 1000 * POLICY["warmup_s"], 1000 * (POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario])
+    warmup, whole = 1000 * POLICY["warmup_s"], 1000 * (POLICY["warmup_s"] + cell.duration_s)
     crossed = dict(bytes=int(per_ms * whole))
-    value = dict(backend="linux-netem", profile=profile["name"], seed=seed, warmup_s=POLICY["warmup_s"], origin_ms=5000,
+    identity = {key: profile[key] for key in ("scenario", "base_scenario", "preset") if key in profile}
+    value = dict(backend="linux-netem", profile=profile["name"], seed=seed, warmup_s=POLICY["warmup_s"],
+                 **identity, origin_ms=5000,
                  pids=dict(impaired=2, peer=3),
                  flows=[dict(observed.get("ice_pair") or observed["hop"], interface="veth-a",
                              protocol=netns.protocol(observed["transport"]), up=crossed["bytes"], down=crossed["bytes"],
@@ -247,9 +249,9 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
     completed = {}
     # Encoding dominates and each length is its own FFmpeg, so fill the cache for all of them at once.
     with ThreadPoolExecutor() as pool:
-        list(pool.map(clip, {POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario] for cell in matrix()}))
+        list(pool.map(clip, {POLICY["warmup_s"] + cell.duration_s for cell in matrix()}))
     for cell in matrix():
-        warmup, seconds = POLICY["warmup_s"], POLICY["duration_s"][cell.scenario]
+        warmup, seconds = POLICY["warmup_s"], cell.duration_s
         for seed in SEEDS:
             path = root / cell.path / str(seed)
             path.mkdir(parents=True)

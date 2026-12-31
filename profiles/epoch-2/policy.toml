@@ -22,7 +22,6 @@ audio_tolerance_ms = 1
 # staleness/skip ceiling. Adapters apply only bounds their stack genuinely enforces and report null
 # for unsupported bounds.
 [presets.interactive]
-min_latency_ms = 0
 max_latency_ms = 250
 
 [presets.game-stream]
@@ -36,6 +35,11 @@ max_latency_ms = 1000
 [presets.live-2s]
 min_latency_ms = 500
 max_latency_ms = 2000
+
+# The staged Epoch 2 frontier derives these scenario identities from the one
+# av-bloat link profile. The link and its duration remain shared by every tier.
+[sweeps]
+av-bloat = ["interactive", "game-stream", "live-2s"]
 
 # Scored seconds after the warmup. One full fixture for stationary paths. Dynamic paths include recovery.
 [duration_s]
