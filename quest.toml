@@ -93,7 +93,8 @@ run = "python3 -m unittest -v adapters/moq-js-ws/test_adapter.py"
 
 [tests.moq-js-ws-live]
 tier = "gate"
-paths = ["adapters/moq-js-ws/**", "adapters/moq-js-relay/**", "adapters/moq_relay.py", "adapters/chromium/**", "runner/**", "grader/**", "profiles/epoch-*/**", "profiles/av/**", "flake.lock", "publish/catalog.json", "publish/synthetic.py"]
+pass = ["BENCH_LIVE_SLOTS_BROWSER"]
+paths = ["adapters/moq-js-ws/**", "adapters/moq-js-relay/**", "adapters/moq_relay.py", "adapters/chromium/**", "adapters/live_slots.py", "runner/**", "grader/**", "profiles/epoch-*/**", "profiles/av/**", "profiles/voice/**", "profiles/voice-epoch-*/**", "flake.lock", "publish/catalog.json", "publish/synthetic.py"]
 run = "BENCH_AV_EPOCH=2 python3 -m unittest -v adapters/moq-js-ws/test_live.py"
 
 [tests.webrtc-stats]
