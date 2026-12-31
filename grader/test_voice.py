@@ -190,7 +190,8 @@ class Registry(unittest.TestCase):
         output = Path("/tmp/voice-calibrate/verify.json")
         self.assertEqual(calibrate.epoch_output_path(output, registry.SELECTABLE[0]),
                          Path("/tmp/voice-calibrate/verify-epoch-%d.json" % registry.SELECTABLE[0]))
-        self.assertNotEqual(*(calibrate.epoch_output_path(output, number) for number in registry.SELECTABLE))
+        paths = [calibrate.epoch_output_path(output, number) for number in registry.SELECTABLE]
+        self.assertEqual(len(paths), len(set(paths)))
 
     def test_every_epoch_names_its_own_policy(self):
         for epoch in registry.EPOCHS.values():

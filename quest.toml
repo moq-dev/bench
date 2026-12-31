@@ -157,7 +157,7 @@ run = "python3 -m unittest -v adapters.chromium.test_y4m"
 
 [tests.voice-corpus-live]
 tier = "gate"
-after = ["voice-webrtc-pion-live", "voice-moq-native-netem", "voice-staged-live"]
+after = ["voice-webrtc-pion-live", "voice-moq-native-netem", "voice-staged-live", "moq-js-ws-live", "build-live"]
 paths = ["grader/voice-calibrate", "grader/voice/**", "grader/__init__.py", "grader/audio.py", "grader/perceptual.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "profiles/voice/**", "profiles/voice-epoch-*/**", "grader/av/**", "grader/registry.py", "profiles/epoch-*/**", "profiles/av/**", "flake.lock"]
 run = "grader/voice-calibrate --verify --all-epochs"
 
