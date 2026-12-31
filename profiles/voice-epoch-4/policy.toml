@@ -1,12 +1,14 @@
 epoch = 4
-schema_version = 22
-pilot_chip_samples = 9
+schema_version = 23
+pilot_chip_samples = 11
+pilot_seed = 3
 seeds = [1, 2, 3]
 min_idle_pct = 5
 min_speech_coverage_pct = 98
-# ViSQOL speech mode, with the pilot on both sides. Clean replies score at least 4.529 (VOIP at 24 kbps).
-# 16 kbps Opus reaches 4.481 and the 300-3400 Hz telephone band 4.402. `grader/voice-calibrate` checks both sides.
-min_visqol_mos = 4.5
+# ViSQOL speech mode, with the pilot on both sides. On both x86_64-linux and aarch64-linux, Clean replies
+# score at least 4.442 (VOIP at 24 kbps), 16 kbps Opus at most 4.345 and the 300-3400 Hz telephone band at most 4.241.
+# `grader/voice-calibrate` checks both sides.
+min_visqol_mos = 4.4
 max_wer = 0.2
 min_entity_accuracy_pct = 98
 max_silence_pct = 2

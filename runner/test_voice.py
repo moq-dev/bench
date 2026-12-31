@@ -296,12 +296,19 @@ class VoiceRunner(Isolated):
                     self.assertEqual((fresh / name).read_bytes(), original)
             self.assertEqual(stamp.call_count, 4)
             # Rehearsing another pilot must leave the active fixture reusable.
-            other = 9 if matrix.POLICY.get("pilot_chip_samples", 8) == 8 else 8
-            with patch.object(stamped.registry, "policy", return_value={"pilot_chip_samples": other}), run.voice_inputs(self.root) as rehearsal:
-                self.assertNotEqual(rehearsal, entry)
+            entries = {entry}
+            for key in ("pilot_chip_samples", "pilot_seed"):
+                other = {**matrix.POLICY, key: matrix.POLICY.get(key, VOICE_PILOT[key]) + 2}
+                with patch.object(stamped.registry, "policy", return_value=other), run.voice_inputs(self.root) as rehearsal:
+                    entries.add(rehearsal)
+            self.assertEqual(len(entries), 3)
+            # Spelling out the default pilot is the same fixture.
+            explicit = {**{key: VOICE_PILOT[key] for key in ("pilot_chip_samples", "pilot_seed")}, **matrix.POLICY}
+            with patch.object(stamped.registry, "policy", return_value=explicit), run.voice_inputs(self.root) as hit:
+                self.assertEqual(hit, entry)
             with run.voice_inputs(self.root) as hit:
                 self.assertEqual(hit, entry)
-            self.assertEqual(stamp.call_count, 5)
+            self.assertEqual(stamp.call_count, 6)
 
     def test_voice_row_capabilities(self):
         rows = matrix.VOICE_ROWS

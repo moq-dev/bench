@@ -40,7 +40,8 @@ ROOM = VOICE_ROLES[AEC["rir_asset_id"]][1]
 def pilot_config():
     """Build the complete stamped pilot configuration for the selected epoch."""
     chip_samples = POLICY.get("pilot_chip_samples", VOICE_PILOT["pilot_chip_samples"])
-    return {**VOICE_PILOT, "pilot_chip_samples": chip_samples, "pilot_chip_rate_hz": RATE / chip_samples}
+    pilot_seed = POLICY.get("pilot_seed", VOICE_PILOT["pilot_seed"])
+    return {**VOICE_PILOT, "pilot_seed": pilot_seed, "pilot_chip_samples": chip_samples, "pilot_chip_rate_hz": RATE / chip_samples}
 
 
 def utterance_s(profile):

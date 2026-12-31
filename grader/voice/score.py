@@ -483,12 +483,12 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
     for key in audio.VOICE_PILOT:
         if key not in corpus:
             raise ValueError(f"missing or invalid {key} in corpus.json")
-    for key in ("pilot_seed", "pilot_amplitude"):
-        if corpus[key] != audio.VOICE_PILOT[key]:
+    policy = registry.policy()
+    for key in ("pilot_seed", "pilot_amplitude", "pilot_chip_samples"):
+        # An epoch may set its own seed and chip length, but no epoch changes the amplitude.
+        expected = audio.VOICE_PILOT[key] if key == "pilot_amplitude" else policy.get(key, audio.VOICE_PILOT[key])
+        if corpus[key] != expected:
             raise ValueError(f"missing or invalid {key} in corpus.json")
-    expected_pilot = registry.policy().get("pilot_chip_samples", 8)
-    if corpus.get("pilot_chip_samples") != expected_pilot:
-        raise ValueError("missing or invalid pilot_chip_samples in corpus.json")
     audio.pilot(0, corpus)
     for stamped in corpus.get("assets", ()):
         if not isinstance(stamped, dict) or stamped.get("role") not in {"caller_prompt", "downlink_reply", "barge_in"}:

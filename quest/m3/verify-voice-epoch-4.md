@@ -10,14 +10,11 @@ compatibility branches through the cutover commit so rollback remains atomic.
 
 ## Plan
 
-- Resolve [moq-dev/bench#332](https://github.com/moq-dev/bench/issues/332), the
-  x86_64-linux Voice Epoch 4 ViSQOL calibration blocker. The current floating-
-  point `libopus` divergence makes `opus-16` score above `voip-24`
-  (`4.5156 > 4.4619`) and prevents the locked calibration gate from passing.
-  Re-run `grader/voice-calibrate --verify --epoch 4` and retain
-  `min_visqol_mos = 4.5` until the rejection proof is valid.
 - Rehearse the full staged Voice Epoch 4 matrix with `--epoch 4` on Linux and
-  `nixos` after the calibration blocker is cleared. Verify objective Clean
+  `nixos`. [moq-dev/bench#332](https://github.com/moq-dev/bench/issues/332)
+  calibrated its pilot on x86_64-linux and aarch64-linux
+  (`pilot_chip_samples = 11`, `pilot_seed = 3`, `min_visqol_mos = 4.4`), and
+  `grader/voice-calibrate --verify --epoch 4` passes. Verify objective Clean
   capture gates, `buzz_ms == 0`, 16 kbps Opus and telephone-band rejection,
   kernel netem and NAT-rebind evidence, blackout offsets and durations,
   `downlink.added_delay_ms` coverage pairing, and all 32 profiles / 207 cells.
@@ -63,4 +60,4 @@ compatibility branches through the cutover commit so rollback remains atomic.
 - [moq-dev/bench#269](https://github.com/moq-dev/bench/issues/269) - reply dropout added-delay metric and start/mid placements
 - [moq-dev/bench#302](https://github.com/moq-dev/bench/issues/302) - exact 2 ms wait rounding in `grader/audio.py:unbroken()`
 - [moq-dev/bench#312](https://github.com/moq-dev/bench/issues/312) - raise Voice Epoch 4 `recovery_timeout_ms` to 8000 ms for Chrome headroom
-- [moq-dev/bench#332](https://github.com/moq-dev/bench/issues/332) - x86_64-linux Voice Epoch 4 ViSQOL calibration blocker
+- [moq-dev/bench#332](https://github.com/moq-dev/bench/issues/332) - cross-architecture Voice Epoch 4 pilot and ViSQOL calibration
