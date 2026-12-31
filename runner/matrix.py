@@ -113,6 +113,15 @@ ROWS = {
                                 ("chromium", "mediasoup-client", "mediasoup"), "browser", can_cap_max=False),
 }
 
+# Epoch 2 adds a receiver-only arm. Keeping it out of the selected Epoch 1 rows
+# leaves the published matrix and its catalog unchanged until the staged epoch is cut over.
+if registry.SELECTED.number == 2:
+    ROWS["moq-js-ws"] = Row(
+        "websocket-tcp", "playback-relay", ("moq", "chromium"),
+        ("moq", "moq-relay", "chromium"), "browser", can_decoupled=False,
+        supported_scenarios=("clean", "av-bloat", "cellular-step"), peer_transport="webtransport", canvas=True,
+    )
+
 @dataclass(frozen=True)
 class Cell:
     """A mode names the client on the impaired leg, even for Clean."""
