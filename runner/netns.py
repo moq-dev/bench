@@ -2,12 +2,14 @@
 
 import ctypes
 import json
+import math
 import platform
 import re
 import select
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -21,6 +23,13 @@ UNSHARE = ("unshare", "-Urmn", "--pid", "--fork", "--kill-child")
 IMPAIRED_IP = "10.231.0.1"
 PEER_IP = "10.231.0.2"
 REBOUND_IP = "10.231.0.3"
+# The listener is deliberately outside Linux's normal ephemeral range.  Keeping
+# it on the existing veth addresses lets the runner prove that the competing
+# flow used the same bottleneck as media without changing ICE candidate sets.
+CROSS_TRAFFIC_PORT = 19231
+CROSS_TRAFFIC_SOURCE_PORT = CROSS_TRAFFIC_PORT + 1
+MAX_CROSS_TRAFFIC_FLOWS = 64
+DEFAULT_MIN_PEAK_BACKLOG_RATIO = 0.8
 ETHERNET = 14
 FRAME = 1500 + ETHERNET
 # Nominal datagram for the one limit netem counts in packets.
@@ -103,26 +112,111 @@ class Link:
         item, = json.loads(line)
         return item
 
-    def count_egress(self):
-        """Count wire bytes before any queue can drop them."""
-        self.batch(("qdisc", "add", "dev", self.interface, "clsact"),
-                   ("filter", "add", "dev", self.interface, "egress", "matchall", "action", "pass"))
+    def count_egress(self, *, cross_traffic=False):
+        """Count wire bytes before any queue can drop them.
+
+        The regular matchall counter remains the media counter used by old
+        profiles.  Cross-traffic profiles install terminating TCP port filters
+        before it, so bytes on port ``CROSS_TRAFFIC_PORT`` cannot be mistaken
+        for encoded media.  The same filters are installed on ingress to count
+        bytes after the impaired queue delivered them.
+        """
+        commands = [("qdisc", "add", "dev", self.interface, "clsact")]
+        if cross_traffic:
+            commands.extend((
+                ("filter", "add", "dev", self.interface, "egress", "pref", "10", "protocol", "ip",
+                 "flower", "ip_proto", "tcp", "dst_port", str(CROSS_TRAFFIC_PORT), "action", "pass"),
+                ("filter", "add", "dev", self.interface, "egress", "pref", "11", "protocol", "ip",
+                 "flower", "ip_proto", "tcp", "src_port", str(CROSS_TRAFFIC_PORT), "action", "pass"),
+                ("filter", "add", "dev", self.interface, "egress", "pref", "20", "matchall", "action", "pass"),
+                ("filter", "add", "dev", self.interface, "ingress", "pref", "10", "protocol", "ip",
+                 "flower", "ip_proto", "tcp", "dst_port", str(CROSS_TRAFFIC_PORT), "action", "pass"),
+                ("filter", "add", "dev", self.interface, "ingress", "pref", "11", "protocol", "ip",
+                 "flower", "ip_proto", "tcp", "src_port", str(CROSS_TRAFFIC_PORT), "action", "pass"),
+                ("filter", "add", "dev", self.interface, "ingress", "pref", "20", "matchall", "action", "pass"),
+            ))
+        else:
+            commands.append(("filter", "add", "dev", self.interface, "egress", "matchall", "action", "pass"))
+        self.batch(*commands)
 
     @property
     def egress(self):
         return ("filter", "show", "dev", self.interface, "egress")
 
-    def counters(self):
+    @property
+    def ingress(self):
+        return ("filter", "show", "dev", self.interface, "ingress")
+
+    def counters(self, *, filters=False):
         """Read the raw interface and queue counters, outermost queue first."""
         link = self.ip(f"link show dev {self.interface}")
-        queues, = self.batch()
-        return dict(link=link, qdiscs=queues)
+        commands = [("qdisc", "show", "dev", self.interface)]
+        if filters:
+            commands.extend((self.egress, self.ingress))
+        readings = self.batch(*commands)
+        result = dict(link=link, qdiscs=readings[0])
+        if filters:
+            result.update(egress_filters=readings[1], ingress_filters=readings[2])
+        return result
 
 
 def offered(filters):
-    """Read the single egress action's pre-drop counters."""
-    action, = [action for item in filters for action in item.get("options", {}).get("actions", [])]
-    return {key: action["stats"][key] for key in ("bytes", "packets")}
+    """Read the media action's pre-drop counters.
+
+    ``count_egress()`` without cross traffic has one action.  With the
+    port-filtered layout, preference 20 is the terminating media action.
+    """
+    counters = filter_counters(filters)
+    if 20 in counters:
+        return counters[20]
+    if len(counters) != 1:
+        raise ValueError("media counter is ambiguous")
+    return next(iter(counters.values()))
+
+
+def filter_counters(filters):
+    """Return tc action counters keyed by filter preference."""
+    result = {}
+    for item in filters:
+        actions = item.get("options", {}).get("actions", [])
+        if not actions:
+            continue
+        # iproute2 omits preference 0 for the legacy single matchall filter.
+        # Keep accepting that representation so old receipts remain readable.
+        pref = item.get("pref", 0)
+        if type(pref) is str and pref.isdecimal():
+            pref = int(pref)
+        if type(pref) is not int:
+            raise ValueError(f"tc counter has no preference: {item}")
+        if len(actions) != 1 or not isinstance(actions[0].get("stats"), dict):
+            raise ValueError(f"tc counter has unsupported actions: {item}")
+        stats = actions[0]["stats"]
+        result[pref] = {key: stats[key] for key in ("bytes", "packets")}
+    return result
+
+
+def media_counter(filters):
+    """Return the non-TCP-port-filtered counter from a clsact report."""
+    counters = filter_counters(filters)
+    if 20 in counters:
+        return counters[20]
+    return offered(filters)
+
+
+def cross_traffic_counter(filters):
+    """Return the two port-filtered TCP counters summed without double counting."""
+    counters = filter_counters(filters)
+    values = [counters[pref] for pref in (10, 11) if pref in counters]
+    if not values:
+        return {"bytes": 0, "packets": 0}
+    return {key: sum(value[key] for value in values) for key in ("bytes", "packets")}
+
+
+def reject_cross_traffic_port(address: str, field: str = "endpoint") -> None:
+    """Reject an adapter endpoint that attempts to use the runner's port."""
+    host, _, raw_port = str(address).rpartition(":")
+    if raw_port.isdecimal() and int(raw_port) == CROSS_TRAFFIC_PORT:
+        raise ValueError(f"{field} uses reserved TCP port {CROSS_TRAFFIC_PORT}: {address}")
 
 
 def netem_qdisc(queues):
@@ -151,6 +245,21 @@ def check_support():
     kernel = re.match(r"(\d+)\.(\d+)", platform.release())
     if not iproute or not kernel or (int(iproute[1]), int(iproute[2])) < (6, 7) or (int(kernel[1]), int(kernel[2])) < (6, 13):
         raise RuntimeError("impairment requires Linux kernel >= 6.13 and iproute2 >= 6.7")
+    low, high = (int(value) for value in Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split())
+    if low <= CROSS_TRAFFIC_PORT <= high or low <= CROSS_TRAFFIC_SOURCE_PORT <= high:
+        raise RuntimeError(f"cross-traffic ports overlap ip_local_port_range {low}-{high}")
+    congestion = Path("/proc/sys/net/ipv4/tcp_available_congestion_control").read_text().split()
+    if "cubic" not in congestion:
+        raise RuntimeError("Linux TCP Cubic is unavailable")
+    # ``flower`` is the only port matcher whose JSON stats expose a stable
+    # preference and byte count on supported kernels.  Probe help rather than
+    # installing a filter here, because this function runs before veth setup.
+    try:
+        help_text = subprocess.check_output(["tc", "filter", "add", "flower", "help"], text=True, stderr=subprocess.STDOUT)
+    except subprocess.CalledProcessError as error:
+        help_text = error.output or ""
+    if "flower" not in help_text or "dst_port" not in help_text:
+        raise RuntimeError("tc flower filters are unavailable")
 
 
 def setup(namespace, near, far):
@@ -243,6 +352,387 @@ def backlog(rate, bits_per_second):
     return bits_per_second * duration(rate["queue"]) / 8
 
 
+def cross_traffic_spec(config: dict) -> dict | None:
+    """Validate and normalize a runner-owned TCP Cubic profile section."""
+    value = config.get("cross_traffic")
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("cross_traffic must be an object")
+    unknown = set(value) - {"protocol", "cc", "start", "stop", "flows", "pre_fill",
+                             "min_peak_backlog_ratio", "min_start_backlog_ratio"}
+    if unknown:
+        raise ValueError(f"unsupported cross_traffic fields: {sorted(unknown)}")
+    if value.get("protocol", "tcp") != "tcp":
+        raise ValueError("cross_traffic.protocol must be tcp")
+    if value.get("cc", "cubic") != "cubic":
+        raise ValueError("cross_traffic.cc must be cubic")
+    for key in ("start", "stop"):
+        if key not in value:
+            raise ValueError(f"cross_traffic.{key} is required")
+        duration(value[key])
+    start, stop = duration(value["start"]), duration(value["stop"])
+    if start < 0 or stop <= start:
+        raise ValueError("cross_traffic.stop must be after a non-negative start")
+    flows = value.get("flows", 1)
+    if type(flows) is not int or not 1 <= flows <= MAX_CROSS_TRAFFIC_FLOWS:
+        raise ValueError(f"cross_traffic.flows must be an integer from 1 to {MAX_CROSS_TRAFFIC_FLOWS}")
+    pre_fill = value.get("pre_fill", False)
+    if type(pre_fill) is not bool and not isinstance(pre_fill, str):
+        raise ValueError("cross_traffic.pre_fill must be a boolean or duration")
+    if isinstance(pre_fill, str) and duration(pre_fill) < 0:
+        raise ValueError("cross_traffic.pre_fill must be non-negative")
+    ratios = {}
+    for key, default in (("min_peak_backlog_ratio", DEFAULT_MIN_PEAK_BACKLOG_RATIO),
+                         ("min_start_backlog_ratio", None)):
+        ratio = value.get(key, default)
+        if ratio is not None and (type(ratio) not in (int, float) or not math.isfinite(ratio) or not 0 <= ratio <= 1):
+            raise ValueError(f"cross_traffic.{key} must be between zero and one")
+        ratios[key] = ratio
+    return {
+        "protocol": "tcp", "cc": "cubic", "start": start, "stop": stop,
+        "flows": flows, "pre_fill": pre_fill,
+        "min_peak_backlog_ratio": ratios["min_peak_backlog_ratio"],
+        "min_start_backlog_ratio": ratios["min_start_backlog_ratio"],
+    }
+
+
+def bottleneck_qdisc(queues):
+    """Select the byte-bounded bottleneck, falling back to the netem queue."""
+    candidates = [item for item in queues if item.get("kind") == "tbf"]
+    if candidates:
+        return candidates[-1]
+    return netem_qdisc(queues)
+
+
+def cross_traffic_counters(readings: dict, direction: str) -> dict:
+    """Project an egress/ingress reading into media and TCP byte counters.
+
+    ``readings`` is intentionally the raw shape returned by ``Link.batch`` so
+    callers can retain kernel evidence and recheck it during publication.
+    """
+    outgoing = readings[direction]
+    opposite = "down" if direction == "up" else "up"
+    incoming = readings.get(opposite, {})
+    egress = outgoing.get("egress_filters", outgoing.get("filters", []))
+    ingress = incoming.get("ingress_filters", [])
+    return {
+        "media_offered": media_counter(egress),
+        "cross_traffic_offered": cross_traffic_counter(egress),
+        "media_delivered": media_counter(ingress) if ingress else {"bytes": 0, "packets": 0},
+        "cross_traffic_delivered": cross_traffic_counter(ingress) if ingress else {"bytes": 0, "packets": 0},
+    }
+
+
+def cross_traffic_queue_bytes(config: dict, bits_per_second: int | None = None) -> int:
+    """Return the configured FIFO depth in wire bytes."""
+    if "rate" not in config:
+        raise ValueError("cross_traffic requires a byte-bounded rate queue")
+    rate = config["rate"]
+    bits_per_second = bits_per_second or rate["bits_per_second"]
+    return round(backlog(rate, bits_per_second))
+
+
+def cross_traffic_schedule(config: dict, anchor_ms: float, *, pre_fill_ms: float = 1000) -> tuple[float, float]:
+    """Resolve a profile window against the runner's monotonic anchor.
+
+    ``pre_fill = true`` uses a one-second lead-in.  A duration gives callers a
+    deterministic lead-in calibrated for the queue, while ``false`` leaves the
+    declared start edge unchanged.
+    """
+    spec = cross_traffic_spec(config)
+    if spec is None:
+        raise ValueError("cross traffic is not configured")
+    lead = 0
+    if spec["pre_fill"] is True:
+        lead = pre_fill_ms
+    elif isinstance(spec["pre_fill"], str):
+        lead = duration(spec["pre_fill"]) * 1000
+    start = anchor_ms + spec["start"] * 1000 - lead
+    stop = anchor_ms + spec["stop"] * 1000
+    if start < 0:
+        raise ValueError("cross-traffic pre-fill starts before the monotonic clock")
+    return start, stop
+
+
+def verify_cross_traffic_evidence(evidence: dict, config: dict, direction: str | None = None) -> None:
+    """Fail closed on the receipt emitted for one competing TCP flow."""
+    spec = cross_traffic_spec(config)
+    if spec is None:
+        raise ValueError("cross traffic is not configured")
+    if direction is not None and evidence.get("direction") != direction:
+        raise ValueError("cross-traffic evidence direction mismatch")
+    for key, expected in (("protocol", "tcp"), ("cc", "cubic"),
+                          ("port", CROSS_TRAFFIC_PORT), ("flows", spec["flows"])):
+        if expected is not None and evidence.get(key) != expected:
+            raise ValueError(f"cross-traffic evidence {key} mismatch")
+    check_schedule("cross-traffic start", evidence.get("scheduled_start_ms"), evidence.get("actual_start_ms"), STEP_LATE_MS)
+    check_schedule("cross-traffic stop", evidence.get("scheduled_stop_ms"), evidence.get("actual_stop_ms"), STEP_LATE_MS)
+    queue = cross_traffic_queue_bytes(config)
+    if evidence.get("queue_bytes") != queue:
+        raise ValueError("cross-traffic queue_bytes mismatch")
+    if type(evidence.get("offered_bytes")) is not int or evidence["offered_bytes"] <= 0:
+        raise ValueError("cross-traffic offered_bytes must be positive")
+    if type(evidence.get("delivered_bytes")) is not int or evidence["delivered_bytes"] <= 0:
+        raise ValueError("cross-traffic delivered_bytes must be positive")
+    if evidence.get("peak_backlog_bytes", -1) < spec["min_peak_backlog_ratio"] * queue:
+        raise ValueError("cross-traffic peak backlog floor failed")
+    ratio = spec["min_start_backlog_ratio"]
+    if ratio is not None and evidence.get("start_backlog_bytes", -1) < ratio * queue:
+        raise ValueError("cross-traffic start backlog floor failed")
+
+
+_CROSS_TRAFFIC_SENDER = r'''
+import json, select, socket, struct, sys, time
+source, target, ports, flows, start_ms = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), float(sys.argv[5])
+initial_stop_ms = None if sys.argv[6] == "" else float(sys.argv[6])
+stop_ms = initial_stop_ms
+def read_stop():
+    global stop_ms
+    if select.select([sys.stdin], [], [], 0)[0]:
+        line = sys.stdin.readline()
+        if line.startswith("stop "):
+            stop_ms = float(line.split()[1])
+while stop_ms is None or time.monotonic_ns() / 1e6 < stop_ms:
+    read_stop()
+    now = time.monotonic_ns() / 1e6
+    if now >= start_ms:
+        break
+    select.select([sys.stdin], [], [], min(.05, max(0, (start_ms - now) / 1000)))
+read_stop()
+if stop_ms is not None and time.monotonic_ns() / 1e6 >= stop_ms:
+    raise RuntimeError('cross-traffic sender missed its start edge')
+sockets, offered = [], 0
+try:
+    for index in range(flows):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(1)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_CONGESTION, b'cubic')
+        sock.bind((source, ports + index))
+        sock.connect((target, 19231))
+        sock.setblocking(False)
+        sockets.append(sock)
+    actual_start = time.monotonic_ns() / 1e6
+    payload = bytes(65536)
+    while stop_ms is None or time.monotonic_ns() / 1e6 < stop_ms:
+        read_stop()
+        for sock in sockets:
+            try:
+                count = sock.send(payload)
+                offered += count
+            except (BlockingIOError, InterruptedError):
+                select.select([sys.stdin], [sock], [], .01)
+except Exception as error:
+    print(json.dumps({'error': repr(error)}), flush=True)
+    raise
+finally:
+    for sock in sockets:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+        sock.close()
+print(json.dumps({'actual_start_ms': actual_start, 'actual_stop_ms': time.monotonic_ns() / 1e6,
+                  'offered_bytes': offered}), flush=True)
+'''
+
+_CROSS_TRAFFIC_SINK = r'''
+import json, select, selectors, socket, sys, time
+bind_ip, source_ip, ports, flows = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+stop_ms = None if sys.argv[5] == "" else float(sys.argv[5])
+server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind((bind_ip, 19231))
+server.listen(64)
+server.setblocking(False)
+print(json.dumps({'ready': True}), flush=True)
+selector = selectors.DefaultSelector()
+selector.register(server, selectors.EVENT_READ)
+sockets = set()
+try:
+    while stop_ms is None or time.monotonic_ns() / 1e6 < stop_ms:
+        if select.select([sys.stdin], [], [], 0)[0]:
+            line = sys.stdin.readline()
+            if line.startswith("stop "):
+                stop_ms = float(line.split()[1])
+                continue
+        for key, _ in selector.select(.05):
+            if key.fileobj is server:
+                sock, address = server.accept()
+                if address[0] != source_ip or address[1] not in range(ports, ports + flows):
+                    sock.close()
+                    raise RuntimeError(f'unexpected cross-traffic peer {address!r}')
+                sock.setblocking(False)
+                sockets.add(sock)
+                selector.register(sock, selectors.EVENT_READ)
+            else:
+                try:
+                    if not key.fileobj.recv(65536):
+                        selector.unregister(key.fileobj); sockets.discard(key.fileobj); key.fileobj.close()
+                except BlockingIOError:
+                    pass
+                except ConnectionResetError:
+                    selector.unregister(key.fileobj); sockets.discard(key.fileobj); key.fileobj.close()
+finally:
+    for sock in sockets: sock.close()
+    server.close()
+'''
+
+
+class CrossTraffic:
+    """Runner-owned TCP Cubic bulk flow sharing a profile's FIFO bottleneck."""
+
+    def __init__(self, namespace: str, direction: str, config: dict, links: dict[str, "Link"]):
+        if direction not in ("up", "down"):
+            raise ValueError(f"unsupported cross-traffic direction: {direction}")
+        self.namespace = namespace
+        self.direction = direction
+        self.config = cross_traffic_spec(config)
+        if self.config is None:
+            raise ValueError("cross traffic is not configured")
+        self.links = links
+        self.profile = config
+        self.flows = self.config["flows"]
+        self.ports = CROSS_TRAFFIC_SOURCE_PORT
+        self.source = IMPAIRED_IP if direction == "up" else PEER_IP
+        self.target = PEER_IP if direction == "up" else IMPAIRED_IP
+        self.sender = self.sink = None
+        self.started_ms = self.stopped_ms = None
+        self.peak_backlog_bytes = 0
+        self.start_backlog_bytes = None
+        self._sender_report = None
+
+    def bind(self, scheduled_stop_ms: float | None = None):
+        """Bind the receiver before an anchor or adapter launch."""
+        if self.sink is not None:
+            return
+        sink_args = [sys.executable, "-c", _CROSS_TRAFFIC_SINK, self.target, self.source, str(self.ports),
+                     str(self.flows), "" if scheduled_stop_ms is None else str(scheduled_stop_ms + STEP_LATE_MS)]
+        sink_namespace = self.namespace if self.direction == "up" else None
+        sink_command = ["ip", "netns", "exec", sink_namespace, *ROLE, *sink_args] if sink_namespace else [*ROLE, *sink_args]
+        self.sink = subprocess.Popen(sink_command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True)
+        if self.sink.stdout is None or not select.select([self.sink.stdout], [], [], STEP_LATE_MS / 1000)[0]:
+            self.sink.kill()
+            self.sink.wait()
+            stderr = self.sink.stderr.read() if self.sink.stderr else ""
+            raise RuntimeError(f"cross-traffic sink failed to bind: {stderr}")
+        if not self.sink.stdout.readline().strip():
+            raise RuntimeError("cross-traffic sink did not announce readiness")
+        self.scheduled_stop_ms = scheduled_stop_ms
+
+    def start_sender(self, scheduled_start_ms: float, scheduled_stop_ms: float | None = None):
+        if self.sender is not None:
+            raise RuntimeError("cross traffic already started")
+        if self.sink is None:
+            self.bind(scheduled_stop_ms)
+        sender_args = [sys.executable, "-c", _CROSS_TRAFFIC_SENDER, self.source, self.target,
+                       str(self.ports), str(self.flows), str(scheduled_start_ms),
+                       "" if scheduled_stop_ms is None else str(scheduled_stop_ms)]
+        sender_namespace = self.namespace if self.direction == "down" else None
+        sender_command = ["ip", "netns", "exec", sender_namespace, *ROLE, *sender_args] if sender_namespace else [*ROLE, *sender_args]
+        self.sender = subprocess.Popen(sender_command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, text=True)
+        self.scheduled_start_ms, self.scheduled_stop_ms = scheduled_start_ms, scheduled_stop_ms
+
+    def start(self, scheduled_start_ms: float, scheduled_stop_ms: float):
+        if self.sender is not None:
+            raise RuntimeError("cross traffic already started")
+        self.bind(scheduled_stop_ms)
+        self.start_sender(scheduled_start_ms, scheduled_stop_ms)
+
+    def prefill(self, scheduled_stop_ms: float | None = None):
+        """Start a deterministic fill before an anchor is observed."""
+        self.bind(scheduled_stop_ms)
+        self.start_sender(now(), scheduled_stop_ms)
+
+    def mark_anchor(self, reading: dict, anchor_ms: float):
+        """Record the queue depth at the measured anchor for a pre-fill run."""
+        queue = bottleneck_qdisc(reading[self.direction]["qdiscs"])
+        value = queue.get("backlog", 0)
+        if type(value) is not int or value < 0:
+            raise ValueError("invalid cross-traffic anchor backlog")
+        self.start_backlog_bytes = value
+        self.anchor_ms = anchor_ms
+        if self.scheduled_stop_ms is None:
+            self.schedule_stop(anchor_ms + self.config["stop"] * 1000)
+
+    def schedule_stop(self, scheduled_stop_ms: float):
+        """Send an anchor-relative stop edge to a pre-filled flow."""
+        if self.sender is None or self.sink is None:
+            raise RuntimeError("cross traffic is not running")
+        if self.scheduled_stop_ms is not None and scheduled_stop_ms != self.scheduled_stop_ms:
+            raise RuntimeError("cross-traffic stop edge is already scheduled")
+        self.scheduled_stop_ms = scheduled_stop_ms
+        for process in (self.sender, self.sink):
+            if process.stdin is None:
+                raise RuntimeError("cross-traffic control pipe is unavailable")
+            process.stdin.write(f"stop {scheduled_stop_ms + (STEP_LATE_MS if process is self.sink else 0)}\n")
+            process.stdin.flush()
+
+    def sample(self, reading: dict, *, at_ms: float | None = None):
+        """Record queue fill from a raw link reading while the flow is active."""
+        if self.sender is None:
+            return
+        if self.sink is not None and self.sink.poll() not in (None, 0):
+            stderr = self.sink.stderr.read() if self.sink.stderr else ""
+            raise RuntimeError(f"cross-traffic sink rejected a peer: {stderr}")
+        at_ms = now() if at_ms is None else at_ms
+        queue = bottleneck_qdisc(reading[self.direction]["qdiscs"])
+        backlog_bytes = queue.get("backlog", 0)
+        if type(backlog_bytes) is not int or backlog_bytes < 0:
+            raise ValueError("invalid cross-traffic queue backlog")
+        if self.started_ms is None and at_ms >= self.scheduled_start_ms:
+            self.started_ms = at_ms
+        if self.started_ms is not None:
+            self.peak_backlog_bytes = max(self.peak_backlog_bytes, backlog_bytes)
+
+    def stop(self):
+        if self.sender is None:
+            return
+        if self.scheduled_stop_ms is None:
+            self.schedule_stop(now())
+        try:
+            stdout, stderr = self.sender.communicate(timeout=max(1, STEP_LATE_MS / 1000))
+        except subprocess.TimeoutExpired:
+            self.sender.kill()
+            stdout, stderr = self.sender.communicate()
+            raise TimeoutError("cross-traffic sender missed its stop edge")
+        if self.sender.returncode != 0:
+            raise subprocess.CalledProcessError(self.sender.returncode, self.sender.args, stdout, stderr)
+        lines = [line for line in stdout.splitlines() if line]
+        if not lines:
+            raise ValueError("cross-traffic sender emitted no evidence")
+        self._sender_report = json.loads(lines[-1])
+        if "error" in self._sender_report:
+            raise ValueError(f"cross-traffic sender failed: {self._sender_report['error']}")
+        self.stopped_ms = self._sender_report["actual_stop_ms"]
+        if self.sink is not None:
+            # The sink receives its own stop edge and exits without blocking the
+            # supervisor's wire sampler while the bottleneck drains.
+            sink_status = self.sink.poll()
+            if sink_status not in (None, 0):
+                stderr = self.sink.stderr.read() if self.sink.stderr else ""
+                raise RuntimeError(f"cross-traffic sink failed: {stderr}")
+            if sink_status is not None:
+                self.sink.wait()
+        self.sender = None
+
+    def evidence(self, offered_bytes: int | None = None, delivered_bytes: int | None = None):
+        if self._sender_report is None:
+            raise ValueError("cross-traffic is not stopped")
+        evidence = {
+            "direction": self.direction, "protocol": "tcp", "cc": "cubic", "port": CROSS_TRAFFIC_PORT,
+            "flows": self.flows, "queue_bytes": cross_traffic_queue_bytes(self.profile),
+            "scheduled_start_ms": self.scheduled_start_ms, "actual_start_ms": self._sender_report["actual_start_ms"],
+            "scheduled_stop_ms": self.scheduled_stop_ms, "actual_stop_ms": self._sender_report["actual_stop_ms"],
+            "offered_bytes": self._sender_report["offered_bytes"] if offered_bytes is None else offered_bytes,
+            "delivered_bytes": 0 if delivered_bytes is None else delivered_bytes,
+            "peak_backlog_bytes": self.peak_backlog_bytes,
+        }
+        if self.start_backlog_bytes is not None:
+            evidence["start_backlog_bytes"] = self.start_backlog_bytes
+        verify_cross_traffic_evidence(evidence, self.profile, self.direction)
+        return evidence
+
+
 def bottleneck(config, bits_per_second, seed):
     """Bound the queue by bytes, or as packets when grants must follow the rate."""
     rate = config["rate"]
@@ -260,6 +750,8 @@ def bottleneck(config, bits_per_second, seed):
 
 def packet_queue(config, bits_per_second=None, seed=None):
     """Put a whole Voice profile in one netem, which bounds its queue by packets."""
+    if "cross_traffic" in config:
+        raise ValueError("cross_traffic profiles require impair()'s byte-bounded tbf queue")
     options = ["netem", *delay(config)]
     if "rate" in config:
         rate = config["rate"]
@@ -288,7 +780,13 @@ def split(link):
 
 def impair(link, config, seed):
     """Install one direction's profile, refusing any field it cannot apply."""
-    unknown = config.keys() - {"delay", "jitter", "jitter_model", "loss", "rate", "batch", "steps"}
+    unknown = config.keys() - {"delay", "jitter", "jitter_model", "loss", "rate", "batch", "steps", "cross_traffic"}
+    if "cross_traffic" in config:
+        cross_traffic_spec(config)
+        if "rate" not in config:
+            raise ValueError("cross_traffic requires rate")
+        if "batch" in config:
+            raise ValueError("cross_traffic cannot use packet-limited batch queues")
     if "rate" in config:
         unknown |= config["rate"].keys() ^ {"bits_per_second", "burst", "queue"}
     elif "batch" in config or config.get("steps"):
@@ -681,7 +1179,8 @@ class FlowObserver:
     the expected veth: off-interface traffic must be visible too. No payload is saved.
     """
 
-    def __init__(self, link, namespace, transport, *, browser=False, report=False, proxy=False):
+    def __init__(self, link, namespace, transport, *, browser=False, report=False, proxy=False,
+                 cross_traffic=False, cross_traffic_flows=None):
         self.link, self.namespace = link, namespace
         self.protocol = protocol(transport)
         self.controls = set()
@@ -697,6 +1196,10 @@ class FlowObserver:
             self.controls.add(("tcp", 7880))
         self.signaling = None
         self.rotating = False
+        self.cross_traffic = cross_traffic
+        if cross_traffic and (type(cross_traffic_flows) is not int or not 1 <= cross_traffic_flows <= MAX_CROSS_TRAFFIC_FLOWS):
+            raise ValueError("cross_traffic_flows is required and must match the configured runner flows")
+        self.cross_traffic_flows = cross_traffic_flows or 0
         self.flows = {}
         self.error = None
 
@@ -719,6 +1222,12 @@ class FlowObserver:
         if not up:
             src, sport, dst, dport = dst, dport, src, sport
         local, remote = f"{src}:{sport}", f"{dst}:{dport}"
+        if self.cross_traffic and proto == "tcp" and (
+                (dport == CROSS_TRAFFIC_PORT and CROSS_TRAFFIC_SOURCE_PORT <= sport < CROSS_TRAFFIC_SOURCE_PORT + self.cross_traffic_flows)
+                or (sport == CROSS_TRAFFIC_PORT and CROSS_TRAFFIC_SOURCE_PORT <= dport < CROSS_TRAFFIC_SOURCE_PORT + self.cross_traffic_flows)):
+            return
+        if proto == "tcp" and (sport == CROSS_TRAFFIC_PORT or dport == CROSS_TRAFFIC_PORT):
+            raise ValueError(f"unowned cross-traffic port {local} -> {remote}")
         if dst != PEER_IP or not (src == IMPAIRED_IP or self.rotating and src == REBOUND_IP):
             raise ValueError(f"unexpected {proto} veth route {local} to {remote}")
         if proto == "tcp" and remote == self.signaling:
@@ -786,6 +1295,8 @@ def media_flows(flows, transport, interface, *, rebind=False, restart=False):
             ip, _, port = str(flow.get(key)).partition(":")
             if ip not in ips or not re.fullmatch("[1-9][0-9]{0,4}", port) or int(port) > 65535:
                 raise ValueError(f"invalid veth {key} endpoint: {flow}")
+        reject_cross_traffic_port(flow["local"], "media local endpoint")
+        reject_cross_traffic_port(flow["remote"], "media remote endpoint")
         pair = flow["local"], flow["remote"]
         if pair in unique or any(type(flow.get(way)) is not int or flow[way] < 0 for way in ("up", "down")):
             raise ValueError(f"invalid kernel flow: {flow}")

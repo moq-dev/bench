@@ -31,9 +31,9 @@ Implementation steps:
       `cross_traffic = { protocol = "tcp", cc = "cubic", start = "10s", stop = "25s", flows = <calibrated>, min_peak_backlog_ratio = 0.8 }`
       on the media direction. Calibrate `flows` (and confirm whether `10s..25s`
       needs `flows > 1` or a longer active window before Epoch 2 locks)
-      directly against live Linux Cubic + HyStart measurements from
-      [Add shared runner-owned competing-TCP cross-traffic to runner/netns.py](/quest/m4/netns-competing-tcp-cross-traffic.md)
-      so the 1 s FIFO queue reliably reaches `>= 80%` fill well before `stop`
+      directly against live Linux Cubic + HyStart measurements from the shared
+      `runner/netns.py` cross-traffic helpers so the 1 s FIFO queue reliably
+      reaches `>= 80%` fill well before `stop`
       rather than spending most of the window in Cubic's post-HyStart ramp.
     - Let `Cell.profile_data()` mirror `cross_traffic` alongside `rate` when
       swapping `sender` vs. `receiver` modes, so `sender` tests uplink media
@@ -46,7 +46,7 @@ Implementation steps:
     playback-arm quests.
 - **Wire cross-traffic supervision, verification, and recovery grading**:
   - In `runner/transport.py`, schedule `cross_traffic` on `PhaseSupervisor` via
-    [Add shared runner-owned competing-TCP cross-traffic to runner/netns.py](/quest/m4/netns-competing-tcp-cross-traffic.md),
+    the shared `runner/netns.py` cross-traffic helpers,
     compute `encoded_bytes` anti-bypass `>= 50%` floors and `scored()` media
     rates (`link.bitrate_bps`, `link.offered_bitrate_bps`) strictly from
     media-only `clsact` counters (`AGENTS.md` Rule 2), keep combined FIFO
@@ -75,10 +75,6 @@ Implementation steps:
     positive cross-traffic delivery, `peak_backlog_bytes >= 0.8 * queue_bytes`,
     clean media-only anti-bypass checks, and valid recovery metrics.
   - Run `just check` and `just ci`.
-
-## Required
-
-- [Add shared runner-owned competing-TCP cross-traffic to runner/netns.py](/quest/m4/netns-competing-tcp-cross-traffic.md) - provides the TCP Cubic generator and media-only `clsact` counters
 
 ## Hosts
 
