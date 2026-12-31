@@ -123,7 +123,7 @@ if registry.SELECTED.number == 2:
     ROWS["moq-js-ws"] = Row(
         "websocket-tcp", "playback-relay", ("moq", "chromium"),
         ("moq", "moq-relay", "chromium"), "browser", can_decoupled=False,
-        supported_scenarios=("clean", "av-bloat", "cellular-step"), peer_transport="webtransport", canvas=True,
+        supported_scenarios=("clean", "av-bloat", "cellular-step", "tcp-bloat"), peer_transport="webtransport", canvas=True,
     )
 
 @dataclass(frozen=True)
