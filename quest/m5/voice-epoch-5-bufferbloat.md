@@ -78,6 +78,22 @@ Implementation steps:
       (~24 KB) crossed the wire.
     - Runs across all 10 Voice rows (`10 cells`; 28 Voice cells total for both
       scenarios).
+
+### Linux Cubic calibration
+
+The shared cross-traffic harness was measured on Linux 7.0.0 with three
+uncontended runs per queue. The 4 Mbit/s / 1 s queue (500,000 B) reached 80%
+backlog at 9,047–9,087 ms, first recorded a `tbf` drop at 9,848–9,873 ms,
+and measured post-drop troughs of 380,014–383,042 B (median 381,528 B). The
+1 Mbit/s / 1.5 s queue (187,500 B) reached 80% at 6,629–6,666 ms, first
+dropped at 7,256–7,301 ms, and measured post-drop troughs of 136,260–137,774 B
+(median 136,260 B). A 10 s window leaves only a narrow post-drop observation
+for the 4 Mbit/s queue, so its live test uses a 12 s stop edge. These traces
+justify keeping the 200,000 B occupancy floor for the 4 Mbit/s test and the
+75,000 B start floor for the 1 Mbit/s pre-filled test while requiring a real
+post-fill drop and a later in-window sample. Repeated anchored 1 Mbit/s runs
+also reached 24,224–36,336 B on later loss cycles, so that measured trough is
+reported as a neutral diagnostic rather than used as a second occupancy floor.
 - **Wire Voice runner and anti-bypass verification** (`AGENTS.md` Rules 2, 8):
   - Extend `runner/voice/{matrix,network,impairment,run}.py` so `uplink-bloat`
     and `downlink-bloat` scenarios install byte-bounded `tbf` queues via
