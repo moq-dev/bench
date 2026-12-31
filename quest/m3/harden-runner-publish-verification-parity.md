@@ -54,7 +54,10 @@ Implementation steps:
     `cross_traffic_schedule()`.
   - Cross-check `cross_traffic.offered_bytes` and `delivered_bytes` against
     `cross_traffic_counters(report["snapshots"][-1], cross_direction)`, and
-    verify `peak_backlog_bytes` against `wire_series.jsonl`.
+    record the innermost bottleneck qdisc backlog (`bottleneck_qdisc()`) in
+    `wire_series.jsonl` when cross-traffic is active so `peak_backlog_bytes`
+    can be cross-checked directly against raw `wire_series.jsonl` readings
+    (rather than outermost `qdiscs[0]`, which also holds netem delay bytes).
   - Recompute `report[direction]["bytes"]` (used for the `>= 50%` byte floor)
     and pre-step/post-step traffic flow directly from `report["snapshots"]`
     (matching Voice `verify_impairment()`).
@@ -67,15 +70,14 @@ Implementation steps:
     recovered native Voice calls (types, timestamps within `window`, and
     consistency with `reply-timeline.jsonl`) instead of skipping validation
     after checking `origin_ms`.
-- **Fix `runner/host.py` contention-monitor holes**:
-  - In `Outside.read()` (`runner/host.py:145-151`), preserve accumulated
-    negative `lost_ns` across scans until a delayed-reap zombie's parent
-    actually calls `wait()`, rather than zeroing `lost_ns` on the very next
-    10 ms tick and injecting the exited child's entire lifetime CPU as fresh
-    contention.
+- **Fix `runner/host.py` contention-log verification hole**:
   - In `host.verify_log()` (`runner/host.py:451-485`), reject 1-sample logs and
     accumulate/check CPU saturation across sub-1 s sample intervals so a
     100%-saturated log sampled every 0.5 s cannot pass contention verification.
+    (Leave `Outside.read()`'s one-scan `lost_ns` carry unchanged: unreaped
+    zombies remain readable in `/proc`, whereas keeping `lost_ns` across scans
+    would accumulate permanent negative balances from kernel threads and
+    `SIGCHLD`-ignored children and under-count real contention.)
 - **Timestamp parity between `publish/run.py` and `site/src/lib/data.ts`**:
   - Require trailing `Z` on `contention_reruns[].timestamp_utc` in
     `publish/run.py:71-79` to match `site/src/lib/data.ts:210-212`.
@@ -89,8 +91,8 @@ Implementation steps:
     `host.jsonl`, or `+00:00` `timestamp_utc` fails identically at all three
     boundaries.
   - Add unit tests in `runner/test_batch.py` / `runner/test_runner.py` for
-    delayed-reap zombie accounting in `Outside.read()` and sub-1 s saturated
-    spacing in `Contention.check()`.
+    1-sample and sub-1 s saturated spacing in `host.verify_log()` /
+    `Contention.check()`.
 - Run `just check` and `just ci`.
 
 ## Related

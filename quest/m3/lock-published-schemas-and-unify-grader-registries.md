@@ -36,11 +36,13 @@ Implementation steps:
 - **Lock published schemas & fix `test_epochs.py` staged-epoch handling**:
   - In `test_epochs.py:25-50`, enumerate locked A/V epochs via
     `grader.av.registry.EPOCHS` filtered by `<= av_registry.ACTIVE` (matching
-    Voice) instead of `range(1, av.EPOCH + 1)` so `BENCH_AV_EPOCH=2` and
-    `BENCH_VOICE_EPOCH=4` both pass `test_epochs`.
-  - Validate `(av.EPOCH, av.SCHEMA_VERSION)` against
-    `av_registry.EPOCHS[av_registry.SELECTED.number]` and validate
-    `profiles/av/epochs.toml` alongside `profiles/voice/epochs.toml`.
+    Voice) instead of `range(1, av.EPOCH + 1)`, AND in `test_active_profiles`
+    compare both `(voice.EPOCH, voice.SCHEMA_VERSION)` against
+    `registry.SELECTED` and `(av.EPOCH, av.SCHEMA_VERSION)` against
+    `av_registry.SELECTED` (while separately asserting `ACTIVE in EPOCHS` for
+    both suites) so both `BENCH_AV_EPOCH=2` and `BENCH_VOICE_EPOCH=4` pass
+    `test_epochs` cleanly.
+  - Validate `profiles/av/epochs.toml` alongside `profiles/voice/epochs.toml`.
   - Snapshot canonical SHA-256 digests of every published epoch's resolved
     schema projection (`epochs.toml` record, `metrics(epoch.schema_version)`,
     `columns`, `quick`, including `min`/`max`/`nullable`/`better`/`with`
@@ -67,11 +69,11 @@ Implementation steps:
   - `grader/voice/clock.py:83-85`: validate `isinstance(chunk, dict)` in
     `_receipts()` so malformed elements raise `ValueError` instead of
     `AttributeError`.
-  - `grader/voice/score.py:631-633,645`: emit `aec_segment=phases[i]` instead
-    of `"far-end-only" if far[i] else phases[i]`, which currently shadows
-    `"residual echo"` 100% of the time (`residual <= far`). (Check whether
-    Voice Epoch 4 has already cut over before editing; if Epoch 4 is published,
-    gate the timeline label change to Voice Epoch 5+ per Rule 6.)
+    (The `aec_segment` `"residual echo"` shadowing fix in
+    `grader/voice/score.py:645` changes `voice-timeline.jsonl` output and is
+    therefore gated strictly to Voice Epoch 5+ in
+    `/quest/m5/voice-epoch-5-grader-fixes.md` so published Voice Epochs 1, 3,
+    and 4 remain 100% immutable per Rule 6.)
 - **Unify duplicated registries/clocks and prune dead code in `grader/`**:
   - Refactor `grader/voice/registry.py` to consume `Epoch`, `epochs`,
     `choose_epoch`, and `ordered` from `grader/registry.py` instead of
@@ -100,4 +102,5 @@ Implementation steps:
 ## Related
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - touches `profiles/LOCK.json` and `grader/voice/calibrate.py`
-- [Add missing grader randomized oracles and gate alignment and downlink fixes to staged epochs](/quest/m4/add-grader-oracles-and-staged-alignment-fixes.md) - companion formula-level fixes and randomized oracles
+- [Add missing grader randomized oracles and gate A/V Epoch 2 alignment fix](/quest/m4/add-grader-oracles-and-staged-alignment-fixes.md) - companion A/V Epoch 2+ alignment fix and randomized oracles
+- [Gate Voice Epoch 5 alignment, downlink grid, underruns, and AEC timeline fixes](/quest/m5/voice-epoch-5-grader-fixes.md) - companion Voice Epoch 5+ formula and `aec_segment` fixes

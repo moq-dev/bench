@@ -12,12 +12,13 @@ and close the unit and offline-rebind test gaps that allowed them to ship.
 Decided 2026-12-31 (orchestrator, `/quest-plan` from repo-wide read-only bug
 hunt):
 
-- ✅ Fix all five Voice adapter / `room.py` bugs now in `m3` rather than
-  waiting for `voice-moq-native` retirement or Voice Epoch 5, because each fix
-  is backward-compatible with Voice Epochs 3 and 4 and directly prevents silent
-  crashes, 127 s hangs, and false manifest corruption on live Epoch 4+ calls
-  (rejected: leaving `voice-moq-native` and `voice-webrtc-livekit` broken until
-  rebind migration lands upstream).
+- ✅ Hold these Voice adapter and `room.py` fixes behind
+  `/quest/m3/verify-voice-epoch-4.md` (`## Required`) so they respect the
+  active Voice Epoch 4 cutover freeze and do not invalidate PR `#339`'s
+  completed rehearsal or delay the Jan 2 cutover (`AGENTS.md` Engineering
+  Discipline: unblock launches fast), while still landing ahead of Voice
+  Epoch 5 and upstream migration testing (rejected: blocking Epoch 4 cutover
+  for a fresh rehearsal; deferring until `voice-moq-native` retirement).
 - ✅ Keep `adapters/voice-moq-js/agent.ts` fixes surgical and avoid redesigning
   its WebCodecs/libav loop, which belongs to
   `/quest/m3/simplify-voice-moq-js-agent-headless.md`.
@@ -66,14 +67,19 @@ Implementation steps:
 - **`adapters/voice-webrtc-pion` and `adapters/voice-webrtc-chrome` Epoch 4
   offline-rebind handling**:
   - In `adapters/voice-webrtc-pion/peer.go:118-120` and `main.go:435-465,546-563,674-678`,
-    add a context/timeout to `c.post` HTTP signaling, avoid holding `restartMu`
-    across an unbounded TCP SYN stall during Epoch 4 outage teardown, and treat
-    post-rebind `PeerConnectionStateFailed` / `/restart` signaling failures as
-    a gradable Epoch 4+ outage instead of calling `log.Fatal`.
+    bound the TCP connect timeout on `c.post` HTTP signaling (and make the
+    agent's `/restart` handler tolerate an aborted/disconnected caller request
+    during Epoch 4+ outage teardown instead of calling `p.fail`), avoid holding
+    `restartMu` across an unbounded TCP SYN stall, and treat post-rebind
+    `PeerConnectionStateFailed` / `/restart` signaling failures as a gradable
+    Epoch 4+ outage instead of calling `log.Fatal` while preserving the
+    in-flight restart guard once the agent has accepted the connection.
   - In `adapters/voice-webrtc-chrome/peer.js:169-207` and `session.mjs:47-57`,
-    abort/bound in-flight `exchange('/restart', offer)` when the Epoch 4
-    recovery deadline expires instead of hanging ~127 s on TCP SYN timeout or
-    calling `reportError` on a dead post-rebind link.
+    bound TCP connect on `exchange('/restart', offer)` and make the agent's
+    `/restart` handler tolerate a caller abort/disconnect during Epoch 4+
+    outage teardown (instead of throwing in `request.toArray()` -> `fail(error)`)
+    so a dead post-rebind path never hangs ~127 s on TCP SYN timeout or kills
+    the agent mid-outage.
 - **Unit and live tests**:
   - Add unit tests for `adapters/voice-webrtc-livekit/` (`SignalReconnecting` /
     `Reconnecting` monotonic clock shift and empty `/route` history),
@@ -81,11 +87,16 @@ Implementation steps:
     non-blocking mic drain `BlockingIOError`, VAD trigger),
     `adapters/voice-moq-js/agent.ts` Epoch 4 overlap vs outage state machine,
     and `adapters/voice-webrtc-pion/` Go unit tests (WAV framing and Epoch 4
-    outage handling).
+    outage handling, including caller abort after the agent accepts `/restart`).
   - Add Epoch 4 offline-rebind (`100%` post-rotation loss, matching
     `MoqJsStagedRebindOffline`) live tests for `voice-webrtc-pion` and
-    `voice-webrtc-chrome`.
+    `voice-webrtc-chrome`, plus an abort-after-accept test verifying the agent
+    does not crash when the caller hits the recovery deadline mid-`/restart`.
 - Run `just check` and `just ci`.
+
+## Required
+
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - respects the active Voice Epoch 4 cutover freeze before editing Voice adapters and `room.py`
 
 ## Hosts
 
@@ -93,7 +104,6 @@ Implementation steps:
 
 ## Related
 
-- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - active Epoch 4 cutover PR
 - [Prune Voice Epoch 3 adapter compat branches and staged test chains](/quest/m3/prune-voice-epoch-3-compat.md) - post-cutover cleanup across the same Voice adapters
 - [Simplify adapters/voice-moq-js/agent.ts onto headless Node/Bun @moq audio API](/quest/m3/simplify-voice-moq-js-agent-headless.md) - upstream-blocked follow-up replacement for `agent.ts`
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m4/retire-voice-moq-native-crate.md) - upstream-blocked follow-up retirement for `voice-moq-native`

@@ -67,16 +67,33 @@ Implementation steps:
     `applied_min_ms`/`applied_max_ms` from live `player.sync` state rather than
     echoing the input `fixed` constant.
 - **Close Rule 3/8 integrity-lint and shipping-Chromium blind spots**:
+  - Replace the five existing hardcoded `transport`/codec literals with live
+    runtime-observed values (from negotiated WebRTC stats/SDP/socket/codec
+    objects rather than string constants) so expanding `FIELDS` passes with
+    zero orphan allowlist entries:
+    - `adapters/chromium/webrtc-stats.mjs:117`
+    - `adapters/voice-webrtc-chrome/manifest.py:44`
+    - `adapters/voice-webrtc-livekit/page.mjs:106`
+    - `adapters/voice-webrtc-pion/main.go:182`
+    - `adapters/voice-websocket-tcp/session.go:156`
   - In `adapters/test_integrity_lint.py`:
     - Detect Rust/non-Python `moq-relay` / `moq` log scraping (`--log-level`
       paired with tracing output parsing) and Python variable-indirection reads
       of `*.path.read_text()`, adding an explicit allowlist entry for
       `adapters/voice-moq-native/src/relay.rs` pointing to
       `quest/m4/retire-voice-moq-native-crate.md`.
-    - Detect `globalThis.<WebAPI> = ...` / `window.<WebAPI> = ...` Web API
-      constructor monkey-patching and private `._pc` internal reach-ins (either
-      replacing existing test-only/SDP observers with public APIs or explicitly
-      scoping/allowlisting them with a retirement quest).
+    - Detect `globalThis.<WebAPI> = ...` / `window.<WebAPI> = ...` constructor
+      monkey-patching on media/transport APIs (`VideoEncoder`, `VideoDecoder`,
+      `AudioEncoder`, `AudioDecoder`, `WebTransport`,
+      `MediaStreamTrackProcessor`, `MediaStreamTrackGenerator`) so
+      `adapters/chromium/webrtc-stats.mjs:6`'s LiveKit `RTCPeerConnection`
+      stats-observer subclass stays cleanly permitted without an orphan
+      allowlist entry (or replace `webrtc-stats.mjs:6` with a public LiveKit
+      hook if available before extending the rule to `RTCPeerConnection`).
+      Also detect unallowlisted `._pc` reach-ins (replacing
+      `adapters/webrtc-mediasoup-sfu/peer.js:101-102` via public mediasoup
+      `transport.getStats()`/`produce` SDP info if available, or otherwise
+      documenting/limiting `._pc` strictly to read-only SDP inspection).
     - Expand `FIELDS` beyond the 4 backend keys to cover hardcoded `transport`,
       `video_codec`, `audio_codec`, `negotiated_codec`, `applied_min_ms`,
       `applied_max_ms`, and `audio_decoder`, and catch simple local-variable

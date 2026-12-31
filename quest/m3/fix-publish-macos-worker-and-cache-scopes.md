@@ -44,9 +44,12 @@ Implementation steps:
     from silently feeding `publish/bundle.py` on local `--override-input moq`
     or stale pins.
 - **`publish/bundle.py` `@moq/net` worklets & edge-case proofs**:
-  - In `publish/bundle.py:257`, iterate all `PACKAGES` (including `@moq/net`)
-    instead of hardcoding `("@moq/watch", "@moq/publish")` so discovered
-    `@moq/net` worklets are never silently dropped from `lazy_assets`.
+  - In `publish/bundle.py:257`, collect discovered worklets across all
+    `PACKAGES` (including `@moq/net`) so discovered `@moq/net` worklets are
+    never silently dropped from `lazy_assets`, while keeping the
+    `yielded zero worklet assets` fail-closed assertion (`publish/bundle.py:279-281`)
+    strictly on `("@moq/watch", "@moq/publish")` so non-worklet packages like
+    `hls.js`, `livekit-client`, and current `@moq/net` do not fail the build.
   - Add tests in `publish/test_bundle.py` for `@moq/net` worklet bundling,
     cross-package worklet stem collision disambiguation, named `{ x }` /
     `{ x as y }` worklet imports, and path-traversal rejection in
@@ -59,14 +62,17 @@ Implementation steps:
     epoch-disjointness heuristic with explicit suite-scoped selection so
     overlapping A/V and Voice epoch numbers never collide.
   - In `runner/quick.py:139-158`, validate A/V `report["epoch"]` against
-    `av_registry.SELECTED.number` (matching Voice at line `156`) and fix the
-    off-by-one path depth check (`len(relative) < 7`, not `< 6`).
-- **Atomic R2 publish order, `site/worker/index.ts`, and `publish/unpack.py`
+    `av_registry.SELECTED.number` (matching Voice at line `156`), fix the
+    off-by-one path depth check in BOTH branches (A/V `len(relative) < 7` and
+    Voice `len(relative) < 6`), and test both branches.
+- **Worker `run.json` gating, `Range`/`HEAD` fixes, and `publish/unpack.py`
   tests**:
-  - In `publish/__main__.py:88-92`, upload `files.json` *after* `run.json` (or
-    gate `site/worker/index.ts:39-44` on `run.json`) so an upload interrupted
-    between `files.json` and `run.json` cannot expose `summary.json`/`results.md`
-    pointing to a missing `run.json`.
+  - Keep `publish/__main__.py`'s existing upload order (`run.json` uploaded
+    last so an interrupted upload never looks finished), and update
+    `site/worker/index.ts:39-44` to gate report files (`summary.json`,
+    `results.md`, `charts/*.svg`) on `run.json` existing (in addition to
+    `files.json`) so an interrupted upload between `files.json` and `run.json`
+    cannot expose partial report files pointing to a missing `run.json`.
   - In `site/worker/index.ts:47-51,81-84`, guard `length === 0` on `Range`
     responses (returning `416` with `bytes */0` instead of invalid `206` with
     `Content-Range: bytes 0--1/0` on 0-byte `timeline.jsonl`) and evaluate

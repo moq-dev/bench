@@ -1,26 +1,26 @@
-# [M] Add missing grader randomized oracles and gate alignment and downlink fixes to staged epochs
+# [M] Add missing grader randomized oracles and gate A/V Epoch 2 alignment fix
 
 ## Goal
 
 Close the five highest-value randomized oracle and property-test gaps across
-`grader/test_oracles.py` and `grader/test_voice_oracles.py`, and fix three
-verified grader scoring bugs—`align._spliced()` ignoring clock stalls on voiced
-speech, `score_downlink()` using `active.any()` instead of `_active_steps()`,
-and empty-WAV vs all-zero-WAV uplink `underruns` disagreement—strictly gated to
-staged/new epochs (`AGENTS.md` Rule 6) so published Epoch 1 and Voice Epochs
-1, 3, and 4 remain immutable forever.
+`grader/test_oracles.py` and `grader/test_voice_oracles.py`, and fix
+`align._spliced()` ignoring clock stalls during voiced speech strictly gated to
+staged A/V Epoch 2+ (`AGENTS.md` Rule 6) before A/V Epoch 2 cuts over, keeping
+published A/V Epoch 1 and Voice Epochs 1, 3, and 4 immutable forever.
 
 ## Plan
 
 Decided 2026-12-31 (orchestrator, `/quest-plan` from repo-wide read-only bug
 hunt):
 
-- ✅ Gate the `_spliced()` clock-stall fix to staged A/V Epoch 2+ (and Voice
-  Epoch 5+) and gate the `score_downlink()` `_active_steps()` and empty-WAV
-  uplink `underruns` fixes to Voice Epoch 5+ (never touching immutable A/V Epoch
-  1 or Voice Epochs 1/3/4, since Voice Epoch 4 is already rehearsed in PR
-  `#339` awaiting cutover) (rejected: applying formula changes unconditionally
-  and breaking Rule 6 immutability or invalidating Voice Epoch 4 calibration).
+- ✅ Gate this quest's `_spliced()` clock-stall fix to staged A/V Epoch 2+
+  (required by `/quest/m4/verify-epoch-2-hls-ws-and-bundle.md` so it lands
+  before A/V Epoch 2 cuts over) and split all Voice Epoch 5+ grader formula
+  fixes into `/quest/m5/voice-epoch-5-grader-fixes.md` (ordered after Voice
+  Epoch 5 is staged and before `verify-voice-epoch-5`), keeping immutable A/V
+  Epoch 1 and Voice Epochs 1, 3, and 4 untouched per `AGENTS.md` Rule 6
+  (rejected: gating uncreated Voice Epoch 5 branches in `m4` or leaving Epoch 2
+  cutover ordering unenforced).
 - ✅ Add periodic/voiced synthetic speech generators alongside white noise in
   `grader/test_oracles.py` and `grader/test_voice_oracles.py` so `_spliced()`
   is genuinely exercised by randomized ground-truth oracles (rejected: relying
@@ -28,30 +28,20 @@ hunt):
 
 Implementation steps:
 
-- **Epoch-gated grader correctness fixes** (`AGENTS.md` Rule 6):
-  - **`grader/voice/align.py:231-249,321` (`_spliced()` clock-stall bug)**:
-    pass `clock`, `round_wait`, and an epoch-gated `check_splice_clock` flag
-    (enabled for A/V Epoch 2+ and Voice Epoch 5+, `False` for A/V Epoch 1 and
-    Voice Epochs 1–4) into `_spliced()`. When enabled, refuse to interpolate a
-    missing 10 ms step across a `>= 2 ms` clock stall (verify
-    `audio.unbroken(clock, pos, round_wait=round_wait)` and unbroken span
+- **A/V Epoch 2+ `_spliced()` clock-stall fix** (`AGENTS.md` Rule 6):
+  - In `grader/voice/align.py:231-249,321`, pass `clock`, `round_wait`, and a
+    keyword flag `check_splice_clock: bool = False` into `locate()` /
+    `_spliced()`.
+  - Enable `check_splice_clock=True` for A/V Epoch 2+ in `grader/audio.py` /
+    `grader/grade.py` (leaving `False` for immutable A/V Epoch 1 and Voice
+    Epochs 1–4; Voice Epoch 5+ enables it in
+    `/quest/m5/voice-epoch-5-grader-fixes.md`).
+  - When `check_splice_clock=True`, refuse to interpolate a missing 10 ms step
+    across a `>= 2 ms` clock stall (verify
+    `audio.unbroken(clock, pos, round_wait=round_wait)` and an unbroken span
     between `matches[before]` and `matches[after]`) so genuinely dropped
     packets during voiced speech cannot earn false coverage and pre-stall
     latency credit.
-  - **`grader/voice/score.py:365` (`score_downlink()` grid consistency)**:
-    gated to Voice Epoch 5+ (schema version >= next staged Voice schema), build
-    `received` from `steps[tick]` (`_active_steps(active)`, `>= 50%` active)
-    instead of `active[tick * audio.STEP : (tick + 1) * audio.STEP].any()`,
-    matching `speech_coverage_pct`, `_interruptions()`, and uplink's
-    `end_of_turn_ms` grid so `ttfa_ms` / `added_delay_ms` can never anchor to a
-    sub-threshold pre-onset bleed tick or appear non-null when
-    `speech_coverage_pct == 0.0`.
-  - **`grader/voice/score.py:288` (empty-WAV vs all-zero-WAV uplink
-    `underruns`)**: gated to Voice Epoch 5+, remove the `if len(capture)`
-    short-circuit that returns `underruns = 0` for empty uplink WAVs while
-    all-zero WAVs get `underruns = N` from `_interruptions()` (which already
-    handles `len(capture) == 0`), keeping native and browser stacks scored
-    identically on a 100% uplink outage.
 - **Add the five missing randomized oracle & property test suites**:
   1. **Voice `_interruptions()` randomized oracle**
      (`grader/test_voice_oracles.py`): independent sample-grid ground-truth
@@ -92,5 +82,5 @@ Implementation steps:
 ## Related
 
 - [Lock published schemas, fix grader dispatch and validation bugs, and unify registries](/quest/m3/lock-published-schemas-and-unify-grader-registries.md) - companion formula-neutral grader/registry cleanup and `LOCK.json` hardening
-- [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - activates A/V Epoch 2 (`check_splice_clock=True`)
-- [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md) - activates Voice Epoch 5 staged formula fixes
+- [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - requires this quest before A/V Epoch 2 cutover
+- [Gate Voice Epoch 5 alignment, downlink grid, underruns, and AEC timeline fixes](/quest/m5/voice-epoch-5-grader-fixes.md) - enables `check_splice_clock=True` and Voice formula fixes once Voice Epoch 5 is staged

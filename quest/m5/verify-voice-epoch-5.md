@@ -54,6 +54,7 @@ Implementation steps:
 ## Required
 
 - [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md) - Epoch 5 scenarios, runner plumbing, and site views must land before rehearsal and cutover
+- [Gate Voice Epoch 5 alignment, downlink grid, underruns, and AEC timeline fixes](/quest/m5/voice-epoch-5-grader-fixes.md) - Epoch 5+ grader formula and timeline fixes must land before Epoch 5 rehearsal and cutover
 
 ## Hosts
 

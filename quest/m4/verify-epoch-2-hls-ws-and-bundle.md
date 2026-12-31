@@ -97,6 +97,9 @@ Implementation steps:
 
 - [Add LL-HLS and classic HLS playback arms](/quest/m4/hls-and-ll-hls-arms.md) - LL-HLS and classic HLS arms must land before end-to-end verification
 - [Render A/V latency-budget frontiers on bench.moq.dev](/quest/m4/av-latency-frontier-site.md) - latency-budget sweeps and frontier site views must land before unified Epoch 2 cutover
+- [Fix cross-traffic accounting, sink lifecycle, and FlowObserver TCP scaling](/quest/m4/fix-cross-traffic-accounting-and-flow-observer.md) - `tcp-bloat` accounting, sink teardown, and `hls-tcp` `FlowObserver` fixes must land before Epoch 2 rehearsal
+- [Add missing grader randomized oracles and gate A/V Epoch 2 alignment fix](/quest/m4/add-grader-oracles-and-staged-alignment-fixes.md) - A/V Epoch 2+ `_spliced()` clock-stall gate must land before Epoch 2 becomes immutable
+- [Fix site playback-relay matrix layout, interactive chart scripts, and Epoch 2 site tests](/quest/m4/fix-site-playback-relay-and-chart-scripts.md) - `playback-relay` matrix layout and Epoch 2 site checks must land before Epoch 2 cutover
 
 ## Hosts
 
