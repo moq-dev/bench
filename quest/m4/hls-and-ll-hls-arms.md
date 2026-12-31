@@ -82,7 +82,7 @@ Implementation steps:
     master playlist + `ladder.active_renditions` from the publisher, pinned
     `versions` (`moq`, `moq-relay`, `hls.js`, `chromium`), `encoded_bytes.down`
     from server egress bytes, and runner-observed TCP `hop` verification from
-    `runner/netns.py`.
+    `runner/flows.py`.
 - **Tests & live verification**:
   - Add unit tests covering HLS master-playlist ladder parsing, codec parity
     rejection (e.g. AAC fallback rejection), and TCP hop verification, plus

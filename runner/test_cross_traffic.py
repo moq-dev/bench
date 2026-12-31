@@ -3,7 +3,7 @@
 import select
 import unittest
 
-from . import netns
+from . import netns, cross_traffic
 from .testing import in_netns, on_linux
 
 
@@ -14,14 +14,14 @@ class CrossTrafficSchema(unittest.TestCase):
     def test_defaults_and_schedule(self):
         config = {"rate": self.rate, "cross_traffic": {"start": "10s", "stop": "25s"}}
         self.assertEqual(netns.cross_traffic_spec(config)["flows"], 1)
-        self.assertEqual(netns.cross_traffic_queue_bytes(config), 500_000)
-        self.assertEqual(netns.cross_traffic_schedule(config, 1_000_000), (1_010_000, 1_025_000))
+        self.assertEqual(cross_traffic.cross_traffic_queue_bytes(config), 500_000)
+        self.assertEqual(cross_traffic.cross_traffic_schedule(config, 1_000_000), (1_010_000, 1_025_000))
 
     def test_prefill_is_explicit_and_deterministic(self):
         config = {"rate": self.rate, "cross_traffic": {"start": "0s", "stop": "2s", "pre_fill": "1500ms"}}
-        self.assertEqual(netns.cross_traffic_schedule(config, 2_000_000), (2_000_000 - 1500, 2_002_000))
+        self.assertEqual(cross_traffic.cross_traffic_schedule(config, 2_000_000), (2_000_000 - 1500, 2_002_000))
         with self.assertRaisesRegex(ValueError, "before the monotonic clock"):
-            netns.cross_traffic_schedule({"rate": self.rate, "cross_traffic": {
+            cross_traffic.cross_traffic_schedule({"rate": self.rate, "cross_traffic": {
                 "start": "0s", "stop": "1s", "pre_fill": True}}, 100)
 
     def test_schema_rejects_unbounded_or_non_cubic_flow(self):
@@ -66,7 +66,7 @@ class CrossTrafficCounters(unittest.TestCase):
                     "actual_start_ms": 11, "scheduled_stop_ms": 20, "actual_stop_ms": 21,
                     "offered_bytes": 100, "delivered_bytes": 100, "peak_backlog_bytes": 1}
         with self.assertRaisesRegex(ValueError, "peak backlog"):
-            netns.verify_cross_traffic_evidence(evidence, config)
+            cross_traffic.verify_cross_traffic_evidence(evidence, config)
 
 
 @on_linux
@@ -74,7 +74,7 @@ class LiveCrossTraffic(unittest.TestCase):
     def test_cubic_fills_a_byte_bounded_fifo(self):
         script = r'''
 import select
-from runner import netns
+from runner import netns, cross_traffic
 netns.check_support()
 up, down = netns.Link("veth-a"), netns.Link("veth-b", "peer")
 links = {"up": up, "down": down}
@@ -85,15 +85,15 @@ netns.impair(up, profile, 1)
 netns.impair(down, {}, 1)
 up.count_egress(cross_traffic=True)
 down.count_egress(cross_traffic=True)
-traffic = netns.CrossTraffic("peer", "up", profile, links)
+traffic = cross_traffic.CrossTraffic("peer", "up", profile, links)
 start, stop = netns.now() + 100, netns.now() + 10100
 traffic.start(start, stop)
-queue = netns.cross_traffic_queue_bytes(profile)
+queue = cross_traffic.cross_traffic_queue_bytes(profile)
 ramp_ms, trough = None, queue
 while netns.now() < stop:
     reading = {"up": up.counters(), "down": down.counters()}
     traffic.sample(reading)
-    backlog = netns.bottleneck_qdisc(reading["up"]["qdiscs"])["backlog"]
+    backlog = cross_traffic.bottleneck_qdisc(reading["up"]["qdiscs"])["backlog"]
     if ramp_ms is None and backlog >= .4 * queue:
         ramp_ms = netns.now() - traffic.scheduled_start_ms
     if ramp_ms is not None:
@@ -123,7 +123,7 @@ print(traffic.peak_backlog_bytes, int(ramp_ms or -1), trough, offered, delivered
     def test_downlink_cubic_uses_the_peer_namespace(self):
         script = r'''
 import select
-from runner import netns
+from runner import netns, cross_traffic
 netns.check_support()
 up, down = netns.Link("veth-a"), netns.Link("veth-b", "peer")
 links = {"up": up, "down": down}
@@ -134,15 +134,15 @@ netns.impair(up, {}, 1)
 netns.impair(down, profile, 1)
 up.count_egress(cross_traffic=True)
 down.count_egress(cross_traffic=True)
-traffic = netns.CrossTraffic("peer", "down", profile, links)
+traffic = cross_traffic.CrossTraffic("peer", "down", profile, links)
 traffic.prefill()
 anchor = netns.now() + 5000
-queue = netns.cross_traffic_queue_bytes(profile)
+queue = cross_traffic.cross_traffic_queue_bytes(profile)
 ramp_ms, trough = None, queue
 while netns.now() < anchor:
     reading = {"up": up.counters(), "down": down.counters()}
     traffic.sample(reading)
-    backlog = netns.bottleneck_qdisc(reading["down"]["qdiscs"])["backlog"]
+    backlog = cross_traffic.bottleneck_qdisc(reading["down"]["qdiscs"])["backlog"]
     if ramp_ms is None and backlog >= .4 * queue:
         ramp_ms = netns.now() - traffic.scheduled_start_ms
     select.select([], [], [], .05)
@@ -151,7 +151,7 @@ while netns.now() < traffic.scheduled_stop_ms:
     reading = {"up": up.counters(), "down": down.counters()}
     traffic.sample(reading)
     if netns.now() >= anchor:
-        trough = min(trough, netns.bottleneck_qdisc(reading["down"]["qdiscs"])["backlog"])
+        trough = min(trough, cross_traffic.bottleneck_qdisc(reading["down"]["qdiscs"])["backlog"])
     select.select([], [], [], .05)
 traffic.stop()
 snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
@@ -174,7 +174,7 @@ print(traffic.peak_backlog_bytes, traffic.start_backlog_bytes, trough, int(ramp_
     def test_media_clsact_counters_isolate_zero_media(self):
         script = r'''
 import select, socket, subprocess, sys, time
-from runner import netns
+from runner import netns, cross_traffic
 netns.check_support()
 up, down = netns.Link("veth-a"), netns.Link("veth-b", "peer")
 links = {"up": up, "down": down}
@@ -195,7 +195,7 @@ sink = subprocess.Popen(["ip", "netns", "exec", "peer", *netns.ROLE, sys.executa
                          netns.PEER_IP, "50000"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 if sink.stdout is None or not select.select([sink.stdout], [], [], 1)[0] or sink.stdout.readline().strip() != "ready":
     raise RuntimeError("media sink failed to bind")
-traffic = netns.CrossTraffic("peer", "up", profile, links)
+traffic = cross_traffic.CrossTraffic("peer", "up", profile, links)
 start, stop = netns.now() + 100, netns.now() + 12100
 traffic.start(start, stop)
 anchor = netns.now() + 500
@@ -211,7 +211,7 @@ expected = (len(payload) + 20 + 8 + netns.ETHERNET) * 20
 deadline = time.monotonic() + 1.5
 while True:
     with_media = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
-    with_counts = netns.cross_traffic_counters(with_media, "up")
+    with_counts = cross_traffic.cross_traffic_counters(with_media, "up")
     if with_counts["media_delivered"]["bytes"] >= expected or time.monotonic() >= deadline:
         break
     time.sleep(.05)
@@ -219,13 +219,13 @@ for _ in range(20):
     traffic.sample({"up": up.counters(), "down": down.counters()})
     select.select([], [], [], .05)
 without_media = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
-without_counts = netns.cross_traffic_counters(without_media, "up")
+without_counts = cross_traffic.cross_traffic_counters(without_media, "up")
 while netns.now() < stop:
     traffic.sample({"up": up.counters(), "down": down.counters()})
     select.select([], [], [], .05)
 traffic.stop()
 final = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
-final_counts = netns.cross_traffic_counters(final, "up")
+final_counts = cross_traffic.cross_traffic_counters(final, "up")
 traffic.evidence(final_counts["cross_traffic_offered"]["bytes"], final_counts["cross_traffic_delivered"]["bytes"])
 media.close()
 sink.terminate(); sink.wait()

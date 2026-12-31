@@ -6,7 +6,7 @@ import tomllib
 from pathlib import Path
 
 from grader.voice.recovery import FIRST_EPOCH
-from .. import netns
+from .. import netns, flows as flows_mod, wire as wire_mod
 from ..common import DEVICE
 from ..netns import now
 from .contract import read_json
@@ -20,7 +20,7 @@ IN_AGENT = ["ip", "netns", "exec", "agent"]
 
 
 def setup():
-    supervisor = netns.PhaseSupervisor(LINKS)
+    supervisor = wire_mod.PhaseSupervisor(LINKS)
     for link in LINKS.values():
         netns.split(link)
     # Counts each wire packet before netem, so a blackout cannot hide what it drops.
@@ -98,10 +98,10 @@ def rotate(agent_mac):
 
 
 def wire():
-    return netns.interface_wire(CALLER)
+    return wire_mod.interface_wire(CALLER)
 
 
-WireSeries = netns.WireSeries
+WireSeries = wire_mod.WireSeries
 
 
 def _anchor_time(work, anchor_name, started, offsets):
@@ -110,7 +110,7 @@ def _anchor_time(work, anchor_name, started, offsets):
     Adapters must report an explicit monotonic timestamp for anchored profiles.
     Profiles without an anchor use the first observed media byte instead.
     """
-    return netns.read_event_anchor(work, anchor_name, started, offsets)
+    return wire_mod.read_event_anchor(work, anchor_name, started, offsets)
 
 
 def run(executable, adapter, latency, min_latency, work, control, audio, environments,
@@ -141,7 +141,7 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
     observer = supervisor.observer(row.transport, browser="chromium" in row.caller_components)
     with observer.observe(), supervisor.peer(agent_command, announce=True, env=environments["agent"]) as agent:
         # Use MoQ audio-quality's 20 s bind allowance.
-        target = netns.read_ready(agent, bind, netns.BIND_MS)
+        target = wire_mod.read_ready(agent, bind, wire_mod.BIND_MS)
         if row.transport == "webrtc-udp":
             observer.signaling = target if row.topology == "p2p" else f"{REMOTE}:7880"
         for way, link in LINKS.items():
@@ -200,7 +200,7 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
                 agent, command("caller", netns.IMPAIRED_IP, target), env=environments["caller"] | observer.environment,
                 read_anchor=read_anchor,
                 phases=len(steps), scheduled=scheduled, apply=apply, sample=lambda _: series.check(),
-                caller_budget_ms=max(times, default=0) + netns.STARTUP_MS)
+                caller_budget_ms=max(times, default=0) + wire_mod.STARTUP_MS)
         series.check()
         final = series.row
         if anchor_name and anchor is None:
@@ -220,7 +220,7 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
     raw = {key: counters(key) for key in ("up", "down")}
     flows = observer.evidence()
     rotated = any(entry["rebind"] for entry in phase_evidence)
-    paths = netns.media_flows(flows, row.transport, CALLER, rebind=rotated, restart=rotated and row.topology == "p2p")
+    paths = flows_mod.media_flows(flows, row.transport, CALLER, rebind=rotated, restart=rotated and row.topology == "p2p")
     if paths[0]["remote"] != target:
         raise ValueError("initial media flow missed the announced agent socket")
     rebinds = int(any(path["local"].startswith(netns.REBOUND_IP + ":") for path in paths))
@@ -252,7 +252,7 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
         if epoch >= 4:
             caller = read_json(work / "caller/caller.json", "caller manifest")
             detected = caller["rebind_detected_monotonic_ms"]
-            if detected is not None and not netns.on_clock(detected, anchor):
+            if detected is not None and not wire_mod.on_clock(detected, anchor):
                 raise ValueError("invalid caller disconnect timestamp")
             report.update(rebind_verified=True, rebind_detected_ms=None if detected is None else detected - anchor)
     (runner_dir / "backend.json").write_text(json.dumps(report))

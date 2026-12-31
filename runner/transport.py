@@ -9,7 +9,7 @@ import tomllib
 from contextlib import ExitStack
 from pathlib import Path
 
-from . import netns, presentation, simulcast
+from . import netns, flows, cross_traffic, wire as wire_mod, presentation, simulcast
 from .matrix import MOQ_REV, POLICY, ROOT, ROWS, SEEDS, Cell
 from .netns import mismatch, now, verify_backend
 from .common import PIN
@@ -125,7 +125,7 @@ def merge(cell: Cell, impaired: dict, peer: dict):
     path = route_key(row)
     verify_role(cell, "impaired", impaired)
     verify_role(cell, "peer", peer)
-    netns.verify_server(row.topology, peer)
+    wire_mod.verify_server(row.topology, peer)
     if path not in impaired:
         raise ValueError(f"missing impaired {path}")
     merged = peer | impaired
@@ -163,21 +163,21 @@ def verify_peer(cell: Cell, manifest: dict):
             merged = {name: merged.get(name) for name in far}
         if far != merged:
             raise mismatch(f"peer.{key}", merged, far, "roles disagree")
-    netns.verify_server(row.topology, peer)
+    wire_mod.verify_server(row.topology, peer)
 
 
 def media_flow(cell, report):
     """Select the flow carrying the clip, not a parallel hedged QUIC dial."""
-    paths = netns.media_flows(report.get("flows"), ROWS[cell.adapter].transport, LINKS["up"].interface)
-    return netns.primary_flow(paths, cell.direction)
+    paths = flows.media_flows(report.get("flows"), ROWS[cell.adapter].transport, LINKS["up"].interface)
+    return flows.primary_flow(paths, cell.direction)
 
 
 def media_flow_bytes(cell, report):
     """Count all established TCP connections to one HLS endpoint."""
-    paths = netns.media_flows(report.get("flows"), ROWS[cell.adapter].transport, LINKS["up"].interface)
+    paths = flows.media_flows(report.get("flows"), ROWS[cell.adapter].transport, LINKS["up"].interface)
     if ROWS[cell.adapter].transport in {"hls-tcp", "ll-hls-tcp"}:
         return sum(flow[cell.direction] for flow in paths)
-    return netns.primary_flow(paths, cell.direction)[cell.direction]
+    return flows.primary_flow(paths, cell.direction)[cell.direction]
 
 
 def verify_tcp_hop(row, hop, flow):
@@ -195,7 +195,7 @@ def verify_tcp_hop(row, hop, flow):
 
 def wire_sample(reading, origin):
     """Cumulative bytes and drops, instantaneous queued bytes, from the same tc reads."""
-    return netns.qdisc_sample(reading, origin, LINKS)
+    return wire_mod.qdisc_sample(reading, origin, LINKS)
 
 
 def verify_wire(cell, report, path):
@@ -204,7 +204,7 @@ def verify_wire(cell, report, path):
     end = begin + round(1000 * POLICY["duration_s"][cell.scenario])
     boundaries = {due: wire_sample(reading, report["origin_ms"])
                   for due, reading in zip((begin, end), report["scored"])}
-    netns.verify_wire_series(path, boundaries, LINKS, gap_ms=WIRE_GAP_MS)
+    wire_mod.verify_wire_series(path, boundaries, LINKS, gap_ms=WIRE_GAP_MS)
 
 
 def _expected_moq_revision(diagnostic: bool) -> str:
@@ -219,7 +219,7 @@ def _expected_moq_revision(diagnostic: bool) -> str:
     return os.environ.get("BENCH_MOQ_REVISION") or MOQ_REV
 
 
-@netns.checked
+@wire_mod.checked
 def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict,
            wire: Path | None = None, *, diagnostic: bool = False):
     """Cross-check the negotiated path, clocks and media counters with the kernel."""
@@ -269,7 +269,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     endpoint(hop.get("remote"), netns.PEER_IP)
     endpoint(hop.get("local"), netns.IMPAIRED_IP)
     flow = media_flow(cell, report)
-    netns.check_pair(hop, netns.flow_pair(flow))
+    flows.check_pair(hop, flows.flow_pair(flow))
     verify_tcp_hop(row, hop, flow)
     if row.transport == "websocket-tcp":
         expected = {"remote": flow["local"]}
@@ -297,7 +297,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     profile = tomllib.loads(cell.profile(seed))
     if report.get("backend") != "linux-netem":
         raise mismatch("backend", "linux-netem", report.get("backend"), "unsupported impairment backend")
-    netns.verify_pids(report.get("pids"), {"impaired", "peer"})
+    wire_mod.verify_pids(report.get("pids"), {"impaired", "peer"})
     if report.get("profile") != profile["name"] or type(report.get("seed")) is not int or report["seed"] != seed:
         raise mismatch("profile/seed", (profile["name"], seed), (report.get("profile"), report.get("seed")),
                        "wrong impairment profile or seed")
@@ -316,14 +316,14 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     observed = [(step["direction"], step["at_ms"], step["bits_per_second"]) for step in report["steps"]]
     if observed != schedule:
         raise mismatch("steps", schedule, observed, "missing impairment steps")
-    netns.verify_phase_schedule(report["steps"], timestamp_key="applied_ms", counter_key=None, phase_key=None)
+    wire_mod.verify_phase_schedule(report["steps"], timestamp_key="applied_ms", counter_key=None, phase_key=None)
     cross_direction = next((direction for direction in LINKS
                             if netns.cross_traffic_spec(profile.get(direction, {}))), None)
     if cross_direction is not None:
         evidence = report.get("cross_traffic")
         if not isinstance(evidence, dict):
             raise ValueError("missing cross-traffic evidence")
-        netns.verify_cross_traffic_evidence(evidence, profile[cross_direction], cross_direction)
+        cross_traffic.verify_cross_traffic_evidence(evidence, profile[cross_direction], cross_direction)
     elif "cross_traffic" in report:
         raise ValueError("unexpected cross-traffic evidence")
     encoded = manifest.get("encoded_bytes", {}).get(cell.direction)
@@ -359,7 +359,7 @@ def scored(cell: Cell, report: dict):
         # counter. This keeps warmup backlog out of the score while counting
         # packets that drain after the score begins.
         def media_score_counter(reading):
-            delivered = netns.cross_traffic_counters(reading, cell.direction)["media_delivered"]["bytes"]
+            delivered = cross_traffic.cross_traffic_counters(reading, cell.direction)["media_delivered"]["bytes"]
             backlog = reading[cell.direction]["qdiscs"][0].get("backlog", 0)
             if type(backlog) is not int or backlog < 0:
                 raise ValueError("invalid media queue backlog")
@@ -431,8 +431,8 @@ def capture(cell: Cell, seed: int, source: Path, work: Path, *, references=None,
         manifest = merge(cell, *manifests)
         report = read_json_regular(evidence / "impairment.json", "impairment report")
         if ROWS[cell.adapter].transport != "webrtc-udp":
-            pair = netns.flow_pair(media_flow(cell, report))
-            netns.check_pair(manifest["hop"], pair)
+            pair = flows.flow_pair(media_flow(cell, report))
+            flows.check_pair(manifest["hop"], pair)
             manifest["hop"] = pair
     except ValueError as error:
         raise ValueError(f"cell={cell.path} seed={seed} {error}") from error
@@ -453,7 +453,7 @@ def transitions(profile):
 
 def read_origin(control: Path, started: float):
     """Return when the sending role began frame 0, once it has."""
-    return netns.read_origin(control, started)
+    return wire_mod.read_origin(control, started)
 
 
 def reading(start: bool, *, cross: bool = False):
@@ -486,7 +486,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
               runner_dir: Path, profile_toml: str, environments: dict, adapter: str,
               min_latency_ms: int | None = None, max_latency_ms: int | None = None):
     """Impair the veth and run both roles across it, inside the new namespaces."""
-    supervisor = netns.PhaseSupervisor(LINKS)
+    supervisor = wire_mod.PhaseSupervisor(LINKS)
     profile = tomllib.loads(profile_toml)
     if profile.keys() - {"name", "seed", "shared", *LINKS} or profile["shared"] is not True:
         raise ValueError("unsupported impairment profile")
@@ -494,7 +494,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
         netns.impair(link, profile.get(direction, {}), netns.netem_seed(profile, direction))
     cross_direction = next((direction for direction in LINKS
                             if netns.cross_traffic_spec(profile.get(direction, {}))), None)
-    traffic = (netns.CrossTraffic(supervisor.namespace, cross_direction, profile[cross_direction], LINKS)
+    traffic = (cross_traffic.CrossTraffic(supervisor.namespace, cross_direction, profile[cross_direction], LINKS)
                if cross_direction is not None else None)
     if traffic is not None:
         # Bind the sink before Chromium or the encoder starts. Starting it from
@@ -564,7 +564,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
             row = wire_sample(sample, origin)
             if traffic is not None:
                 if traffic.sender is None:
-                    start, stop = netns.cross_traffic_schedule(profile[cross_direction], origin + begin)
+                    start, stop = cross_traffic.cross_traffic_schedule(profile[cross_direction], origin + begin)
                     traffic.start_sender(start, stop)
                 traffic.sample(sample, at_ms=origin + row["time_ms"])
             print(json.dumps(row), file=wire)
@@ -608,7 +608,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                   pids=dict(impaired=impaired_pid, peer=peer.pid), flows=observer.evidence(),
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
     if traffic is not None:
-        counts = netns.cross_traffic_counters(snapshots[-1], cross_direction)
+        counts = cross_traffic.cross_traffic_counters(snapshots[-1], cross_direction)
         report["cross_traffic"] = traffic.evidence(
             counts["cross_traffic_offered"]["bytes"], counts["cross_traffic_delivered"]["bytes"])
     (runner_dir / "impairment.json").write_text(json.dumps(report))
