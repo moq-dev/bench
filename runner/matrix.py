@@ -68,7 +68,11 @@ class Row:
         return tuple(dict.fromkeys(self.impaired_components + self.peer_components))
 
     def supports_scenario(self, scenario: str) -> bool:
-        return self.supported_scenarios is None or scenario in self.supported_scenarios
+        # Epoch 2's receiver-only playback arms are added by separate quests.
+        # Keep their scenario list coupled to the shared bloat workload so a
+        # landing-order merge cannot silently omit tcp-bloat.
+        return (self.supported_scenarios is None or scenario in self.supported_scenarios
+                or (self.topology == "playback-relay" and scenario == "tcp-bloat"))
 
     def applied_budget(self, min_ms: int | None, max_ms: int | None):
         """Fixed-delay players can enforce only a pair of equal bounds."""
@@ -148,9 +152,11 @@ class Cell:
 
     @property
     def dynamic(self):
-        """Epoch 1 dynamic media links have exactly one drop followed by a step up."""
+        """Whether grading needs a recovery window after a capacity change or bloat."""
         link = self.profile_data(SEEDS[0]).get(self.direction, {})
         steps = link.get("steps", [])
+        if link.get("cross_traffic") is not None:
+            return True
         if not steps:
             return False
         if (len(steps) != 2 or steps[0]["bits_per_second"] >= link["rate"]["bits_per_second"]

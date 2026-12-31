@@ -11,6 +11,7 @@ import { observations } from "@/lib/tradeoff";
 import { history, lanes, type Point, segments, strokes, versionTransitions } from "@/lib/trend";
 import {
 	copies,
+	facts,
 	PROTOCOLS,
 	protocol,
 	rows,
@@ -189,6 +190,27 @@ test("rows are grouped by protocol, then path shape, and alphabetical within", (
 		const labels = adapters.map((adapter) => adapter.label);
 		expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })));
 	}
+});
+
+test("TCP bloat link facts expose the competing Cubic window", () => {
+	const link = {
+		delay_ms: 20,
+		jitter_ms: 0,
+		loss_pct: 0,
+		bits_per_second: 4_000_000,
+		queue_ms: 1000,
+		batch: null,
+		steps: [],
+		cross_traffic: {
+			protocol: "tcp" as const,
+			cc: "cubic" as const,
+			start_s: 10,
+			stop_s: 25,
+			flows: 1,
+			min_peak_backlog_ratio: 0.8,
+		},
+	};
+	expect(facts(link)).toEqual(["4 Mbps", "1 s queue", "20 ms each way", "competing TCP Cubic 10–25 s"]);
 });
 
 test("comparator selection is alphabetical and respects the requested mode", () => {

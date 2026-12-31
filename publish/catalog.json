@@ -8,6 +8,7 @@
     "bufferbloat/cellular-step": {"label": "Cellular step", "about": "Capacity falls to a quarter, then returns. Both directions see 3 ms of jitter."},
     "bufferbloat/cellular-deep": {"label": "Cellular deep", "about": "A slow link with a two second queue and 5 ms of jitter both ways."},
     "bufferbloat/av-bloat": {"label": "A/V bloat", "about": "Capacity collapses behind a one second queue."},
+    "bufferbloat/tcp-bloat": {"label": "TCP bloat", "about": "Competing TCP Cubic fills a one second FIFO on a 4 Mbps link from 10 to 25 seconds."},
     "livetok-parity/3g": {"label": "3G", "about": "A slow link with 0.5% loss both ways."},
     "livetok-parity/lossy-wifi": {"label": "Lossy Wi-Fi", "about": "Plenty of capacity, with 5% loss in both directions."},
     "livetok-parity/low-bw": {"label": "Low bandwidth", "about": "A tight cap and a short queue."},

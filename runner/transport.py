@@ -10,7 +10,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from . import netns, presentation, simulcast
-from .matrix import MOQ_REV, POLICY, ROOT, ROWS, Cell
+from .matrix import MOQ_REV, POLICY, ROOT, ROWS, SEEDS, Cell
 from .netns import mismatch, now, verify_backend
 from .common import PIN
 from .supervisor import clean_env, launch
@@ -302,6 +302,15 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     if observed != schedule:
         raise mismatch("steps", schedule, observed, "missing impairment steps")
     netns.verify_phase_schedule(report["steps"], timestamp_key="applied_ms", counter_key=None, phase_key=None)
+    cross_direction = next((direction for direction in LINKS
+                            if netns.cross_traffic_spec(profile.get(direction, {}))), None)
+    if cross_direction is not None:
+        evidence = report.get("cross_traffic")
+        if not isinstance(evidence, dict):
+            raise ValueError("missing cross-traffic evidence")
+        netns.verify_cross_traffic_evidence(evidence, profile[cross_direction], cross_direction)
+    elif "cross_traffic" in report:
+        raise ValueError("unexpected cross-traffic evidence")
     encoded = manifest.get("encoded_bytes", {}).get(cell.direction)
     crossed = report[cell.direction]["bytes"]
     if type(encoded) is not int or encoded <= 0 or 2 * crossed < encoded:
@@ -325,13 +334,20 @@ def scored(cell: Cell, report: dict):
     for reading, due in ((first, begin), (last, begin + 1000 * POLICY["duration_s"][cell.scenario])):
         netns.check_schedule("scored seconds read", due, reading.get("time_ms"), netns.STEP_LATE_MS)
     # The outermost queue's backlog includes the queues inside it.
-    before, after = (queue["bytes"] + queue["backlog"] for queue in (
-        reading[cell.direction]["qdiscs"][0] for reading in (first, last)))
+    profile = tomllib.loads(cell.profile(SEEDS[0]))
+    cross = netns.cross_traffic_spec(profile.get(cell.direction, {}))
+    if cross is None:
+        before, after = (queue["bytes"] + queue["backlog"] for queue in (
+            reading[cell.direction]["qdiscs"][0] for reading in (first, last)))
+    else:
+        before, after = (netns.cross_traffic_counters(reading, cell.direction)["media_delivered"]["bytes"]
+                         for reading in (first, last))
     if after <= before:
         raise mismatch("scored_bytes", "> 0", after - before, f"no {cell.direction} traffic during the scored seconds")
     offered = {}
     for direction in LINKS:
-        start, end = (netns.offered(reading[direction]["filters"])["bytes"] for reading in (first, last))
+        start, end = (netns.media_counter(reading[direction].get("egress_filters", reading[direction].get("filters", [])))["bytes"]
+                      for reading in (first, last))
         if type(start) is not int or type(end) is not int or not 0 <= start <= end:
             raise mismatch(f"{direction}.offered_bytes", "non-decreasing integer counters", (start, end), "invalid offered bytes")
         offered[direction] = end - start
@@ -417,7 +433,7 @@ def read_origin(control: Path, started: float):
     return netns.read_origin(control, started)
 
 
-def reading(start: bool):
+def reading(start: bool, *, cross: bool = False):
     """Bracket queue and pre-drop egress counters in one open-tc batch.
 
     Read the filter first at the start and last at the end. The unlocked
@@ -428,10 +444,18 @@ def reading(start: bool):
     result = {}
     for direction, link in LINKS.items():
         if start:
-            filters, queues = link.batch(link.egress)
+            if cross:
+                filters, ingress, queues = link.batch(link.egress, link.ingress)
+            else:
+                filters, queues = link.batch(link.egress)
         else:
-            queues, filters, _ = link.batch(("qdisc", "show", "dev", link.interface), link.egress)
+            if cross:
+                queues, filters, ingress, _ = link.batch(("qdisc", "show", "dev", link.interface), link.egress, link.ingress)
+            else:
+                queues, filters, _ = link.batch(("qdisc", "show", "dev", link.interface), link.egress)
         result[direction] = dict(qdiscs=queues, filters=filters)
+        if cross:
+            result[direction].update(egress_filters=filters, ingress_filters=ingress)
     return dict(time_ms=now(), **result)
 
 
@@ -445,10 +469,16 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
         raise ValueError("unsupported impairment profile")
     for direction, link in LINKS.items():
         netns.impair(link, profile.get(direction, {}), netns.netem_seed(profile, direction))
-        link.count_egress()
+    cross_direction = next((direction for direction in LINKS
+                            if netns.cross_traffic_spec(profile.get(direction, {}))), None)
+    traffic = (netns.CrossTraffic(supervisor.namespace, cross_direction, profile[cross_direction], LINKS)
+               if cross_direction is not None else None)
+    for link in LINKS.values():
+        link.count_egress(cross_traffic=traffic is not None)
 
     def snapshot():
-        return dict(time_ms=now(), **{direction: link.counters() for direction, link in LINKS.items()})
+        return dict(time_ms=now(), **{direction: link.counters(filters=traffic is not None)
+                                     for direction, link in LINKS.items()})
 
     def sent(before, after, direction):
         """Count what left the queue and the interface since an earlier snapshot."""
@@ -503,8 +533,13 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     def sample_wire(origin):
         nonlocal sample_ms
         if sample_ms <= end_ms and now() >= origin + sample_ms:
-            sample = reading(start=not readings)
+            sample = reading(start=not readings, cross=traffic is not None)
             row = wire_sample(sample, origin)
+            if traffic is not None:
+                if traffic.sender is None:
+                    start, stop = netns.cross_traffic_schedule(profile[cross_direction], origin + begin)
+                    traffic.start(start, stop)
+                traffic.sample(sample, at_ms=origin + row["time_ms"])
             print(json.dumps(row), file=wire)
             if len(readings) < 2 and row["time_ms"] >= (begin, end_ms)[len(readings)]:
                 readings.append(sample)
@@ -513,7 +548,9 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     row = ROWS[adapter]
     observer = supervisor.observer(row.transport, browser="chromium" in row.impaired_components,
                                    report=row.transport == "quic" and mode == "sender",
-                                   proxy=adapter == "webrtc-livekit-sfu")
+                                   proxy=adapter == "webrtc-livekit-sfu",
+                                   cross_traffic=traffic is not None,
+                                   cross_traffic_flows=traffic.flows if traffic is not None else None)
     with (observer.observe(), supervisor.peer(command("peer"), env=environments["peer"]) as peer,
           (runner_dir / "wire_series.jsonl").open("w") as wire):
         origin, completed, impaired_pid = supervisor.run(
@@ -526,14 +563,27 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     missing = len(events) - completed + 2 - len(readings)
     if missing:
         raise ValueError(f"adapter exited before {missing} steps or readings")
+    if traffic is not None:
+        traffic.stop()
     snapshots.append(snapshot())
     for direction in {step["direction"] for step in steps}:
         if sent(*snapshots[-2:], direction) <= 0:
             raise ValueError(f"no traffic after the last impairment step on {direction}")
-    totals = {direction: dict(bytes=sent(snapshots[0], snapshots[-1], direction)) for direction in LINKS}
+    def media_crossed(direction):
+        if traffic is None:
+            return sent(snapshots[0], snapshots[-1], direction)
+        opposite = "down" if direction == "up" else "up"
+        counter = lambda reading: netns.media_counter(reading[opposite]["ingress_filters"])["bytes"]
+        return counter(snapshots[-1]) - counter(snapshots[0])
+
+    totals = {direction: dict(bytes=media_crossed(direction)) for direction in LINKS}
     report = dict(backend="linux-netem", profile=profile["name"], seed=profile["seed"], warmup_s=warmup_s,
                   pids=dict(impaired=impaired_pid, peer=peer.pid), flows=observer.evidence(),
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
+    if traffic is not None:
+        counts = netns.cross_traffic_counters(snapshots[-1], cross_direction)
+        report["cross_traffic"] = traffic.evidence(
+            counts["cross_traffic_offered"]["bytes"], counts["cross_traffic_delivered"]["bytes"])
     (runner_dir / "impairment.json").write_text(json.dumps(report))
 
 if __name__ == "__main__":

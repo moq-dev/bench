@@ -29,6 +29,8 @@ CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
 # Keep staged catalog descriptions available in the source file, while each
 # selected epoch exposes only its own matrix to publication consumers.
 CATALOG["adapters"] = {name: value for name, value in CATALOG["adapters"].items() if name in ROWS}
+CATALOG["scenarios"] = {name: value for name, value in CATALOG["scenarios"].items()
+                        if name.split("/", 1)[1] in GROUPS.get(name.split("/", 1)[0], ())}
 CATALOG["metrics"] = {key: registry.describe(metric) for key, metric in registry.METRICS.items()}
 BITRATE = "link.bitrate_bps"
 OFFERED = "link.offered_bitrate_bps"
@@ -185,11 +187,16 @@ def complete(root: Path, cells, seeds, capture, index) -> tuple[dict, dict[str, 
 def link(config: dict) -> dict:
     """Spell out one direction of a profile in plain units."""
     rate = config.get("rate")
+    cross = config.get("cross_traffic")
     return dict(
         delay_ms=duration(config.get("delay", "0ms")) * 1000, jitter_ms=duration(config.get("jitter", "0ms")) * 1000,
         loss_pct=round(100 * config.get("loss", 0), 6),
         bits_per_second=rate and rate["bits_per_second"], queue_ms=rate and duration(rate["queue"]) * 1000,
         batch=config.get("batch"),
+        cross_traffic=(dict(protocol=cross["protocol"], cc=cross["cc"], start_s=duration(cross["start"]),
+                            stop_s=duration(cross["stop"]), flows=cross["flows"],
+                            min_peak_backlog_ratio=cross.get("min_peak_backlog_ratio", 0.8))
+                     if cross is not None else None),
         steps=[dict(at_s=duration(step["at"]), bits_per_second=step["bits_per_second"]) for step in config.get("steps", ())])
 
 

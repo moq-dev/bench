@@ -31,6 +31,13 @@ def step_options(cell, work):
     if not cell.dynamic:
         return ()
     report = json.loads((work / "evidence/impairment.report.json").read_text())
+    if cell.profile_data(1).get(cell.direction, {}).get("cross_traffic") is not None:
+        evidence = report.get("cross_traffic")
+        if not isinstance(evidence, dict):
+            raise ValueError("dynamic cross-traffic cell requires evidence")
+        origin = report["origin_ms"]
+        return ("--drop-ms", str(evidence["scheduled_start_ms"] - origin),
+                "--recovery-ms", str(evidence["scheduled_stop_ms"] - origin))
     steps = [step["applied_ms"] - report["origin_ms"] for step in report["steps"] if step["direction"] == cell.direction]
     if len(steps) != 2:
         raise ValueError("dynamic cell requires one drop and one recovery step")
