@@ -11,6 +11,8 @@ Boundaries:
 
 - Keep every metric, seed value, paired companion, methodology card, reproduce
   command, and raw file on the page, in a tooltip or a `<details>` drawer.
+- Color only what was missing, frozen or silent. Delay, sharpness and the other
+  trade-offs stay neutral (`AGENTS.md` Rule 7).
 - Keep `AvTradeoff.astro` easy to extend with the swept budgets of
   [Render A/V latency-budget frontiers on bench.moq.dev](/quest/m4/av-latency-frontier-site.md).
 
@@ -19,7 +21,7 @@ Boundaries:
 Decided 2027-01-01 (maintainer, from three rounds of mockups): few words, no
 taglines, no film stills or filmstrips, and drawings in the style of moq.dev.
 The overview shipped first. It supplies `Row.astro` (one call as a line),
-`Faces.astro`, and the severity scale in `site/src/lib/severity.ts`.
+`Faces.astro`, and the completeness scale in `site/src/lib/severity.ts`.
 
 - **Scenario page:** lead with the overview's lines for this one network and a
   play button that opens the call's video in place. Fold `Numbers.astro`,
@@ -30,8 +32,7 @@ The overview shipped first. It supplies `Row.astro` (one call as a line),
 - **Comparator:** show only the received half of each video by default, twice as
   large as now, with a toggle for the source. Add delay, freeze, VMAF, and sound
   for A and B, which follow the chosen stack, mode, and seed.
-- **Cell page:** four numbers with their severity and shortfalls above the
-  video. Keep the timeline scrubber and the reproduce command open, and fold the
+- **Cell page:** four numbers with their shortfalls above the video. Keep the timeline scrubber and the reproduce command open, and fold the
   seed table and the evidence links.
 - **Tests:** every stack in a plot has a label, the comparator's numbers follow
   its seed, and every metric is still in the page.
@@ -40,4 +41,4 @@ The overview shipped first. It supplies `Row.astro` (one call as a line),
 ## Related
 
 - [Render A/V latency-budget frontiers on bench.moq.dev](/quest/m4/av-latency-frontier-site.md) - adds Epoch 2's swept budgets to the labeled plots
-- [Redesign Voice AI scenario and cell pages to match the new overview](/quest/m3/redesign-voice-pages-for-humans.md) - the same change for Voice
+- [Redesign Voice AI scenario and cell pages to match the new overview](/quest/m6/redesign-voice-pages-for-humans.md) - the same change for Voice

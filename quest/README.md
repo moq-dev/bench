@@ -27,3 +27,6 @@ be built and verified in parallel without weakening benchmark integrity.
   scenarios (`caller-bloat`, `tts-bloat`) contrasting sustained 1.5 s FIFO
   queue bloat against hard blackouts, gated behind Voice Epoch 4 cutover and
   the shared `runner/cross_traffic.py` cross-traffic core.
+- [m6](/quest/m6/README.md): hand-drawn site redesign — carry the look of the
+  shipped splash, Video, and Voice pages into the scenario, cell, and comparator
+  pages, while coloring only objective delivery completeness and interruption.

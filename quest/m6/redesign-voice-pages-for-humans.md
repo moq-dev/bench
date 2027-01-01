@@ -10,7 +10,8 @@ Boundaries:
 
 - Keep every metric, seed spread, comparability note, and raw file on the page,
   in a tooltip or a `<details>` drawer (`AGENTS.md` Rule 6).
-- No composite score and no winner (`AGENTS.md` Rule 7).
+- Color only what was missing or cut short. Delay and wrong words stay neutral,
+  and there is no composite score or winner (`AGENTS.md` Rule 7).
 - Build Voice Epoch 3 and staged Voice Epoch 4 alike.
 
 ## Plan
@@ -18,7 +19,7 @@ Boundaries:
 Decided 2027-01-01 (maintainer, from three rounds of mockups): few words, no
 taglines, no film stills, and drawings in the style of moq.dev. The overview
 shipped first. It supplies `Row.astro` (one call as a line), `Faces.astro`, the
-pen in `site/src/lib/pen.ts`, and the severity scale in
+pen in `site/src/lib/pen.ts`, and the completeness scale in
 `site/src/lib/severity.ts`.
 
 - **Lines that play:** draw each clip on the scenario and cell pages as the
@@ -40,5 +41,5 @@ pen in `site/src/lib/pen.ts`, and the severity scale in
 
 ## Related
 
-- [Redesign A/V scenario, cell, and comparator pages to match the new overview](/quest/m3/redesign-av-scenario-and-compare.md) - the same change for Video
+- [Redesign A/V scenario, cell, and comparator pages to match the new overview](/quest/m6/redesign-av-scenario-and-compare.md) - the same change for Video
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - its `rebinds`, `seed_links`, and `downlink.added_delay_ms` fields must keep working
