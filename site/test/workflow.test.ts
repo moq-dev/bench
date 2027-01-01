@@ -61,18 +61,18 @@ const { jobs, ...bench } = found.value;
 const ci = join(site, "../publish/ci");
 const stages = Object.fromEntries(["measure", "upload"].map((job) => [job, readFileSync(join(ci, job), "utf8")]));
 /** The suite that each cron measures. */
-const SCHEDULED: Record<string, string> = { "0 8 1 * *": "av", "0 8 2 * *": "voice" };
+const SCHEDULED: Record<string, string> = { "0 8 * * 5": "av", "0 8 * * 6": "voice" };
 const secrets = (value: unknown) => [
 	...new Set([...JSON.stringify(value ?? null).matchAll(/secrets\.(\w+)/g)].map(([, name]) => name)),
 ];
 
-test("nothing starts from a pull request or a push, and only a suite's own monthly schedule publishes by itself", () => {
+test("nothing starts from a pull request or a push, and only a suite's own weekly schedule publishes by itself", () => {
 	for (const { name, value } of workflows) {
 		const allowed = name === "bench.yml" ? ["schedule", "workflow_dispatch"] : ["workflow_dispatch"];
 		expect([name, Object.keys(value.on).sort()]).toEqual([name, allowed]);
 	}
 	const crons = (bench.on.schedule as { cron: string }[]).map(({ cron }) => cron);
-	for (const cron of crons) expect(cron).toMatch(/^\d+ \d+ ([1-9]|1\d|2[0-8]) \* \*$/);
+	for (const cron of crons) expect(cron).toMatch(/^\d+ \d+ \* \* [0-6]$/);
 	// A schedule has no inputs, so its cron alone names the suite, the same one everywhere.
 	for (const value of [bench.env.SUITE, bench["run-name"]]) {
 		const named = [...value.matchAll(/github\.event\.schedule == '([^']+)' && '(\w+)'/g)];

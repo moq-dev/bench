@@ -78,7 +78,7 @@ Implementation steps:
     one source of truth, keeping `profiles/epoch-1/` immutable and
     `site/src/lib/data.ts` reading both Epoch 1 (`1: [14]`) and Epoch 2 runs
     (`AGENTS.md` Rule 6).
-  - After the cutover merges to `main` (well clear of the monthly `0 8 1 * *`
+  - After the cutover merges to `main` (well clear of the weekly `0 8 * * 5`
     cron window), immediately dispatch `.github/workflows/bench.yml`
     (`rehearse` on `av`) to verify a complete Epoch 2 bundle on the benchmark
     host, reverting the `active = 2` flip before the next cron if `rehearse`

@@ -133,8 +133,9 @@ The cell pages show it as the stack's own count, and never rank by it.
 
 ## The workflow
 
-[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. Each month it
-also runs A/V on the 1st and Voice on the 2nd, both at 08:00 UTC. With `publish` it
+[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. Each week it
+also runs A/V on Friday and Voice on Saturday, both due at 08:00 UTC. GitHub often starts a schedule hours late, so
+check that both have finished before a [cutover](#promoting-a-release). With `publish` it
 starts from a run that is [already measured](#when-publishing-fails). With `rehearse` it measures, checks and seals a full
 run, and nothing can publish it, `publish` included. With `deploy` it only rebuilds the site from the runs
 already published, or says that there are none yet. Runs of both suites wait for each other,
