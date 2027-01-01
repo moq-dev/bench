@@ -657,7 +657,7 @@ def main():
     registry.choose(parser)
     parser.add_argument("--verify", action="store_true", required=True, help="regress the active recognizer over the full corpus")
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/moq-bench")
-    parser.add_argument("--all-epochs", action="store_true", help="verify every listed Voice epoch")
+    parser.add_argument("--all-epochs", action="store_true", help="verify the active and staged epochs")
     parser.add_argument("--output", type=Path, help="JSON report path (default: .tmp/voice-calibrate/verify.json; --all-epochs adds -epoch-N)")
     args = parser.parse_args()
     output = (args.output or ROOT / ".tmp/voice-calibrate/verify.json").resolve()

@@ -1878,7 +1878,7 @@ class Commands(unittest.TestCase):
                           for cell in matrix()}, expected["av"])
         actual = {name: self.sent(network.LINKS, tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(3)), flat)
                   for name in voice_profiles()}
-        self.assertEqual(actual, {name: expected["voice"][name] for name in actual})
+        self.assertEqual(actual, expected["voice"])
 
     def test_staged_av_epoch_reaches_capture_supervisor_environment(self):
         with patch.dict(os.environ, {"BENCH_AV_EPOCH": "2"}):

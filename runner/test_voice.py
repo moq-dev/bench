@@ -1458,9 +1458,9 @@ class StagedRebind(Isolated):
             for rebinds in (0, 1):
                 with self.subTest(change=change, rebinds=rebinds), self.assertRaisesRegex(ValueError, f"field={field}"):
                     self.verify_rebind(**{**good, "rebinds": rebinds, **change})
-        if registry.SELECTED.number < 4:
-            with self.assertRaisesRegex(ValueError, "field=rebind_detected_ms"):
-                self.verify_rebind(**self.MOVED)
+        # An explicit null is valid above, but the field itself is required.
+        with self.assertRaisesRegex(ValueError, "field=rebind_detected_ms"):
+            verify_kernel_rebind(self.MOVED)
         with self.assertRaisesRegex(ValueError, "field=rebind_verified"):
             verify_kernel_rebind(dict(phase_evidence=[]))
 

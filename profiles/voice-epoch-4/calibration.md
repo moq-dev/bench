@@ -67,8 +67,8 @@ effect, but its one-seed WER is within the spread of the retained Epoch 4
 captures, so it is not treated as independently established. The Epoch 4 point
 keeps the lower ENR and the longer lead. MoQ JS WER exceeds the 20% Clean
 reference in all three seeds, while Chrome default also exceeds that reference
-in the retained single-seed table. The entity column still needs a three-seed browser
-publication sweep before it can be used to rank the rows.
+in the retained single-seed table. The three-seed sweep below reports entity
+accuracy and speech coverage for each browser row.
 
 ## Three-seed browser AEC sweep
 

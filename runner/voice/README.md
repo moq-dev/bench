@@ -35,7 +35,7 @@ publisher, static reports, synthetic data and the site all read it through
 - **Stage an epoch:** add its policy folder and its entry in
   [`epochs.toml`](../../profiles/voice/epochs.toml), and set `staged`. `--epoch <n>` on `runner.voice`, `publish` and
   `grader/voice-calibrate` then restarts the command in that epoch, and `BENCH_VOICE_EPOCH` carries it to every
-  child process. A selected retired epoch can be inspected, but only the active epoch is published by default.
+  child process. Only active and staged epochs can be selected. Only the active epoch can be published.
 - **Cut over:** move `active` to it and remove `staged`. Retired epochs stay listed so that their runs stay readable.
 
 ## Adapter contract

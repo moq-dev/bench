@@ -312,8 +312,8 @@ It prints Markdown tables, writes `.tmp/voice-calibrate/verify.json` (override w
 
 ```sh
 nix develop --command grader/voice-calibrate --verify             # the active epoch
-nix develop --command grader/voice-calibrate --verify --epoch <n>  # an explicitly selected epoch
-nix develop --command grader/voice-calibrate --verify --all-epochs # every listed epoch, including retained ones
+nix develop --command grader/voice-calibrate --verify --epoch <n>  # an active or staged epoch
+nix develop --command grader/voice-calibrate --verify --all-epochs # active and staged epochs
 ```
 
 Voice policy, pilot, and calibrator changes must also run `just ci` (or

@@ -28,16 +28,9 @@ from .voice.matrix import POLICY, VOICE_ROWS, VoiceCell, VoiceRow, latency_budge
 
 class Early(VoiceCell):
     def profile_text(self, seed):
-        """Move the fixture's rotation and mid-turn loss earlier. Keep the full kernel loss window."""
+        """Move the fixture's address change earlier."""
         data = tomllib.loads(super().profile_text(seed))
-        policy = scenario_policy(self.profile)
-        steps = data[policy["direction"]]["steps"]
-        if "rebind_ms" in policy:
-            steps[0]["at"] = "0.5s"
-        elif policy.get("start_ms") == 1500:
-            # Half the lead-in still leaves over half the stream outside the blackout.
-            steps[0]["at"] = "0.75s"
-            steps[1]["at"] = f"{0.75 + policy['blackout_ms'] / 1000:g}s"
+        data["up"]["steps"][0]["at"] = "0.5s"
         return tomli_w.dumps(data)
 
 
@@ -318,11 +311,11 @@ class VoiceNetem(Isolated):
 
     @on_linux
     def test_unfair_replies_void_the_run(self):
-        # With 50 payloads sent up front, less than half of the reply is left for the loss.
-        long_tts = "tts-blackout-500-mid"
-        cases = [(VoiceCell("moq-native-direct", long_tts), {"burst": 100}),
-                 (VoiceCell("moq-native-direct", long_tts), {"speed": 1000}),
-                 (VoiceCell("ws-opus", long_tts), {"speed": 1})]
+        # With 100 payloads sent up front, less than half of the reply is left for the loss.
+        short_tts = "tts-blackout-500-mid"
+        cases = [(VoiceCell("moq-native-direct", short_tts), {"burst": 100}),
+                 (VoiceCell("moq-native-direct", short_tts), {"speed": 1000}),
+                 (VoiceCell("ws-opus", short_tts), {"speed": 1})]
         reasons = ("unsent when the downlink blackout began", "outran the shared schedule", "fell behind the shared schedule")
         for (_, change), reason, result in zip(cases, reasons, self.calls(cases, seconds=3.5), strict=True):
             with self.subTest(change), self.assertRaisesRegex(ValueError, reason):
