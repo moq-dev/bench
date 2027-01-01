@@ -143,10 +143,16 @@ Implementation steps:
     6. Keep staged-epoch `SCHEMA_VERSION` iteration vs. forever-immutable
        published epochs (profiles and grader formulas), mandatory pairing of
        conditional perceptual scores (VMAF, ViSQOL, DNSMOS, AECMOS) with
-       coverage and freeze/silence metrics and WER with speech coverage and
-       turn delay, and raw receipts + playable MP4/WAV evidence per cell.
-    7. Keep heat shading strictly for objective delivery completeness and
-       neutral paired trade-off reporting without picking winners.
+       coverage, freeze/silence, and bitrate context—and WER with speech
+       coverage, turn delay, and trailing loss—in machine-readable outputs,
+       detail tables, and cell drill-downs (allowing human-facing overview
+       views on `bench.moq.dev` to use clean headline numbers with progressive
+       disclosure), and raw receipts + playable MP4/WAV evidence surfaced with
+       visual stills and audio waveforms per cell.
+    7. Keep human-scannable visual severity cues alongside inline images,
+       video, and audio while forbidding opaque composite scores or declared
+       overall winners without human studies and keeping full paired frontiers
+       and raw evidence one click away.
     8. Keep thin adapters over shipped CLIs/SDKs with no bespoke media
        pipelines, jitter buffers, reconnect loops, scrapers, or monkey-patches,
        landing missing capabilities upstream in `moq-dev/moq` or
@@ -210,3 +216,4 @@ Implementation steps:
 - [Fix publish macOS portability, Worker range/HEAD gating, and cache-scope blind spots](/quest/m3/fix-publish-macos-worker-and-cache-scopes.md) - sibling `test_cache.py` and `flake.nix` hardening
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m4/retire-voice-moq-native-crate.md) - updates its step referencing the deleted `AGENTS.md` Cargo bullet
 - [Prune Voice Epoch 3 execution compatibility branches after Epoch 4 cutover](/quest/m3/prune-voice-epoch-3-compat.md) - deletes the Epoch 3 compat code whose temporary caveats are removed from `AGENTS.md`
+- [Redesign A/V home page with visual hero, human scorecard, and severity cues](/quest/m3/redesign-av-home-for-humans.md) - implements the updated Rules 6–7 progressive disclosure and visual severity cues on `bench.moq.dev`

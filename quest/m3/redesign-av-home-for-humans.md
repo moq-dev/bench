@@ -1,0 +1,134 @@
+# [M] Redesign A/V home page with visual hero, human scorecard, and severity cues
+
+## Goal
+
+Make the Video Calls landing pages (`/` and `/livetok-parity/`) immediately
+digestible for a human visitor: open with a curated visual hero showing real
+video stills, filmstrips, and click-to-play clips beside 4 clean headline
+numbers; replace the 8-line-per-cell monochrome matrix with clean single-value
+headline cells, readable visual severity cues, a direction/stack switcher, and
+progressive disclosure of full paired context and caveats.
+
+Boundaries:
+
+- Preserve all raw data rigor: `readout()` keeps returning mandatory paired
+  companions, and hover/focus tooltips, detail pages, `run.json`, `summary.json`,
+  `results.md`, and `llms.txt` keep full paired context and seed spreads per
+  `AGENTS.md` Rule 6.
+- Never introduce an opaque composite score or "Winner" badge (`AGENTS.md`
+  Rule 7).
+- Leave A/V scenario, cell, and comparator page redesigns to
+  [Redesign A/V scenario, cell, and comparator pages with inline video and frame galleries](/quest/m3/redesign-av-scenario-and-compare.md).
+
+## Plan
+
+Decided 2026-12-31 (maintainer, `/quest-plan` from live `bench.moq.dev` audit):
+
+- ✅ Lead `/` and suite home pages with a curated visual hero (flagship
+  impaired scenario, protocol leads, real images + click-to-play video + 4
+  headline numbers) and a one-click toggle between protocol leads and all
+  stacks (rejected: dumping every stack/scenario into a raw matrix at the top;
+  creating a separate landing page away from results).
+- ✅ Show clean single headline numbers with readable visual severity cues in
+  the overview matrix while moving seed ranges, paired coverage/bitrate/copy
+  counts, and methodology caveats into tooltips, `<details>` drawers, and
+  drill-down pages (rejected: keeping 6–8 inline lines per cell; keeping
+  trade-off views flat monochrome; inventing a single composite grade).
+
+Implementation steps:
+
+- **Shared visual severity system (`site/src/lib/heat.ts`, `site/src/styles/global.css`)**:
+  - Extend `heat.ts` beyond objective completeness (`video.frames_received_pct`,
+    `audio.audio_coverage_pct`, `audio.silence_pct`) to support grounded
+    human-scannable severity tones across all scored headline metrics
+    (`metric.better !== "none"`):
+    - Use explicit, domain-grounded severity scales (e.g., `freeze_pct` 0% ->
+      >2% -> >10% -> >25%; video/audio `latency_ms.p95` <=150 ms -> <=400 ms ->
+      <=1000 ms -> >1000 ms; `vmaf.mean` >=90 -> >=75 -> >=55 -> <55;
+      `visqol_mos` >=4.0 -> >=3.2 -> <3.2; `lip_sync_ms.p50` |x| <=45 ms
+      ITU-R BT.1359 -> <=125 ms -> >125 ms; `time_to_720p_ms` <=1 s -> <=3 s ->
+      <=8 s -> >8 s; plus coverage/silence completeness scales).
+    - Keep non-scored costs (`better === "none"`, e.g. bitrate, CPU, peak RSS)
+      strictly neutral.
+    - Maintain WCAG AA (`>= 4.5:1`) contrast across every step in both light
+      and dark color schemes, verified mechanically in `site/test/lib.test.ts`.
+- **Reusable visual clip card (`site/src/components/AvClipCard.astro`) and A/V
+  Hero (`site/src/components/AvHero.astro`)**:
+  - Build a clean, reusable `AvClipCard.astro` (also reused on scenario pages)
+    that shows for one measured cell:
+    - Stack name with protocol accent + link to the cell evidence page and
+      `/compare/?a=...`.
+    - Media frame showing `worst.webp` (or `poster.webp`) from
+      `site/src/lib/previews.ts` with the plain-English moment badge (e.g.
+      `"Longest freeze (2.1 s)"`, `"Dropped to 180p"`, `"Steady 720p"`), a
+      compact toggle to view the 4-frame `strip.webp` filmstrip, and a Play
+      button that swaps in `<video controls autoplay playsinline poster={poster.webp} src="...comparison.mp4">`
+      on click (gracefully falling back to `<video controls preload="metadata">`
+      if previews are absent).
+    - 4 crisp headline stat chips with severity tones: **Video delay**
+      (`video.latency_ms.p95`), **Frozen** (`video.freeze_pct`), **Picture**
+      (`video.vmaf.mean`), and **Sound** (`audio.audio_coverage_pct` or
+      `audio.visqol_mos`), with full paired context & seed spread in each
+      chip's tooltip (`data-tip` / `data-lines`).
+  - Add `AvHero.astro` at the top of `site/src/components/Suite.astro`:
+    - Dynamically pick a flagship impaired scenario in the current suite
+      (`cellular-step` or `av-bloat` for `bufferbloat`; `bw-drop` or
+      `lossy-wifi` for `livetok-parity`; falling back to the first impaired
+      scenario in the suite).
+    - Show curated protocol leads (one representative stack per protocol
+      present—e.g. Chrome WebRTC P2P, LiveKit SFU, MoQ JS Relay, MoQ Native
+      Direct, plus QMux/HLS when Epoch 2 is present—with a clean link to the
+      scenario's full visual gallery & comparator).
+    - Rewrite the `Suite.astro` lede copy in plain, human language (removing
+      the old "Orange shading marks missing frames or sound only..." prose).
+- **Decluttered, scannable Matrix (`site/src/components/Matrix.astro`,
+  `site/src/lib/views.ts`)**:
+  - Reorder `VIEWS` so human-felt quality comes first (`Frozen picture`,
+    `Video delay`, `Picture quality`, `Sound received`, `Voice quality`,
+    `Lip sync`, `Time to 720p`, `Frames received`, `Audio delay`), defaulting
+    to `Frozen picture`.
+  - Simplify each matrix cell face to **1 crisp headline number** with its
+    severity shade (removing the inline seed range, paired coverage/bitrate/
+    offered bitrate, and simulcast copy lines from the cell face) while
+    attaching the full paired readout (`readout(run, cell, view.key).paired`,
+    `copies()`, seed range, IQR, and per-seed values) to the cell's hover/focus
+    tooltip (`data-lines`) and accessible screen-reader text.
+  - Add clean CSS-only segmented controls above the matrix:
+    - **Direction switcher (`Sending` / `Receiving`)** so the table shows 1
+      spacious column per scenario instead of 8 cramped columns (displaying
+      symmetric single-run direct stacks under both directions with a subtle
+      note, and keeping playback-relay `Not measured` behavior intact on
+      `Sending`).
+    - **Stack scope switcher (`Protocol leads` / `All stacks`)** defaulting to
+      `All stacks` or `Protocol leads` cleanly so the overview never overflows
+      unnecessarily while keeping every measured cell in HTML and one click
+      away.
+  - Fold `Notes` (`Not equal here`) under `Matrix.astro` behind `<details>`
+    (`fold` prop, matching Voice), and include a small preview thumbnail from a
+    lead stack in `"The networks"` cards at the bottom of `Suite.astro`.
+- **Tests & documentation**:
+  - Update `site/test/lib.test.ts` and `site/test/pages.test.ts` to verify:
+    - Severity shading applies to headline metrics with WCAG `>= 4.5:1`
+      contrast while keeping `better === "none"` metrics neutral and banning
+      composite "winner" labels.
+    - A/V home pages render `AvHero` images (`worst.webp` / `strip.webp`) and
+      on-demand video controls for protocol leads.
+    - Matrix cells display clean single headline numbers while tooltips /
+      accessible attributes and cell/detail pages retain all paired metrics
+      (`video.frames_received_pct`, `video.freeze_pct`, `link.bitrate_bps`,
+      `link.offered_bitrate_bps`, `audio.audio_coverage_pct`,
+      `audio.silence_pct`, and `copies()`).
+    - Staged Epoch 2 synthetic build (`BENCH_AV_EPOCH=2`) continues to pass
+      cleanly with playback-relay `Not measured` handling and `tcp-bloat`.
+  - Update the A/V overview bullets in `site/README.md`.
+  - Run `just check` and `just site`.
+
+## Required
+
+- [Generate media preview stills and audio waveforms for site builds](/quest/m3/generate-site-media-previews.md) - provides `poster.webp`, `worst.webp`, and `strip.webp` previews via `site/src/lib/previews.ts`
+
+## Related
+
+- [Redesign A/V scenario, cell, and comparator pages with inline video and frame galleries](/quest/m3/redesign-av-scenario-and-compare.md) - reuses `AvClipCard.astro` and `heat.ts` severity cues across scenario, cell, and comparator pages
+- [Redesign Voice AI pages with audio waveforms, curated overview, and simpler bars](/quest/m3/redesign-voice-pages-for-humans.md) - parallel human-first redesign for `/voice/`
+- [Slim AGENTS.md context and replace prose rules with mechanical guards](/quest/m3/slim-agents-context-and-guardrails.md) - aligns with the updated `AGENTS.md` Rules 6–7
