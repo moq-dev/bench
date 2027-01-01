@@ -157,6 +157,10 @@ Implementation steps:
     needed so `test_cache.py` passes cleanly.
   - Run `just check` and `just site`.
 
+## Required
+
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes `publish/`, `quest.toml`, and `.github/workflows/bench.yml` until the rehearsed Epoch 4 cutover completes
+
 ## Related
 
 - [Redesign A/V home page with visual hero, human scorecard, and objective completeness cues](/quest/m6/redesign-av-home-for-humans.md) - consumes A/V posters, worst-moment stills, and filmstrips on `/` and suite pages

@@ -84,10 +84,11 @@ Implementation steps:
   - Simplify each lane from 8 cramped columns down to clean human essentials:
     - Stack name + budget pill, Play + compact `Waveform.astro`, **1 clear
       delay number + neutral bar** (`Turn delay` or `Reply delay`), and **1
-      clear loss number + neutral bar** (`Words wrong` or `Reply lost`), with
-      objective completeness/interruption shading and an inline shortfall badge
-      whenever a turn is cut short or speech coverage is degraded (`AGENTS.md`
-      Rules 6–7).
+      clear loss number + bar** (`Words wrong` neutral; `Reply lost`, i.e.
+      `100 - downlink.speech_coverage_pct`, shaded as objective completeness),
+      with objective completeness/interruption shading and an inline shortfall
+      badge whenever a turn is cut short or speech coverage is degraded
+      (`AGENTS.md` Rules 6–7).
     - Keep `uplink.speech_arrived_ms` (arrived vs. finished),
       `uplink.trailing_lost_ms`, `speech_coverage_pct`, seed min–max, and IQR
       in the hover/focus tooltip (`data-lines`), screen-reader text, and cell
@@ -124,12 +125,13 @@ Implementation steps:
       Epoch 4 scenarios (including reply tests and seed-switched views).
     - Curated-leads default + `"Show all stacks"` toggle renders every measured
       Voice cell in HTML and preserves every play link for the middle seed.
-    - Simplified headline lanes keep delay/WER bars neutral, shade only
-      objective completeness/interruption (flagging cut-short or low-coverage
-      rows inline), and retain full paired context (`speech_arrived_ms`,
-      `trailing_lost_ms`, `speech_coverage_pct`, `downlink.added_delay_ms`,
-      `aec.erle_db`, seed spreads) in tooltips, folded tables, cell pages, and
-      `llms.txt`.
+    - Simplified headline lanes keep delay and `Words wrong` (WER) bars
+      neutral, shade objective completeness/interruption (`Reply lost` /
+      speech coverage, trailing loss, outages, flagging cut-short or
+      low-coverage rows inline), and retain full paired context
+      (`speech_arrived_ms`, `trailing_lost_ms`, `speech_coverage_pct`,
+      `downlink.added_delay_ms`, `aec.erle_db`, seed spreads) in tooltips,
+      folded tables, cell pages, and `llms.txt`.
     - Both Voice Epoch 3 and staged Voice Epoch 4 (`BENCH_VOICE_EPOCH=4`) build
       and pass tests cleanly.
   - Update the Voice design invariants in `site/README.md`.

@@ -61,8 +61,8 @@ Implementation steps:
     medoid point (using short readable names and subtle leader lines) so a
     human can tell stacks apart at a glance without hovering every dot.
   - Keep subtle individual seed dots, lowest-coverage annotations on VMAF,
-    outage lane, and full paired hover tooltips; structure the point/label
-    layout cleanly so Epoch 2 swept budget polylines plug right in.
+    outage lane, full paired hover tooltips, and any Epoch 2 swept latency-budget
+    polylines from [Render A/V latency-budget frontiers on bench.moq.dev](/quest/m4/av-latency-frontier-site.md).
 - **Full-size Received-vs-Received comparator
   (`site/src/pages/[suite]/[scenario]/compare.astro`,
   `site/src/scripts/comparator.ts`)**:
@@ -78,7 +78,9 @@ Implementation steps:
     seed so no video ever shows another seed's still).
   - Render a compact **A vs. B 4-metric headline strip** (Delay, Frozen, VMAF,
     Audio) above/beside the pair that updates dynamically as the user switches
-    Stack A, Stack B, mode, or seed.
+    Stack A, Stack B, mode, or seed, including the same inline degraded-delivery
+    shortfall badges on VMAF/Audio whenever frames received, freezes, audio
+    coverage, or silence cross their degradation floor (`AGENTS.md` Rule 6).
 - **Streamlined A/V cell page
   (`site/src/pages/[suite]/[scenario]/[mode]/[adapter].astro`)**:
   - Add a compact **4-number Hero Scorecard** (shading only objective

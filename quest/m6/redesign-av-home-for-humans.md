@@ -49,17 +49,25 @@ Implementation steps:
   `site/src/styles/global.css`)**:
   - Keep `heat.ts` strictly on objective delivery completeness and interruption
     metrics (`video.frames_received_pct`, `video.freeze_pct`,
-    `audio.audio_coverage_pct`, `audio.silence_pct`).
+    `audio.audio_coverage_pct`, `audio.silence_pct`). Add `video.freeze_pct`
+    shading via a site-side key list in `heat.ts` (do **not** flip
+    `objective = true` in published `profiles/av/schema.toml`, so immutable
+    Epoch 1 runs light up immediately and `publish/diff.py`'s completeness
+    section stays unchanged), and update stale neutral-freeze copy in
+    `site/src/lib/heat.ts`, `site/src/components/Suite.astro`,
+    `site/src/lib/files.ts`, and `site/README.md`.
   - Keep subjective trade-offs (`video.latency_ms.p95`, `audio.latency_ms.p95`,
-    `video.vmaf.mean`, `audio.visqol_mos`, `av.lip_sync_ms.p50`,
+    `video.vmaf.mean`, `audio.visqol_mos`, `av_sync.lip_sync_ms.p50`,
     `video.recovery.*`) and non-scored costs (`better === "none"`, e.g. bitrate,
     CPU, peak RSS) strictly neutral (`AGENTS.md` Rule 7).
   - **Degraded-delivery inline shortfall flag (`AGENTS.md` Rule 6)**: whenever
     a cell's completeness or interruption companion crosses a degradation floor
-    (e.g., frames received `< 95%`, freeze `> 10%`, audio coverage `< 95%`),
-    render a compact inline shortfall badge beside the neutral headline value
-    (e.g., `30% frames` or `25% frozen`) so an incomplete capture (such as VMAF
-    92 over 30% delivered frames) never looks clean in an overview cell.
+    (e.g., frames received `< 95%`, freeze `> 10%`, audio coverage `< 95%`, or
+    `audio.silence_pct > 5%`), render a compact inline shortfall badge beside
+    the neutral headline value (e.g., `30% frames`, `25% frozen`, or `27%
+    silent`) so an incomplete or silent capture (such as VMAF 92 over 30%
+    delivered frames, or ViSQOL over 27% silence) never looks clean in an
+    overview cell.
   - Maintain WCAG AA (`>= 4.5:1`) contrast across every heat step in both light
     and dark color schemes, verified mechanically in `site/test/lib.test.ts`.
 - **Reusable visual clip card (`site/src/components/AvClipCard.astro`) and A/V
@@ -129,7 +137,9 @@ Implementation steps:
     - Degraded-delivery inline flagging holds mechanically: a synthetic cell
       with high VMAF (e.g. 92) and poor frame delivery (e.g. 30% frames
       received) stays neutral and displays an inline shortfall flag on the
-      `Picture quality` view.
+      `Picture quality` view, and a synthetic cell with high ViSQOL and heavy
+      `audio.silence_pct` (e.g. 27% silence) displays an inline silence
+      shortfall flag on `Voice quality` and `Audio delay`.
     - A/V home pages render `AvHero` images (`worst.webp` / `strip.webp`) and
       on-demand video controls for protocol leads.
     - Matrix cells display clean single headline numbers while tooltips /
