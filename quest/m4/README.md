@@ -29,12 +29,13 @@ profiles and schemas remain immutable while all A/V Epoch 2 additions stage in
 **Epoch 2 scope is frozen** (decided 2027-01-01, maintainer): keep the unified
 cutover for already-landed `moq-js-ws` + `tcp-bloat` + `bundle-sizes.json`,
 `hls-and-ll-hls-arms` (`moq#15050`), `av-epoch-2-latency-budget-sweeps`
-(`moq#15051`), the Epoch 2 alignment fix, and open draft PR `#353`'s phase
-metrics (which wires itself into `verify-epoch-2-hls-ws-and-bundle.md`
-`## Required` if merged); do not stack further features onto Epoch 2—stage new
-A/V capabilities in [m10 (A/V Epoch 3)](/quest/m10/README.md) instead so
-Epoch 2 ships promptly once `#15050` and `#15051` close (`VISION.md`: *"No
-pre-launch perfectionism or held launches"*).
+(`moq#15051`), the Epoch 2 alignment fix, and
+[Add per-phase dynamic metrics for stepped A/V scenarios in Epoch 2](/quest/m4/av-epoch-2-phase-metrics-and-recovery.md)
+(PR `#353`, wired into `verify-epoch-2-hls-ws-and-bundle.md` `## Required`);
+do not stack further features onto Epoch 2—stage new A/V capabilities in
+[m10 (A/V Epoch 3)](/quest/m10/README.md) instead so Epoch 2 ships promptly
+once `#15050` and `#15051` close (`VISION.md`: *"No pre-launch perfectionism or
+held launches"*).
 
 Every quest in `m4` preserves `AGENTS.md` Rules 1–8: H.264 + Opus parity with
 no custom adapter rate control, verified Linux two-netns `tc netem` TCP/UDP
