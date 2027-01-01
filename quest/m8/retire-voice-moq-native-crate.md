@@ -48,7 +48,11 @@ Implementation steps:
   (faster-than-real-time WAV synthesis pacing and per-chunk audio
   arrival/handoff timestamps) and upstream
   [`quest/0.23.x/cli-quic-rebind.md`](https://github.com/moq-dev/moq/blob/main/quest/0.23.x/cli-quic-rebind.md)
-  (automatic migration in the shipped CLI). Keep this capability prerequisite
+  (automatic migration in the shipped CLI). If that upstream revision has
+  already switched `moq.packages.${system}.moq` off Cargo (removing
+  `buildFeatures`), guard or drop `flake.nix:71-73`'s `overrideAttrs`
+  `buildFeatures` append in the same bump so `nix develop` evaluates cleanly.
+  Keep this capability prerequisite
   after Epoch 4 cutover so the replacement CLI can handle address changes
   without adapter intervention. It is separate from the outcome of a run.
   Epoch 3 requires live migration. Epoch 4 disables the crate's manual
@@ -72,25 +76,35 @@ Implementation steps:
     `adapters/moq-native/adapter.py`, update `adapters/README.md`, and migrate
     `adapters/voice-moq-native/test_live.py` onto `adapters/voice_live.py`.
   - Delete the `voice-moq-native` Cargo build branch from `adapters/compile.py`,
-    the `cargo build` step from `publish/ci/measure`, and the `cargo` /
-    `voice-moq-native` assertions from `site/test/workflow.test.ts`.
-  - Remove `[tests.voice-moq-native]`, `**/*.rs`, `**/Cargo.toml`, and
-    `adapters/*/Cargo.toml` from `quest.toml` (and drop `voice-moq-native` from
-    `[tests.voice-moq-native-netem]`'s `after` list).
+    the `cargo build` step from `publish/ci/measure`, the Cargo-dependency
+    wording from `publish/README.md:147` and `.github/workflows/bench.yml:45`,
+    and the `cargo` / `voice-moq-native` entries in the native Voice build
+    test in `site/test/workflow.test.ts` (lines 552 and 557, while **keeping**
+    line 355's upload-job ban on `cargo` beside the publish write token).
+  - In `quest.toml`, remove `[tests.voice-moq-native]`, drop `voice-moq-native`
+    from `[tests.voice-moq-native-netem]`'s `after` list, drop
+    `adapters/*/Cargo.toml` from `[tests.site]`, add `adapters/moq-native/**`
+    and `adapters/moq_relay.py` to `[tests.voice-moq-native-netem]`
+    (`quest.toml:267`), and add `adapters/moq-native/**` to
+    `[tests.voice-staged-live]` (`quest.toml:292`). **Keep** `**/*.rs` and
+    `**/Cargo.toml` in `[tests.cache-scopes]` (`quest.toml:20`) so adding a
+    new Rust file or `Cargo.toml` anywhere in the repo always re-runs the
+    zero-Rust gate.
   - Delete `cargo_inputs()`, `.rs` dependency scanning, and `cargo` entry
     parsing from `test_cache.py`, and tighten `test_no_new_cargo_crates` into a
     permanent zero-Rust gate asserting both zero `Cargo.toml` manifests and zero
     `*.rs` files in git-tracked `FILES`.
-  - Remove `adapters/voice-moq-native/src/caller.rs` from
-    `adapters/test_integrity_lint.py`'s `test_every_source_is_scanned_to_its_end`
-    (plus any `adapters/voice-moq-native/src/relay.rs` allowlist entry from
-    `adapters/integrity_allowlist.json`), and delete `_check_native_override()`
-    from `runner/quick.py` (enabling `moq-native-*` Voice rows with
-    `--override-input moq`, updating `runner/README.md`).
-  - Verify zero Cargo crates or `.rs` files remain in the repo and remove
-    `cargo`, `rustc`, and `rustfmt` from `flake.nix`. Propose updating the
-    temporary Rust/Cargo dev-shell note in `AGENTS.md` and `VISION.md` in a
-    maintainer-approved follow-up.
+  - In `adapters/test_integrity_lint.py`, remove `adapters/voice-moq-native/src/caller.rs`
+    (line 265) along with the now-dead `.rs`/`rust` lexer, nested-comment
+    branch, sample, and `a.rs` rule tests (lines 18, 28, 93, 261, and rule
+    cases), remove any `adapters/voice-moq-native/src/relay.rs` allowlist entry
+    from `adapters/integrity_allowlist.json`, and delete
+    `_check_native_override()` from `runner/quick.py` (enabling `moq-native-*`
+    Voice rows with `--override-input moq`, updating `runner/README.md`).
+  - Verify zero Cargo crates or `.rs` files remain in the repo, remove
+    `cargo`, `rustc`, and `rustfmt` from `flake.nix`, and (with maintainer
+    approval for the rule edit) remove the temporary Rust/Cargo dev-shell note
+    from `AGENTS.md:29` and the retired-crate clause from `VISION.md:27`.
 - Run `just check` and `just ci`, including Epoch 4 `nat-rebind` non-recovery
   coverage for both direct and relay rows.
 

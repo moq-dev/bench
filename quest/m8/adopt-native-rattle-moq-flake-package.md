@@ -34,7 +34,12 @@ Implementation steps:
   `moq.packages.${system}.moq.overrideAttrs (old: { buildFeatures = old.buildFeatures ++ [ "kodecs-h264-encode" ]; })`
   with the upstream native-Rattle package attribute (or plain
   `moq.packages.${system}.moq` once software `kodecs-h264` encoding is
-  built-in/selected via the upstream Nix interface).
+  built-in/selected via the upstream Nix interface). Note: if upstream `moq`
+  `main` drops `buildFeatures` before
+  [/quest/m8/retire-voice-moq-native-crate.md](/quest/m8/retire-voice-moq-native-crate.md)
+  lands, `flake.nix:71-73` can be guarded with `if old ? buildFeatures` in a
+  small standalone PR so `--override-input moq` (`just quick` and nightly
+  tracking) never fails to evaluate while `flake.lock` stays pinned.
 - Update human-facing stack and encoder copy in `publish/catalog.json`
   (`moq-native-direct`, `moq-native-relay`, `moq-js-direct`, and the
   `kodecs-h264` VMAF note), `publish/voice.json` (`moq-native-direct`,
@@ -44,8 +49,9 @@ Implementation steps:
   `adapter.json` keys, runtime-observed `encoder_backend`/`decoder_backend`
   reporting (`AGENTS.md` Rule 3), and historical published R2 runs untouched
   (`AGENTS.md` Rule 6).
-- Propose updating `"pure-Rust"` wording in `AGENTS.md` and `VISION.md` in a
-  maintainer-approved follow-up rather than editing agent rules unilaterally.
+- With maintainer approval for the rule edit, update `"pure-Rust"` wording in
+  `AGENTS.md:28` and `VISION.md:14` to match the native Rattle `kodecs-h264`
+  encoder.
 - Verify `nix flake check` (or `nix develop --command just check`), `just site`,
   and `just ci` on Linux, confirming live A/V and Voice `moq-native-*` rows
   report runtime-observed software `kodecs-h264` and Opus backends with zero
@@ -53,7 +59,7 @@ Implementation steps:
 
 ## Waiting
 
-- moq-dev/moq: wait until upstream `moq-dev/moq` ships native Rattle/`snek` `packages.${system}.moq` and `packages.${system}.moq-relay` with pure-Rattle `kodecs-h264` software encoding (retiring the Cargo `buildFeatures = [ "kodecs-h264-encode" ]` Nix derivation). Check: `nix eval github:moq-dev/moq#packages.x86_64-linux.moq.drvPath` evaluates a non-Cargo native-Rattle package providing software `kodecs-h264` encoding without `buildFeatures`.
+- moq-dev/moq: wait until upstream `moq-dev/moq` ships native Rattle/`snek` `packages.${system}.moq` and `packages.${system}.moq-relay` with pure-Rattle `kodecs-h264` software encoding (retiring the Cargo `buildFeatures = [ "kodecs-h264-encode" ]` Nix derivation). Check: `nix eval github:moq-dev/moq#packages.x86_64-linux.moq --apply 'p: p ? buildFeatures'` returns `false` and `moq-dev/moq` `packages.x86_64-linux.moq` provides software `kodecs-h264` encoding without `openh264`.
 
 ## Required
 
