@@ -80,7 +80,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 				{run.seeds.map((seed) => (
 					<video data-chart class={`s s-${seed}`} controls preload="none" playsinline width="1280" height="360" src={`${base}${seed}/comparison.mp4`} aria-label={`Seed ${seed}: source on the left, received on the right`} />
 				))}
-				{run.kind !== "synthetic" && <Credit />}
+				{run.kind !== "synthetic" && <Credit run={run} />}
 				<Timeline run={run} scenario={scenario} mode={at.mode} />
 			</section>
 

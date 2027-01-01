@@ -172,6 +172,8 @@ export interface AnyRun<S extends { metrics: Seed["metrics"] } = Pick<Seed, "met
 /** A run of live video calls. */
 export interface Run extends AnyRun<Seed> {
 	warmup_s: number;
+	/** The picture every cell plays, a key of `CLIPS`. Epoch 1 predates the choice. */
+	clip?: string;
 	suites: Record<string, { label: string; about: string; scenarios: string[] }>;
 	scenarios: Record<string, Scenario>;
 	notes?: Note[];

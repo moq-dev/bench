@@ -1890,14 +1890,14 @@ class Commands(unittest.TestCase):
 
 
 class Stamped(Folder):
-    def inputs(self, durations=(40, 60)):
-        return stamped.av_inputs(self.root, "stamp", durations)
+    def inputs(self, durations=(40, 60), clip="sintel"):
+        return stamped.av_inputs(self.root, "stamp", durations, clip)
 
     def stamp(self, command, check):
         if command[0] == "sync":
             return
         self.assertEqual(command[2], "--durations")
-        for seconds in command[3:command.index("--cache")]:
+        for seconds in command[3:command.index("--clip")]:
             source = command[1] / seconds
             source.mkdir(parents=True)
             for name in ("video.y4m", "audio.wav"):
@@ -1923,7 +1923,9 @@ class Stamped(Folder):
             self.assertEqual(build.call_count, 4)
             with self.inputs((40,)) as shorter:
                 self.assertEqual((shorter / "40" / "video.y4m").read_text(), "40video.y4m")
-            with patch.object(stamped.stamp, "VIDEO", ("new", "pin")), self.inputs() as other:
+            with patch.dict(stamped.stamp.CLIPS, sintel=("new", "pin")), self.inputs() as other:
+                self.assertNotEqual((other / "40").resolve(), original_40)
+            with self.inputs(clip="tears-of-steel") as other:
                 self.assertNotEqual((other / "40").resolve(), original_40)
             file = original_60 / "video.y4m"
             file.chmod(0o644)

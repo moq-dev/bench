@@ -16,6 +16,8 @@ from grader.av import registry
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = registry.policy()
+# Epoch 1 predates the choice of clip.
+CLIP = POLICY.get("clip", "sintel")
 MOQ_REV = json.loads((ROOT / "flake.lock").read_text())["nodes"]["moq"]["locked"]["rev"]
 SEEDS = (1, 2, 3)
 

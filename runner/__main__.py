@@ -19,6 +19,7 @@ from .batch import measure
 from .build import build
 from .bundle import (TRANSPORT, Diagnostic, diagnostic_flags, diagnostic_source_identity, index,
                      metrics, selected_seeds, selectors, staged, verify_seed)
+from .common import CLIP
 from .host import exclusive, wait_for_quiet
 from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
 from .netns import check_support, mismatch
@@ -144,7 +145,7 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
         bundle = stage / "bundle"
         versions, sources = {}, {}
         durations = sorted({POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario] for cell in cells})
-        with av_inputs(cache, ROOT / "grader/stamp", durations) as inputs:
+        with av_inputs(cache, ROOT / "grader/stamp", durations, CLIP) as inputs:
             for seconds in durations:
                 source = inputs / str(seconds)
                 if len(Video(source / "video.y4m")) != seconds * FPS:

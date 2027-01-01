@@ -1,4 +1,5 @@
 ---
+import Credit from "@/components/Credit.astro";
 import Page from "@/layouts/Page.astro";
 import { comparison, select } from "@/lib/compare";
 import { latest } from "@/lib/data";
@@ -55,7 +56,7 @@ const { label, about } = run.scenarios[key];
 			<div class="plot" />
 			<div class="pair readings" />
 			<noscript>Enable JavaScript to synchronize the videos, or open either cell for individual clips.</noscript>
-			{run.kind !== "synthetic" && <p>Resized, looped and numbered clips from <a href="https://durian.blender.org/">Sintel</a>, © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>. Speech from <a href="https://github.com/google/visqol/tree/v3.3.3/testdata/clean_speech">ViSQOL</a>, Apache 2.0.</p>}
+			{run.kind !== "synthetic" && <Credit run={run} />}
 		</section>
 	)}
 </Page>

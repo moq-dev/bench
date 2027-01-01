@@ -5,14 +5,14 @@ import fcntl
 from pathlib import Path
 
 from grader import perceptual
-from grader.stamp import SPEECH, VIDEO, VOICE_ASSETS, VOICE_MANIFEST, default_cache, fetch
+from grader.stamp import CLIPS, SPEECH, VOICE_ASSETS, VOICE_MANIFEST, default_cache, fetch
 from grader.voice.model import model_dir
 
 
 def prefetch(suite: str = "all", cache: Path | None = None) -> None:
     cache = cache or default_cache()
     if suite in ("av", "all"):
-        for name, asset in (("video", VIDEO), ("speech", SPEECH)):
+        for name, asset in (*CLIPS.items(), ("speech", SPEECH)):
             print(f"fetching {name}")
             fetch(cache, asset)
     if suite in ("voice", "all"):
