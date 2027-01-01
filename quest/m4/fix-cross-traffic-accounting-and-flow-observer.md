@@ -110,11 +110,14 @@ Implementation steps:
     machine into `runner/test_cross_traffic.py` (removing
     `runner/test_cross_traffic_helpers.py` from `quest.toml` if deleted) and
     trim unnecessary wall-clock runtime in `[tests.cross-traffic]` (currently
-    ~60 s in `phase = "fast"`) while strictly preserving fill-floor arming
-    (`>= 0.8 * queue`), startup-recovery exclusion (`TCPLostRetransmit`),
-    post-startup occupancy floors (`>= 200,000` B at 4 Mbit/s and
-    `>= 75,000` B at 1 Mbit/s), and stop-edge sample exclusion; verify at least
-    5 consecutive passes of `python3 -m unittest -v runner.test_cross_traffic`.
+    ~60 s) while **keeping `[tests.cross-traffic]` in `phase = "fast"`** (so
+    concurrent `build-live` compilation never starves real-time backlog
+    sampling and reintroduces `#344` trough flakes) and strictly preserving
+    fill-floor arming (`>= 0.8 * queue`), startup-recovery exclusion
+    (`TCPLostRetransmit`), post-startup occupancy floors (`>= 200,000` B at
+    4 Mbit/s and `>= 75,000` B at 1 Mbit/s), and stop-edge sample exclusion;
+    verify at least 5 consecutive passes of
+    `python3 -m unittest -v runner.test_cross_traffic`.
 - Run `just check` and `just ci`.
 
 ## Hosts

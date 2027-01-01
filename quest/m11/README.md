@@ -15,3 +15,8 @@ Every quest in `m11` keeps published Voice Epochs 1–5 immutable (`AGENTS.md`
 Rule 6), enforces offline deterministic grading with cross-architecture
 calibration (`grader/voice-calibrate --verify`), and avoids bespoke adapter DSP
 or reconnect hacks (`AGENTS.md` Rules 1 & 8).
+[Expand Voice corpus to deterministic multi-speaker and multi-accent set](/quest/m11/voice-multi-speaker-corpus.md)
+owns creating the staged `profiles/voice-epoch-6/` scaffold (`staged = 6` in
+`profiles/voice/epochs.toml`). A dedicated `verify-voice-epoch-6.md` rehearsal,
+`profiles/LOCK.json` update, and `active = 6` cutover quest will be planned
+once the staged Epoch 6 implementation quests near completion.

@@ -2,19 +2,21 @@
 
 ## Goal
 
-Expand `grader/stamp.py`, `grader/video.py`, and staged A/V Epoch 3
-(`profiles/epoch-3/`) beyond the single looped 10 s 720p24→30fps talking-head
-clip (`VISION.md` North-Star Bet #4) with two additional deterministic,
-open-license content fixtures: (1) a native **60 fps high-motion gaming** clip
-(testing rapid motion, bitrate adaptation, and true 60 fps frame cadence), and
-(2) a **sharp-text screen-share** clip (paired with the already-defined
-`screen-share` 1000 ms latency preset, testing crisp UI/code legibility without
-blurry downscaling), while keeping uniform black-box optical barcodes, native
-resolution verification, and Clean gates intact (`AGENTS.md` Rules 4 & 6).
+Expand `grader/stamp.py`, `grader/video.py`, `runner/calibrate.py`, and staged
+A/V Epoch 3 (`profiles/epoch-3/`) beyond the single looped 10 s 720p24→30fps
+talking-head clip (`VISION.md` North-Star Bet #4) with two additional
+deterministic, open-license content fixtures: (1) a native **60 fps high-motion
+gaming** clip (testing rapid motion, bitrate adaptation, and true 60 fps frame
+cadence), and (2) a **sharp-text screen-share** clip (paired with the
+already-defined `screen-share` 1000 ms latency preset, testing crisp UI/code
+legibility without blurry downscaling), while keeping uniform black-box
+optical barcodes, native resolution verification, and Clean gates intact
+(`AGENTS.md` Rules 4 & 6).
 
 ## Plan
 
-Decided 2027-01-01 (maintainer, `/quest-plan` vision backlog audit):
+Decided 2027-01-01 (maintainer, `/quest-plan` vision backlog audit; refined
+after round-1 review):
 
 - ✅ Add 2 orthogonal content classes (high-motion 60 fps gaming + sharp-text
   screen share) alongside talking-head Sintel rather than multiplying every
@@ -40,12 +42,17 @@ Implementation steps:
     by source FPS (`fps = 30 | 60`), canvas dimensions, and content fixture ID
     (keeping Epoch 1 and Epoch 2 hardcoded to 720p30 Sintel for strict Rule 6
     immutability).
-- **Verify codec calibration & Clean gates (`runner/calibrate.py`)**:
-  - Run `python3 -m runner.calibrate` on both new fixtures across software
-    H.264 (`x264` and `kodecs-h264`) to confirm barcode CRC reliability at
-    180p–720p, non-corrupt VMAF floors, and that GPU-less CPU encoding on
-    native 60 fps stays below the Clean `cpu_limited_pct == 0` ceiling on our
-    benchmark host.
+- **Extend `runner/calibrate.py` & verify real-time CPU headroom**:
+  - Extend `runner/calibrate.py` (which currently encodes only 720p Sintel with
+    offline `libx264` and `libopus`) to accept fixture selection and test
+    180p–720p downscaled rungs across both `libx264` and `kodecs-h264`,
+    confirming barcode CRC readability at 180p–720p and non-corrupt Clean VMAF
+    floors on both new clips.
+  - Retain WebRTC's existing `cpu_limited_pct` checks (`runner/transport.py`:
+    `0%` on Clean, `<= 2%` on impaired) and separately verify real-time native
+    60 fps encoding headroom on the GPU-less Linux host (confirming clean
+    `host.py` idle/wait and real-time sender pacing without inventing an
+    unbacked native `cpu_limited_pct` field).
 - **Wire staged Epoch 3 runner, publisher, and site content grouping**:
   - Allow `[scenarios.<name>]` in `profiles/epoch-3/scenarios.toml` to declare
     `content = "talking-head" | "gaming-60fps" | "screen-share"`, propagate
@@ -53,14 +60,15 @@ Implementation steps:
     `publish/run.py`, and `site/`, and keep `profiles/epoch-1/` and
     `profiles/epoch-2/` byte-identical.
 - **Tests**:
-  - Add stamper, 60 fps freeze/cadence oracle, and multi-content `grade()`
-    tests in `grader/test_golden.py` and `grader/test_oracles.py`, plus Epoch 3
-    matrix/cache tests in `runner/test_runner.py` and `test_epochs.py`.
+  - Add stamper, 60 fps freeze/cadence oracle, calibrator, and multi-content
+    `grade()` tests in `grader/test_golden.py` and `grader/test_oracles.py`,
+    plus Epoch 3 matrix/cache tests in `runner/test_runner.py` and
+    `test_epochs.py`.
 - Run `just check` and `just ci`.
 
 ## Required
 
-- [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - Epoch 2 cuts over before Epoch 3 profiles are staged
+- [Add deterministic real-world packet-trace replay engine in runner/netns.py](/quest/m10/deterministic-packet-trace-replay.md) - creates the staged `profiles/epoch-3/` scaffold (`staged = 3`)
 
 ## Hosts
 
@@ -68,5 +76,4 @@ Implementation steps:
 
 ## Related
 
-- [Add deterministic real-world packet-trace replay engine in runner/netns.py](/quest/m10/deterministic-packet-trace-replay.md) - sibling staged A/V Epoch 3 realism upgrade
 - [Add WHEP playback arm in staged A/V Epoch 3](/quest/m10/whep-playback-arm.md) - sibling staged A/V Epoch 3 contender

@@ -17,3 +17,9 @@ cuts over via [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP
 bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md), keeping published
 A/V Epochs 1 and 2 immutable (`AGENTS.md` Rule 6) and all runs 100% offline,
 deterministic, and kernel-verified (`AGENTS.md` Rules 1–8).
+[Add deterministic real-world packet-trace replay engine in runner/netns.py](/quest/m10/deterministic-packet-trace-replay.md)
+owns creating the staged `profiles/epoch-3/` scaffold (`staged = 3` in
+`profiles/av/epochs.toml` and carrying Epoch 2 playback rows forward via
+`registry.SELECTED.number >= 2`). A dedicated `verify-av-epoch-3.md` rehearsal,
+`profiles/LOCK.json` update, and `active = 3` cutover quest will be planned
+once the staged Epoch 3 implementation quests near completion.

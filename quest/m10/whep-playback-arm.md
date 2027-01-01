@@ -55,7 +55,7 @@ Implementation steps:
 
 ## Required
 
-- [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - Epoch 2 cuts over before Epoch 3 contenders are staged
+- [Add deterministic real-world packet-trace replay engine in runner/netns.py](/quest/m10/deterministic-packet-trace-replay.md) - creates the staged `profiles/epoch-3/` scaffold and carries Epoch 2 playback rows (`moq-js-ws`, `hls-ll`, `hls-classic`) forward via `registry.SELECTED.number >= 2`
 
 ## Hosts
 

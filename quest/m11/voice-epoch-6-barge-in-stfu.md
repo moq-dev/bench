@@ -61,7 +61,7 @@ Implementation steps:
 
 ## Required
 
-- [Verify and cut over to Voice Epoch 5](/quest/m6/verify-voice-epoch-5.md) - Voice Epoch 5 cuts over before Epoch 6 is staged
+- [Expand Voice corpus to deterministic multi-speaker and multi-accent set](/quest/m11/voice-multi-speaker-corpus.md) - creates the staged `profiles/voice-epoch-6/` scaffold (`staged = 6`)
 
 ## Hosts
 
@@ -69,5 +69,4 @@ Implementation steps:
 
 ## Related
 
-- [Expand Voice corpus to deterministic multi-speaker and multi-accent set](/quest/m11/voice-multi-speaker-corpus.md) - sibling staged Voice Epoch 6 upgrade
 - [Enable MoQ browser Wasm AEC in staged Voice Epoch 6](/quest/m11/voice-moq-browser-wasm-aec.md) - sibling staged Voice Epoch 6 upgrade
