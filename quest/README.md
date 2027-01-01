@@ -12,7 +12,7 @@ be built and verified in parallel without weakening benchmark integrity.
 - [m0](/quest/m0/README.md): core black-box media stamper & perceptual grader,
   anti-tamper dual 1:1 orchestrator, and all v1 MoQ and WebRTC adapters.
 - [m1](/quest/m1/README.md): public interactive index site (`bench.moq.dev`),
-  R2 artifact publishing, and monthly scheduled runs.
+  R2 artifact publishing, and weekly scheduled runs.
 - [m2](/quest/m2/README.md): Voice AI black-box corpus & offline ASR/TTS/AEC
   graders, self-contained Voice contender harness, and the
   `bench.moq.dev/voice` shootout view.
@@ -27,3 +27,8 @@ be built and verified in parallel without weakening benchmark integrity.
   scenarios (`caller-bloat`, `tts-bloat`) contrasting sustained 1.5 s FIFO
   queue bloat against hard blackouts, gated behind Voice Epoch 4 cutover and
   the shared `runner/cross_traffic.py` cross-traffic core.
+- [m6](/quest/m6/README.md): human-first media-forward site redesign —
+  deterministic visual stills, filmstrips, and Voice stereo waveforms, curated
+  flagship overviews with progressive disclosure, inline video and cropped
+  received-vs-received comparison, while keeping heat shading strictly for
+  objective delivery completeness and interruption.
