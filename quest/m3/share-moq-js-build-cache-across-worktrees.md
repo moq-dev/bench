@@ -12,11 +12,11 @@ across parallel worktrees.
 
 Decided 2027-01-01 (agent, `/quest-plan` from 7-day ClickHouse telemetry audit):
 
-- ✅ Route `adapters/moq-js-build` through `runner/build_cache.py` (`$BENCH_CACHE_DIR/moq-js`)
-  instead of keeping `.tmp/$1` private to each checkout, while preserving the
-  existing `.tmp/{moq-js-relay,voice-moq-js}` output path as an atomic symlink
-  to the read-only cache entry (exact same contract as `adapters/compile.py` and
-  `site/scripts/install`).
+- ✅ Route `adapters/moq-js-build` through `runner/build_cache.py`
+  (`$BENCH_CACHE_DIR/moq-js`) instead of keeping `.tmp/$1` private to each
+  checkout, while preserving the existing `.tmp/{moq-js-relay,voice-moq-js}`
+  output path as an atomic symlink to the read-only cache entry (exact same
+  contract as `adapters/compile.py` and `site/scripts/install`).
 - ✅ Keep full support for local `--override-input moq path:../moq` overrides by
   retaining `adapters/moq-js-build`'s existing content-hash fallback for
   non-`/nix/store` `BENCH_MOQ_SRC`, `BENCH_MOQ_MODULES`, and `BENCH_MOQ_LIBAV`
@@ -50,6 +50,10 @@ Implementation steps:
 
 - linux - exercises `build-live` and `voice-moq-js` against the symlinked cache entry
 
+## Required
+
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes MoQ JS capture build inputs and `quest.toml` until the rehearsed Epoch 4 cutover completes
+
 ## Related
 
-- [Decouple A/V and Voice cache scopes, drop `--all` from `just ci`, and run debug Cargo unit tests](/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - sibling build & test cache efficiency work
+- [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - sibling build & test cache efficiency work
