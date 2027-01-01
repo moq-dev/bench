@@ -219,4 +219,3 @@ Implementation steps:
 - [Fix publish macOS portability, Worker range/HEAD gating, and cache-scope blind spots](/quest/m3/fix-publish-macos-worker-and-cache-scopes.md) - sibling `test_cache.py` and `flake.nix` hardening
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m4/retire-voice-moq-native-crate.md) - updates its step referencing the deleted `AGENTS.md` Cargo bullet
 - [Prune Voice Epoch 3 execution compatibility branches after Epoch 4 cutover](/quest/m3/prune-voice-epoch-3-compat.md) - deletes the Epoch 3 compat code whose temporary caveats are removed from `AGENTS.md`
-- [Redesign A/V home page with visual hero, human scorecard, and severity cues](/quest/m3/redesign-av-home-for-humans.md) - implements the updated Rules 6–7 progressive disclosure and visual severity cues on `bench.moq.dev`

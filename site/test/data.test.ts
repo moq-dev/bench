@@ -197,10 +197,11 @@ test("builds a preview without reply tests, and explains a max latency drawn at 
 		}),
 	);
 	for (const { code, text, broken } of [reaches, beyond]) expect([code, text, broken]).toEqual([0, "", []]);
-	const home = (built: typeof reaches) => built.html.get("/voice/") ?? "";
-	expect(home(reaches)).toContain(legend);
-	expect(home(beyond)).toContain("Turn ends late");
-	expect(home(beyond)).not.toContain(legend);
+	const chart = (built: typeof reaches) => built.html.get("/voice/blackout-1500-mid/") ?? "";
+	expect(chart(reaches)).toContain(legend);
+	expect(chart(beyond)).toContain("Turn ends late");
+	expect(chart(beyond)).not.toContain(legend);
+	expect(texts(reaches.html.get("/voice/") ?? "", ".groups").join()).not.toContain("reply");
 }, 60_000);
 
 /** The synthetic run as epoch 4 has it: an added delay, and a dropout at each place in the reply. One start lost a whole reply. */
@@ -246,14 +247,16 @@ test("a reply dropout shows its start or its added delay by place, and older epo
 	expect(now.llms).toContain(`charts/${mid}.svg`);
 	expect(before.llms).toContain("charts/tts-blackout-2000.svg");
 	expect(before.llms).not.toContain("charts/tts-blackout-500.svg");
-	const reply = (built: typeof now) =>
-		(built.html.get("/voice/") ?? "").split('aria-labelledby="reply"')[1].split("</section>")[0];
+	const reply = (built: typeof now, scenario: string) =>
+		(built.html.get(`/voice/${scenario}/`) ?? "").split('aria-labelledby="price"')[1].split("</section>")[0];
 	const bar = (scenario: string, adapter: string) => {
-		const source = reply(now).split(`<a class="run" href="/voice/${scenario}/${adapter}/"`)[1].split("</a>")[0];
+		const source = reply(now, scenario)
+			.split(`<a class="run" href="/voice/${scenario}/${adapter}/"`)[1]
+			.split("</a>")[0];
 		const [at] = texts(`<a class="run"${source}</a>`, "a");
 		return { at, tip: source.match(/data-lines="([^"]*)"/)?.[1] ?? "" };
 	};
-	expect(texts(reply(now), ".heads")).toEqual([
+	expect([start, mid].flatMap((scenario) => texts(reply(now, scenario), ".heads"))).toEqual([
 		expect.stringMatching(/^Added Starts \S+\sm?s Reply starts Reply lost/),
 		expect.stringMatching(/^\S+\sm?s\sReply delay added Reply lost/),
 	]);
@@ -268,8 +271,9 @@ test("a reply dropout shows its start or its added delay by place, and older epo
 	expect(said(start)).toMatch(/to start, 4\.32\s?s added, \S+ heard, \S+ received, \d+ gaps?/);
 	expect(said(start)).toContain("never arrived, never arrived");
 	expect(said(mid)).toMatch(/4\.32\s?s added, [^,]+ to start, \S+ heard, \S+ received, \d+ gaps?/);
-	expect(reply(before)).toContain("Reply behind, p95");
-	for (const word of ["Reply delay added", "Reply starts", "Added"]) expect(reply(before)).not.toContain(word);
+	const old = reply(before, "tts-blackout-2000");
+	expect(old).toContain("Reply behind, p95");
+	for (const word of ["Reply delay added", "Reply starts", "Added"]) expect(old).not.toContain(word);
 }, 60_000);
 
 const calls = (page: string) => page.startsWith("/voice/");
@@ -320,31 +324,29 @@ test("builds retained A/V runs from before per-role resources were recorded", ()
 });
 
 test("a public build with only video calls has no trace of Voice", () => {
-	const { code, text, home, pages, broken } = cases.videoOnly;
+	const { code, text, html, home, pages, broken } = cases.videoOnly;
 	expect([code, text, broken]).toEqual([0, "", []]);
 	expect(home).not.toContain("noindex");
 	expect(home).not.toContain('class="warning');
 	expect(home).not.toContain("Voice AI");
 	expect(pages.filter(calls)).toEqual([]);
 	expect(pages).toContain("/data/");
+	expect(home).toContain('href="/video/"');
 	// One run has no trend to link to yet.
-	expect(home).not.toContain('href="/trends/"');
+	expect(html.get("/video/")).not.toContain('href="/trends/"');
 	expect(pages).toContain("/trends/");
 });
 
 test("a public build with only Voice calls is about nothing else", () => {
-	const { code, text, home, pages, broken } = cases.voiceOnly;
+	const { code, text, html, home, pages, broken } = cases.voiceOnly;
 	expect([code, text, broken]).toEqual([0, "", []]);
 	expect(home).not.toContain("noindex");
 	expect(home).not.toContain('class="warning');
-	expect(home).not.toContain("Video calls");
-	// The same page answers at both addresses, and search engines keep the one that lasts.
-	expect(home).toContain('rel="canonical" href="https://bench.moq.dev/voice/"');
-	expect(texts(home, "h1")).toEqual(["What a bad network does to a voice AI call"]);
+	expect(home).not.toContain("Video");
 	expect(pages.filter((page) => !calls(page))).toEqual(["/404.html", "/"]);
 	expect(pages).toContain("/voice/");
 	expect(pages).toContain("/voice/data/");
-	expect(home).not.toContain('href="/voice/trends/"');
+	expect(html.get("/voice/")).not.toContain('href="/voice/trends/"');
 	expect(pages).toContain("/voice/trends/");
 });
 
@@ -357,7 +359,6 @@ test("before the first run, a public build only says that there is none", () => 
 	expect([...home.matchAll(/<a [^>]*href="([^"]*)"/g)].map(([, href]) => href).sort()).toEqual([
 		"#main",
 		"/",
-		"https://github.com/moq-dev/bench",
-		"https://github.com/moq-dev/bench",
+		...Array(3).fill("https://github.com/moq-dev/bench"),
 	]);
 });

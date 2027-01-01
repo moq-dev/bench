@@ -1,8 +1,21 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { load, parse } from "@/lib/data";
+import { load, parse, type Run } from "@/lib/data";
+import { type Recording, where } from "@/lib/evidence";
+import { recordings as video } from "@/lib/video";
+import { recordings as talk } from "@/lib/voice/chart";
+import type { VoiceRun } from "@/lib/voice/run";
 
 export const site = join(import.meta.dir, "..");
 export const data = process.env.BENCH_DATA ?? "";
@@ -44,6 +57,21 @@ export function whole<R extends ReturnType<typeof raw> | ReturnType<typeof rawVo
 	return { ...value, kind: "published" };
 }
 
+/** Put every recording that a run's pages draw where they look for it: the synthetic one of the same call, or else of any call. */
+function evidence(root: string, base: string, value: { suite: string }) {
+	const [own, list] =
+		value.suite === "av"
+			? [run, (from: unknown) => video(from as Run)]
+			: [voice, (from: unknown) => talk(from as VoiceRun)];
+	const source = (recording: Recording) => resolve(data, where(own, recording));
+	const [spare] = list(own);
+	for (const recording of list({ ...value, base })) {
+		const file = join(root, where({ base }, recording));
+		mkdirSync(dirname(file), { recursive: true });
+		symlinkSync(existsSync(source(recording)) ? source(recording) : source(spare), file);
+	}
+}
+
 /** Write a data folder that holds one run of each suite, or none. */
 export function folder(held: { av?: ReturnType<typeof raw>; voice?: ReturnType<typeof rawVoice> } = {}): string {
 	const root = mkdtempSync(join(tmpdir(), "bench-site-"));
@@ -57,6 +85,7 @@ export function folder(held: { av?: ReturnType<typeof raw>; voice?: ReturnType<t
 		if (value) {
 			mkdirSync(join(root, `runs/${suite}`), { recursive: true });
 			writeFileSync(join(root, run), JSON.stringify(value));
+			evidence(root, `/runs/${suite}/`, value);
 		}
 		writeFileSync(join(root, pointer), JSON.stringify({ format: 1, suite, kind: "published", runs }));
 	}

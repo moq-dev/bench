@@ -52,9 +52,9 @@ const raw = [
 ];
 ---
 
-<Page run={run} tab="results" protocol={protocol(adapter)} title={`${adapter.label}, ${scenario.label} · Voice AI · bench.moq.dev`} description={`${adapter.label} on ${scenario.label}. The clip, the transcript, how late each moment arrived, and every seed.`}>
+<Page run={run} protocol={protocol(adapter)} title={`${adapter.label}, ${scenario.label} · Voice AI`} description={`${adapter.label} on ${scenario.label}. The clip, the transcript, how late each moment arrived, and every seed.`}>
 	<div class="lede">
-		<p class="crumbs"><a href={`/voice/#${group}`}>{run.groups[group].label}</a><a href={page(name)}>{scenario.label}</a></p>
+		<p class="crumbs"><a href="/voice/">Voice AI</a><a href={page(name)}>{scenario.label}</a></p>
 		<h1>{adapter.label}</h1>
 		<p>{scenario.about}</p>
 		<ul class="facts">{conditions(scenario).map((fact) => <li>{fact}</li>)}</ul>

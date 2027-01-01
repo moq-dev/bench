@@ -1,69 +1,7 @@
-// The questions a reader can ask of the matrix, and how a run's rows are named and ordered.
+// How a run's rows are named and ordered, and how its links read.
 
 import { TABLES as AV_TABLES } from "@/lib/av/registry";
 import type { Adapter, AnyRun, Cell, Link, Mode, Note, Run, Scenario } from "./data";
-
-export interface View {
-	id: string;
-	label: string;
-	/** The metric that leads each cell. Objective completeness views are shaded; trade-offs are neutral. */
-	key: string;
-	/** Context printed under it, besides whatever the metric itself requires. */
-	also: string[];
-}
-
-/** Objective completeness views come first; subjective trade-offs follow as neutral stats with paired context. */
-export const VIEWS: View[] = [
-	{
-		id: "frames",
-		label: "Frames received",
-		key: "video.frames_received_pct",
-		also: ["video.effective_fps", "video.unreadable_frames"],
-	},
-	{
-		id: "sound",
-		label: "Sound received",
-		key: "audio.audio_coverage_pct",
-		also: ["audio.silence_pct"],
-	},
-	{
-		id: "freeze",
-		label: "Frozen picture",
-		key: "video.freeze_pct",
-		also: ["video.max_freeze_ms", "video.cadence_jitter_ms"],
-	},
-	{
-		id: "video-delay",
-		label: "Video delay",
-		key: "video.latency_ms.p95",
-		also: ["video.latency_ms.p50"],
-	},
-	{
-		id: "picture",
-		label: "Picture quality",
-		key: "video.vmaf.mean",
-		also: [],
-	},
-	{ id: "voice", label: "Voice quality", key: "audio.visqol_mos", also: [] },
-	{
-		id: "audio-delay",
-		label: "Audio delay",
-		key: "audio.latency_ms.p95",
-		also: ["audio.latency_ms.p50"],
-	},
-	{
-		id: "sync",
-		label: "Lip sync",
-		key: "av_sync.lip_sync_ms.p50",
-		also: ["av_sync.lip_sync_ms.abs_p95", "av_sync.within_45ms_pct"],
-	},
-	{
-		id: "startup",
-		label: "Time to 720p",
-		key: "startup.time_to_720p_ms",
-		also: ["startup.time_to_first_frame_ms", "startup.time_to_first_audio_ms"],
-	},
-];
 
 /** Tables on a scenario page. */
 export const TABLES = AV_TABLES;
@@ -128,6 +66,16 @@ export function protocol({ transport }: Pick<Adapter, "transport">): Protocol {
 export function short({ label }: Pick<Adapter, "label">): string {
 	return label
 		.replace(/\b(WebRTC|MoQ|WebSocket|Direct|Relay|SFU|P2P)\b/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+/** Name a stack right after its protocol, in as few letters as tell it apart. MoQ over a WebSocket still says MoQ. */
+export function nick({ label, transport }: Pick<Adapter, "label" | "transport">): string {
+	return label
+		.replace(PROTOCOLS[protocol({ transport })], "")
+		.replace(/\b(SFU|P2P)\b/g, "")
+		.replace(/\b(Direct|Relay|Tuned)\b/g, (word) => word.toLowerCase())
 		.replace(/\s+/g, " ")
 		.trim();
 }
@@ -233,4 +181,15 @@ export function day(run: Pick<AnyRun, "started_at">): string {
 		day: "numeric",
 		timeZone: "UTC",
 	});
+}
+
+/** Put neighbors of the same kind together, in order. */
+export function bunch<T>(items: T[], kind: (item: T) => string): { label: string; items: T[] }[] {
+	const found: { label: string; items: T[] }[] = [];
+	for (const item of items) {
+		const last = found.at(-1);
+		if (last?.label === kind(item)) last.items.push(item);
+		else found.push({ label: kind(item), items: [item] });
+	}
+	return found;
 }

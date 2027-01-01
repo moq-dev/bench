@@ -21,8 +21,7 @@ const tables = run.tables ?? tablesFor(run);
 
 <Page
 	run={run}
-	tab="data"
-	title={`Method & data · ${voice ? "Voice AI · " : ""}bench.moq.dev`}
+	title={`Method & data · ${voice ? "Voice AI" : "Video"}`}
 	description={voice ? "How the Voice benchmark runs, what is not equal between stacks, what each metric means, and the JSON behind every number." : "How the benchmark runs, what each metric means, and the JSON behind every number."}
 >
 	{voice ? <VoiceMethod run={latest("voice")} /> : <Method run={latest()} />}

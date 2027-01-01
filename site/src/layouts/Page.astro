@@ -1,41 +1,38 @@
 ---
-import "@fontsource-variable/bricolage-grotesque/wght.css";
 import "@fontsource-variable/dm-sans/wght.css";
+import "@fontsource-variable/public-sans/wght.css";
 import "@/styles/global.css";
+import github from "@/drawn/github.svg?url";
+import logo from "@/drawn/logo.svg?url";
 import { type AnyRun, runs } from "@/lib/data";
-import { DARK, LIGHT, variables } from "@/lib/heat";
 import { day, type Protocol } from "@/lib/views";
 
 interface Props {
-	title: string;
+	/** What the page is about. The home page is about all of it. */
+	title?: string;
 	description: string;
-	/** The newest run, which sets the tabs, the stamp and the warnings. Before the first run there is none. */
+	/** The run that the page shows, which sets the stamp. Before the first run there is none. */
 	run?: AnyRun;
-	/** The open tab. */
-	tab?: string;
-	/** Where search engines should look, if not here. */
-	canonical?: string;
+	/** Say nothing of the run in the footer, where the page shows no number of it. */
+	bare?: boolean;
 	/** What the page's one stack speaks, which colors its charts. */
 	protocol?: Protocol;
 }
 
-const { title, description, run, tab, canonical = Astro.url.pathname, protocol } = Astro.props;
+const { title, description, run, bare = false, protocol } = Astro.props;
+const name = title ? `${title} · MoQ Benchmarks` : "MoQ Benchmarks";
 const root = run?.suite === "voice" ? "/voice/" : "/";
-const tabs = run && [
-	...("suites" in run
-		? Object.entries(run.suites as Record<string, { label: string }>).map(([id, suite], i) => ({ id, href: i ? `/${id}/` : "/", label: suite.label }))
-		: [{ id: "results", href: root, label: "Results" }]),
-	// One run has no trend. Its page is still there for whoever has the link.
-	...(runs(run.suite).length > 1 ? [{ id: "trends", href: `${root}trends/`, label: "Trends" }] : []),
-	{ id: "data", href: `${root}data/`, label: "Method & data" },
-];
-const kinds = runs().length && runs("voice").length ? ([["av", "/", "Video calls"], ["voice", "/voice/", "Voice AI"]] as const) : [];
+const suites = (
+	[
+		["av", "/video/", "Video"],
+		["voice", "/voice/", "Voice AI"],
+	] as const
+).filter(([suite]) => runs(suite).length);
 const warnings = {
 	published: "",
 	preview: "Local preview. Partial, unpublished measurements. Do not share.",
 	synthetic: "Synthetic data. Every number here is made up.",
 };
-const heat = `:root{${variables(LIGHT)}}@media (prefers-color-scheme:dark){:root{${variables(DARK)}}}`;
 ---
 
 <!doctype html>
@@ -43,48 +40,59 @@ const heat = `:root{${variables(LIGHT)}}@media (prefers-color-scheme:dark){:root
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<title>{title}</title>
+		<title>{name}</title>
 		<meta name="description" content={description} />
 		{run?.kind !== "published" && <meta name="robots" content="noindex, nofollow" />}
-		<meta property="og:title" content={title} />
+		<meta property="og:title" content={name} />
 		<meta property="og:description" content={description} />
-		<link rel="canonical" href={new URL(canonical, Astro.site)} />
+		<link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 		{run && <link rel="alternate" type="application/json" href={run.suite === "voice" ? "/voice-latest.json" : "/latest.json"} title="Latest run" />}
-		<meta name="color-scheme" content="light dark" />
-		<meta name="theme-color" content="#f7f9fc" media="(prefers-color-scheme: light)" />
-		<meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)" />
-		<style is:inline set:html={heat} />
+		<meta name="color-scheme" content="dark" />
+		<meta name="theme-color" content="#0f172a" />
 	</head>
 	<body>
 		<a class="skip" href="#main">Skip to content</a>
 		{run && warnings[run.kind] && <p class={`warning ${run.kind}`}><strong>{warnings[run.kind]}</strong></p>}
 		<header class="masthead">
-			<a class="mark" href="/">bench<span>.moq.dev</span></a>
-			{kinds.length > 0 && (
-				<nav class="kinds" aria-label="Benchmark">
-					{kinds.map(([suite, href, label]) => <a href={href} aria-current={suite === run?.suite ? "true" : undefined}>{label}</a>)}
+			<a href="/"><img src={logo} alt="MoQ Benchmarks" width="40" height="40" /></a>
+			{!bare && (
+				<nav aria-label="Benchmarks">
+					{suites.map(([suite, href, label]) => <a class:list={{ scribble: suite === run?.suite }} href={href} aria-current={suite === run?.suite ? "true" : undefined}>{label}</a>)}
 				</nav>
 			)}
-			{tabs && (
-				<nav class="tabs" aria-label="Main">
-					{tabs.map((item) => <a href={item.href} aria-current={item.id === tab ? "page" : undefined}>{item.label}</a>)}
-				</nav>
-			)}
+			<a class="code" href="https://github.com/moq-dev/bench"><img src={github} alt="Code on GitHub" width="28" height="28" /></a>
 		</header>
 		<main id="main" data-protocol={protocol}><slot /></main>
 		<footer>
-			{run && (
+			{run && !bare && (
 				<p>
-					Run of {day(run)}, epoch {run.epoch}, schema {run.schema_version}, commit{" "}
-					<a href={`https://github.com/moq-dev/bench/commit/${run.commit}`}><code>{run.commit.slice(0, 7)}</code></a>.{" "}
+					<a href={`${root}data/`}>Method & data</a>
+					{/* One run has no trend. Its page is still there for whoever has the link. */}
+					{runs(run.suite).length > 1 && <a href={`${root}trends/`}>Trends</a>}
 					<a href={`${run.base}run.json`}>JSON</a>
+					<span>Run of {day(run)}, epoch {run.epoch}, schema {run.schema_version}, commit <a href={`https://github.com/moq-dev/bench/commit/${run.commit}`}><code>{run.commit.slice(0, 7)}</code></a></span>
 				</p>
 			)}
-			<p>
-				Built by the MoQ project, which also competes here. The{" "}
-				<a href="https://github.com/moq-dev/bench">{run ? "code, rules and raw evidence" : "code and rules"}</a> are open.
-			</p>
+			<p>Run by the MoQ project, which also competes here. <a href="https://github.com/moq-dev/bench">Check our work</a>.</p>
 		</footer>
 	</body>
 </html>
+
+<style>
+	nav {
+		display: flex;
+		gap: 1.75rem;
+	}
+
+	footer p {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem 1.25rem;
+		max-width: none;
+	}
+
+	footer p:last-child {
+		display: block;
+	}
+</style>

@@ -1,0 +1,259 @@
+---
+// Every stack against every test, one question at a time. A face says how bad an answer is, and never looks happier
+// than what is missing from it.
+import { face } from "@/lib/pen";
+import type { Tone } from "@/lib/severity";
+import { bunch, PROTOCOLS, type Protocol } from "@/lib/views";
+import Choice from "./Choice.astro";
+
+interface Answer {
+	text: string;
+	tone: Tone;
+	/** What is missing from the number, printed under it. */
+	beside: string[];
+}
+
+interface Props {
+	label: string;
+	/** The questions, each with its key in every cell's `answers`. */
+	views: { id: string; label: string }[];
+	columns: { label: string; href: string; group?: string }[];
+	rows: {
+		protocol: Protocol;
+		nick: string;
+		/** When to show the row, if not always. */
+		only?: string;
+		cells: ({ href: string; tip: string; lines: string[]; answers: Record<string, Answer | undefined> } | { href?: string; gap: string; reason: string })[];
+	}[];
+}
+
+const { label, views, columns, rows } = Astro.props;
+const TONES = [0, 1, 2, 3] as const;
+/** More than one of each face, so a row of them looks drawn. */
+const LOOKS = [0, 1, 2];
+const groups = bunch(columns, ({ group = "" }) => group);
+const SAID = ["good", "fair", "bad", "broken"];
+---
+
+<svg class="hide" aria-hidden="true">
+	{TONES.flatMap((tone) => LOOKS.map((look) => {
+		const { strokes, eyes } = face(tone, tone * 17 + look * 5 + 2);
+		return <symbol id={`face-${tone}-${look}`} viewBox="0 0 40 40"><path d={strokes} />{eyes.map(([x, y]) => <ellipse cx={x} cy={y} rx="1.9" ry="2.6" />)}</symbol>;
+	}))}
+</svg>
+
+<div class="faces">
+	<div class="bar">
+		<Choice name="view" legend="Show" options={views.map(({ id, label }) => ({ value: id, label }))} start={views[0].id} />
+		<slot />
+	</div>
+	<div class="scroll" role="region" aria-label={label} tabindex="0">
+		<table style={`--count:${columns.length}`}>
+			<thead>
+				{groups.some((group) => group.label) && <tr class="groups"><td class="track" />{groups.map(({ label, items }) => label ? <th scope="colgroup" colspan={items.length}>{label}</th> : <td class="track" colspan={items.length} />)}</tr>}
+				<tr>
+					<th scope="col"><span class="hide">Stack</span></th>
+					{columns.map((column) => <th scope="col"><a href={column.href}>{column.label}</a></th>)}
+				</tr>
+			</thead>
+			<tbody>
+				{rows.map(({ protocol, nick, only, cells }, y) => (
+					<tr class={only}>
+						<th scope="row"><b>{PROTOCOLS[protocol]}</b> {nick}</th>
+						{cells.map((cell, x) => (
+							<td>
+								{"gap" in cell ? (
+									cell.href ? <a href={cell.href} class="none" data-tip={cell.reason}>{cell.gap}</a> : <span class="none" title={cell.reason}>{cell.gap}</span>
+								) : (
+									<a href={cell.href} data-tip={cell.tip} data-lines={cell.lines.join("|")}>
+										{views.map(({ id }) => {
+											const answer = cell.answers[id];
+											return answer ? (
+												<span class={`v v-${id}`}>
+													<svg class={`face f${answer.tone}`} role="img" aria-label={SAID[answer.tone]}><use href={`#face-${answer.tone}-${(7 * y + 3 * x) % LOOKS.length}`} /></svg>
+													<b>{answer.text}</b>
+													{answer.beside.map((text) => <small>{text}</small>)}
+												</span>
+											) : <span class={`v v-${id} none`}>n/a</span>;
+										})}
+									</a>
+								)}
+							</td>
+						))}
+					</tr>
+				))}
+			</tbody>
+		</table>
+	</div>
+</div>
+
+<style is:inline set:html={views.map(({ id }) => `.faces:has([name=view][value=${id}]:checked) .v-${id}{display:grid}`).join("")} />
+
+<style>
+	.faces {
+		display: grid;
+		gap: 1.25rem;
+		min-width: 0;
+	}
+
+	/* A wide table scrolls on its own so the page never does. */
+	.scroll {
+		overflow-x: auto;
+		overscroll-behavior-x: contain;
+	}
+
+	table {
+		width: 100%;
+		min-width: calc(11.5rem + var(--count) * 4.5rem);
+		table-layout: fixed;
+	}
+
+	tr > :first-child {
+		width: 11.5rem;
+	}
+
+	thead th {
+		padding: 0 0.3rem 0.7rem;
+		color: var(--soft);
+		font-size: 0.9rem;
+		font-weight: 400;
+		line-height: 1.2;
+		text-align: center;
+		vertical-align: bottom;
+	}
+
+	thead a {
+		text-decoration: none;
+	}
+
+	thead a:hover {
+		color: var(--ink);
+	}
+
+	.groups th {
+		padding-bottom: 0.3rem;
+		color: var(--text);
+	}
+
+	tbody th {
+		position: sticky;
+		left: 0;
+		z-index: 1;
+		background: var(--paper);
+		font-weight: 400;
+		white-space: nowrap;
+	}
+
+	tbody th b {
+		color: var(--ink);
+		font-weight: 600;
+	}
+
+	tbody > tr > * {
+		border-top: 1px solid var(--rule);
+		padding: 0;
+	}
+
+	/* Fills its row, so the whole box can be hovered. */
+	tbody td {
+		height: 5.6rem;
+	}
+
+	td a {
+		display: grid;
+		align-content: center;
+		height: 100%;
+		border-radius: 8px;
+		text-decoration: none;
+	}
+
+	td a:hover {
+		background: #94a3b814;
+	}
+
+	.v {
+		display: none;
+		justify-items: center;
+		padding: 0.4rem 0.15rem;
+		line-height: 1.15;
+		text-align: center;
+	}
+
+	.v b {
+		margin-top: 0.1rem;
+		color: var(--ink);
+		font-weight: 500;
+	}
+
+	.v small {
+		color: var(--soft);
+		font-size: 0.78rem;
+		text-wrap: balance;
+	}
+
+	.none {
+		display: grid;
+		place-items: center;
+		color: var(--soft);
+		font-size: 0.85rem;
+	}
+
+	.v.none {
+		display: none;
+	}
+
+	.face {
+		width: 2.5rem;
+		height: 2.5rem;
+		fill: none;
+		stroke: currentcolor;
+		stroke-width: 3;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	symbol ellipse {
+		fill: currentcolor;
+		stroke: none;
+	}
+
+	.f0 {
+		color: var(--tone-0);
+	}
+
+	.f1 {
+		color: var(--tone-1);
+	}
+
+	.f2 {
+		color: var(--tone-2);
+	}
+
+	.f3 {
+		color: var(--tone-3);
+	}
+
+	@media (max-width: 48rem) {
+		table {
+			min-width: calc(7rem + var(--count) * 5.6rem);
+		}
+
+		tr > :first-child {
+			width: 7rem;
+		}
+
+		tbody th {
+			white-space: normal;
+			font-size: 0.92rem;
+			line-height: 1.25;
+		}
+
+		tbody th b {
+			display: block;
+		}
+	}
+</style>
+
+<script>
+	import "@/scripts/tip";
+</script>

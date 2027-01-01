@@ -1,0 +1,157 @@
+---
+// A row of plain words to choose from, with a marker stroke under the one that shows. Every choice is in the page, so
+// it needs no script.
+import { bunch } from "@/lib/views";
+
+interface Props {
+	/** The name of its radio buttons, which the page's styles follow. */
+	name: string;
+	legend: string;
+	/** Say what the choice is about, instead of only to screen readers. */
+	said?: boolean;
+	options: {
+		value: string;
+		label: string;
+		/** A drawing of it, in a 74 by 26 box. */
+		glyph?: string;
+		dotted?: boolean;
+		/** What it has in common with the ones beside it, said once over all of them. */
+		group?: string;
+	}[];
+	start: string;
+}
+
+const { name, legend, said = false, options, start } = Astro.props;
+const groups = bunch(options, ({ group = "" }) => group);
+const grouped = groups.some(({ label }) => label);
+---
+
+<fieldset class:list={["choice", { drawn: options.some(({ glyph }) => glyph) }]}>
+	<legend class:list={{ hide: !said }}>{legend}</legend>
+	{groups.map(({ label: group, items }) => (
+		<div class:list={["group", { grouped }]} {...(group ? { role: "group", "aria-label": group } : {})}>
+			{grouped && <p aria-hidden="true">{group}</p>}
+			{items.map(({ value, label, glyph, dotted }) => (
+				<label>
+					<input type="radio" name={name} value={value} checked={value === start} autocomplete="off" />
+					<span>
+						{glyph && <svg class:list={{ dotted }} viewBox="0 0 74 26" width="74" height="26" aria-hidden="true"><path d={glyph} /></svg>}
+						<b class="scribble">{label}</b>
+					</span>
+				</label>
+			))}
+		</div>
+	))}
+</fieldset>
+
+<style>
+	.choice {
+		gap: 0.6rem 1.75rem;
+	}
+
+	.choice label span {
+		display: grid;
+		gap: 0.4rem;
+		padding: 0.2rem 0 0.4rem;
+		border-radius: 3px;
+		background: none;
+		color: var(--soft);
+		font-size: 1.05rem;
+	}
+
+	/* Spread out, but only where one line holds them all. */
+	@media (min-width: 72rem) {
+		.drawn {
+			justify-content: space-between;
+		}
+	}
+
+	/* Without anything to say over them, the choices are all in one line. */
+	.group {
+		display: contents;
+	}
+
+	.grouped {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem 1.25rem;
+	}
+
+	/* On a line of its own, without making its group any wider. */
+	.grouped p {
+		width: 0;
+		min-width: 100%;
+		white-space: nowrap;
+		min-height: 1lh;
+		color: var(--soft);
+		font-size: 0.9rem;
+	}
+
+	.drawn label span {
+		font-size: 0.95rem;
+	}
+
+	b {
+		justify-self: start;
+		font-weight: 500;
+		white-space: nowrap;
+	}
+
+	b::after {
+		bottom: -0.25em;
+		height: 0.24em;
+	}
+
+	label :not(:checked) + span b::after {
+		display: none;
+	}
+
+	.choice label:hover span,
+	.choice label :checked + span {
+		background: none;
+		color: var(--ink);
+	}
+
+	svg {
+		display: block;
+		overflow: visible;
+	}
+
+	path {
+		fill: none;
+		stroke: currentcolor;
+		stroke-width: 3.2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	.dotted path {
+		stroke-dasharray: 1 8;
+	}
+
+	label :checked + span path {
+		stroke: var(--accent);
+	}
+
+	@media (max-width: 48rem) {
+		.drawn {
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(6.6rem, 1fr));
+			gap: 0.8rem 1rem;
+		}
+
+		.grouped {
+			grid-column: 1 / -1;
+			display: grid;
+			grid-template-columns: subgrid;
+		}
+
+		.grouped p {
+			grid-column: 1 / -1;
+		}
+
+		.grouped p:empty {
+			display: none;
+		}
+	}
+</style>

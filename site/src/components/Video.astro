@@ -1,0 +1,283 @@
+---
+// The Video page: one network at a time as each stack drew it, then all of them at a glance.
+import Page from "@/layouts/Page.astro";
+import { latest, type Mode } from "@/lib/data";
+import { line, type Point, ribbon } from "@/lib/pen";
+import { GAPS, readout } from "@/lib/readout";
+import { severity, shortfalls } from "@/lib/severity";
+import { measured, networks, squeeze, watch } from "@/lib/video";
+import { avNotes, copies, limited, media, nick, ONCE, rows } from "@/lib/views";
+import Bitrates from "./Bitrates.astro";
+import Choice from "./Choice.astro";
+import Faces from "./Faces.astro";
+import Kraken from "./Kraken.astro";
+import Notes from "./Notes.astro";
+import Row from "./Row.astro";
+
+const [WIDTH, HEIGHT] = [560, 26];
+/** Which of the client's two links is bad. */
+const WAYS = [
+	{ value: "receiver", label: "Bad download" },
+	{ value: "sender", label: "Bad upload" },
+] as const satisfies { value: Mode; label: string }[];
+const VIEWS = [
+	{ id: "freeze", label: "Frozen", key: "video.freeze_pct" },
+	{ id: "delay", label: "Delay", key: "video.latency_ms.p95" },
+	{ id: "picture", label: "Sharpness", key: "video.vmaf.mean" },
+	{ id: "sound", label: "Sound", key: "audio.audio_coverage_pct" },
+];
+const NUMBERS = ["video.freeze_pct", "video.latency_ms.p95", "video.frames_received_pct"];
+
+const run = latest();
+const nets = networks(run);
+const stacks = rows(run).flatMap(({ protocol, adapters }) => adapters.map((adapter) => ({ ...adapter, protocol, nick: nick(adapter) })));
+/** The first network that gets worse partway has the most to show. */
+const start = nets.find(({ scenario }) => squeeze(scenario)) ?? nets[0];
+const safe = (id: string) => id.replace("/", "-");
+
+/** Everything that the page knows of one cell, for its tooltip. */
+const KEYS = [...new Set(VIEWS.flatMap(({ key }) => [key, ...(run.metrics[key].with ?? [])])), "audio.silence_pct"];
+function told(path: string, mode: Mode): string[] {
+	const cell = run.cells[path];
+	if (cell.status !== "ok") return [];
+	const lines = KEYS.map((key) => readout(run, cell, key)).map(({ label, text, range }) => `${label}: ${text}${range && ` (${range})`}`);
+	const sent = copies(cell, mode);
+	return sent.length ? [...lines, sent.join(", ")] : lines;
+}
+
+/** One network's line: capacity from left to right, and dots where packets go missing. */
+function glyph({ scenario }: typeof nets[number], seed: number) {
+	const link = media(scenario);
+	const [wide, high] = [74, 26];
+	const bad = link.cross_traffic && squeeze(scenario);
+	const height = (bits: number | null) => (bits ? high - 3 - (high - 7) * Math.sqrt(Math.min(1, bits / 8e6)) : 3);
+	const levels = [
+		{ at: 0, bits: link.bits_per_second },
+		...link.steps.map(({ at_s: at, bits_per_second: bits }) => ({ at, bits })),
+		...(bad && link.bits_per_second ? [{ at: bad.from, bits: link.bits_per_second / 2 }, { at: bad.to, bits: link.bits_per_second }] : []),
+	];
+	const points = levels.flatMap(({ at, bits }, i): Point[] => {
+		const x = 2 + (at / scenario.duration_s) * (wide - 4);
+		return i ? [[x, height(levels[i - 1].bits)], [x, height(bits)]] : [[x, height(bits)]];
+	});
+	return line([...points, [wide - 2, points[points.length - 1][1]]], seed, { wobble: 0.9, step: 6 });
+}
+
+const charts = nets.map((net, i) => {
+	const bad = squeeze(net.scenario);
+	const seen = WAYS.map(({ value: mode, label }) => ({
+		mode,
+		label,
+		calls: stacks.map((stack, at) => {
+			const found = measured(run, stack.id, net.id, mode);
+			const cell = found && run.cells[found.path];
+			return { stack, found, cell, drawn: found && cell?.status === "ok" ? watch(run, found.path, cell) : undefined, seed: 31 * at + i };
+		}),
+	}));
+	/** The last moment on any line. One that ends later was still behind when the others had finished. */
+	const end = Math.max(net.scenario.duration_s, ...seen.flatMap(({ calls }) => calls.flatMap(({ drawn }) => drawn?.at(-1)?.to ?? [])));
+	const share = (at: number) => (100 * at) / end;
+	return { net, seen, bad: bad && { from: share(bad.from), to: share(bad.to) }, trouble: limited(media(net.scenario)), scale: WIDTH / end };
+});
+
+/** Whether a stack was on this network at all, if only with a bad download. */
+const plays = (adapter: string, network: string) => measured(run, adapter, network, "receiver") !== undefined;
+
+const table = stacks.flatMap((stack) => {
+	const found = WAYS.map(({ value: mode, label }) => ({ mode, label, cells: nets.map((net) => measured(run, stack.id, net.id, mode)) }));
+	/** A stack that ran the same calls both ways needs one row. */
+	const same = found[0].cells.every((cell, i) => cell?.path === found[1].cells[i]?.path);
+	return (same ? [found[0]] : found).map(({ mode, label, cells }) => ({
+		protocol: stack.protocol,
+		nick: stack.nick,
+		only: same ? undefined : `way-${mode}`,
+		cells: cells.map((at, i) => {
+			if (!at) return { gap: "n/a", reason: plays(stack.id, nets[i].id) ? "This stack only plays" : "This stack does not run on this network" };
+			const cell = run.cells[at.path];
+			if (cell.status !== "ok") return { href: at.href, gap: GAPS[cell.status], reason: cell.reason };
+			return {
+				href: at.href,
+				tip: `${stack.label}, ${nets[i].scenario.label}${same ? "" : `, ${label.toLowerCase()}`}`,
+				lines: told(at.path, at.mode),
+				answers: Object.fromEntries(VIEWS.map(({ id, key }) => [id, { text: readout(run, cell, key).text, tone: severity(run, cell, key), beside: shortfalls(run, cell, key) }])),
+			};
+		}),
+	}));
+});
+const css = [
+	...nets.map(({ id }) => `.calls:has([name=net][value="${id}"]:checked) .net-${safe(id)}{display:block}`),
+	...WAYS.map(({ value }) => `.calls:has([name=way]:checked:not([value=${value}])) .way-${value}{display:none}`),
+].join("");
+---
+
+<Page run={run} title="Video" description="Live video calls over bad networks: how long MoQ and WebRTC froze, how far behind they fell, and how sharp they stayed.">
+	<div class="calls">
+		<div class="bar">
+			<h1><span class="scribble">Video</span></h1>
+			<Choice name="way" legend="Network" options={[...WAYS]} start={WAYS[0].value} />
+		</div>
+
+		<Choice name="net" legend="Network" start={start.id} options={nets.map((net, i) => ({ value: net.id, label: net.scenario.label, glyph: glyph(net, i + 5), dotted: media(net.scenario).loss_pct >= 1 }))} />
+
+		{charts.map(({ net, seen, bad, trouble, scale }) => (
+			<div class={`net net-${safe(net.id)}`} role="group" aria-label={net.scenario.label}>
+				<div class="row heads">
+					<span />
+					<div class="line"><span>thicker is sharper</span>{trouble && <div class="at" style={`left:${bad ? (bad.from + bad.to) / 2 : 50}%`}><Kraken /></div>}</div>
+					<span>frozen</span><span>behind</span><span>frames</span>
+				</div>
+				{seen.map(({ mode, label, calls }) => (
+					<div class={`way-${mode}`}>
+						{calls.map(({ stack, found, cell, drawn, seed }) => {
+							if (!found || !cell) return null;
+							const tip = `${stack.label}, ${net.scenario.label}, ${label.toLowerCase()}`;
+							if (cell.status !== "ok" || !drawn) return (
+								<Row protocol={stack.protocol} nick={stack.nick} href={found.href} tip={tip} lines={cell.status === "ok" ? [] : [GAPS[cell.status], cell.reason]} width={WIDTH} height={HEIGHT} bad={bad}>
+									<span slot="numbers" class="gone">{cell.status === "ok" ? "" : GAPS[cell.status]}</span>
+								</Row>
+							);
+							const { ink, thin, scribble } = ribbon(drawn.map(({ from, to, size }) => ({ from: from * scale, to: to * scale, size })), HEIGHT, seed);
+							return (
+								<Row protocol={stack.protocol} nick={stack.nick} href={found.href} tip={tip} lines={told(found.path, found.mode)} width={WIDTH} height={HEIGHT} bad={bad}>
+									{ink && <path class="ink" d={ink} />}
+									{thin && <path class="thin" d={thin} />}
+									{scribble && <path class="scribbled" d={scribble} />}
+									<Fragment slot="numbers">{NUMBERS.map((key) => <span class={`t${severity(run, cell, key)}`}>{readout(run, cell, key).text}</span>)}</Fragment>
+								</Row>
+							);
+						})}
+					</div>
+				))}
+			</div>
+		))}
+
+		<section aria-labelledby="all">
+			<h2 id="all"><span class="scribble">All networks</span></h2>
+			<Faces label="All networks" views={VIEWS} columns={nets.map(({ id, scenario }) => ({ label: scenario.label, href: `/${id}/` }))} rows={table} />
+		</section>
+	</div>
+	<Notes run={run} notes={[...avNotes(run), { about: `Most direct stacks run once per network. ${ONCE}` }]} fold><li><Bitrates /></li></Notes>
+</Page>
+
+<style is:inline set:html={css} />
+
+<style>
+	.calls {
+		display: grid;
+		gap: 2rem;
+	}
+
+	h1 {
+		font-size: clamp(2.3rem, 1rem + 5vw, 3.6rem);
+	}
+
+	h2 {
+		font-size: clamp(1.7rem, 1.2rem + 2vw, 2.4rem);
+	}
+
+	section {
+		gap: 1.5rem;
+		margin-top: 2.5rem;
+	}
+
+	.net {
+		display: none;
+		--columns: 11.5rem minmax(0, 1fr) repeat(3, 4.5rem);
+	}
+
+	.net :global(.row) {
+		min-height: 3.1rem;
+	}
+
+	.net :global(.row > span) {
+		font-weight: 500;
+		text-align: right;
+	}
+
+	.net :global(.row > .gone) {
+		grid-column: 3 / -1;
+		color: var(--soft);
+	}
+
+	.net .heads {
+		min-height: 6rem;
+		align-items: end;
+		color: var(--soft);
+		font-size: 0.95rem;
+	}
+
+	.net .heads > span {
+		font-weight: 400;
+	}
+
+	.heads .line {
+		align-items: end;
+	}
+
+	.at {
+		position: absolute;
+		bottom: 0.2rem;
+		width: 3.7rem;
+		aspect-ratio: 1304 / 1352;
+		translate: -50% 0;
+	}
+
+	.at :global(.kraken) {
+		inset: 0;
+	}
+
+	.net :global(.ink) {
+		fill: var(--pen);
+	}
+
+	.net :global(.thin) {
+		fill: var(--pen);
+		stroke: none;
+	}
+
+	.net :global(.scribbled) {
+		stroke: var(--tone-3);
+		stroke-width: 2;
+	}
+
+	@media (max-width: 48rem) {
+		.net {
+			--columns: minmax(0, 1fr) repeat(3, 3.9rem);
+		}
+
+		.net :global(.row) {
+			row-gap: 0.1rem;
+			padding-bottom: 0.9rem;
+			font-size: 0.95rem;
+		}
+
+		.net :global(.row .line) {
+			grid-row: 2;
+			grid-column: 1 / -1;
+			padding-block: 0.25rem;
+		}
+
+		.net :global(.row > .gone) {
+			grid-column: 2 / -1;
+		}
+
+		.net .heads {
+			min-height: 0;
+			padding-bottom: 0.4rem;
+		}
+
+		.net .heads .line {
+			grid-row: 1;
+			min-height: 4rem;
+			padding: 0;
+		}
+
+		.net .heads .line > span {
+			display: none;
+		}
+
+		.net .heads > span {
+			grid-row: 2;
+		}
+	}
+</style>

@@ -1,0 +1,119 @@
+---
+// One call in a chart: who made it, the line that it drew, and what it adds up to. The whole row leads to its page.
+import { PROTOCOLS, type Protocol } from "@/lib/views";
+
+interface Props {
+	protocol: Protocol;
+	/** What to call the stack beside its protocol. */
+	nick: string;
+	href: string;
+	/** The name and the numbers that the tooltip shows. */
+	tip: string;
+	lines: string[];
+	/** The size of the drawing's own coordinates. It is as wide as it can be. */
+	width: number;
+	height: number;
+	/** When the network was bad, as percentages of the line. */
+	bad?: { from: number; to: number };
+}
+
+const { protocol, nick, href, tip, lines, width, height, bad, ...rest } = Astro.props;
+---
+
+<div class="row" data-protocol={protocol} {...rest}>
+	<a class="who" href={href} data-tip={tip} data-lines={lines.join("|")}><b>{PROTOCOLS[protocol]}</b> {nick}</a>
+	<slot name="play" />
+	<div class="line">
+		{bad && <i class="bad" style={`left:${bad.from.toFixed(2)}%;width:${(bad.to - bad.from).toFixed(2)}%`} />}
+		<svg viewBox={`0 0 ${width} ${height}`} style={`height:${height}px`} preserveAspectRatio="none" aria-hidden="true"><slot /></svg>
+	</div>
+	<slot name="numbers" />
+</div>
+
+<style is:global>
+	.row {
+		position: relative;
+		display: grid;
+		grid-template-columns: var(--columns);
+		align-items: center;
+		column-gap: var(--between, 0);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.row .who {
+		color: var(--text);
+		text-decoration: none;
+		white-space: nowrap;
+	}
+
+	.row .who b {
+		color: var(--pen);
+		font-weight: 600;
+	}
+
+	/* The whole row follows the link. */
+	.row .who::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		border-radius: 6px;
+	}
+
+	.row .who:hover::after {
+		background: #94a3b80d;
+	}
+
+	.row .who:focus-visible {
+		outline: 0;
+	}
+
+	.row .who:focus-visible::after {
+		outline: 2.5px solid var(--focus);
+	}
+
+	.row .play {
+		z-index: 1;
+	}
+
+	.line {
+		position: relative;
+		align-self: stretch;
+		display: grid;
+		align-items: center;
+	}
+
+	.line svg {
+		position: relative;
+		display: block;
+		width: 100%;
+		overflow: visible;
+	}
+
+	.line path {
+		fill: none;
+		stroke: var(--pen);
+		stroke-width: 3;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+		vector-effect: non-scaling-stroke;
+	}
+
+	.bad {
+		position: absolute;
+		inset-block: 0;
+		background: #ef444422;
+	}
+
+	.t0,
+	.t1 {
+		color: var(--text);
+	}
+
+	.t2 {
+		color: var(--tone-2);
+	}
+
+	.t3 {
+		color: var(--tone-3);
+	}
+</style>

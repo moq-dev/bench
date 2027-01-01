@@ -5,6 +5,7 @@ import Numbers from "@/components/Numbers.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
 import Switch from "@/components/Switch.astro";
 import Channels from "@/components/voice/Channels.astro";
+import Echo from "@/components/voice/Echo.astro";
 import Play from "@/components/voice/Play.astro";
 import Tradeoff from "@/components/voice/Tradeoff.astro";
 import Words from "@/components/voice/Words.astro";
@@ -27,6 +28,7 @@ const stacks = rows(run).flatMap((each) => each.adapters).flatMap((adapter) => {
 	return found ? [{ adapter, found }] : [];
 });
 const down = scenario.direction === "down";
+const echo = group === "echo";
 /** The same network at every max latency. Stacks without one ran it once. */
 const [test] = tests(run, run.groups[group].scenarios).filter(({ limits }) => limits.some((limit) => limit.name === name));
 const once = rows(run).flatMap((each) => each.adapters).filter(({ id }) => !run.cells[cell(id, name)] && run.cells[cell(id, test.name)]);
@@ -39,9 +41,9 @@ const PRICE = down
 	: ["uplink.end_of_turn_ms", ...(run.metrics["uplink.speech_arrived_ms"] ? ["uplink.speech_arrived_ms"] : []), "uplink.trailing_lost_ms", "uplink.wer", "uplink.speech_coverage_pct"];
 ---
 
-<Page run={run} tab="results" title={`${scenario.label} · Voice AI · bench.moq.dev`} description={`${scenario.about} What each ${down ? "caller" : "agent"} heard, and how late.`}>
+<Page run={run} title={`${scenario.label} · Voice AI`} description={`${scenario.about} What each ${down ? "caller" : "agent"} heard, and how late.`}>
 	<div class="lede">
-		<p class="crumbs"><a href={`/voice/#${group}`}>{run.groups[group].label}</a></p>
+		<p class="crumbs"><a href="/voice/">Voice AI</a></p>
 		<h1>{scenario.label}</h1>
 		<p>{scenario.about}</p>
 		<ul class="facts">
@@ -54,12 +56,10 @@ const PRICE = down
 		<Switch label="Same test" names={["Max latency"]} groups={[test.limits.map((limit) => ({ label: time(limit.ms), href: page(limit.name), here: limit.name === name }))]} />
 	)}
 
-	{!down && (
-		<section aria-labelledby="price">
-			<h2 id="price">Late, or lost</h2>
-			<Tradeoff run={run} id="t" scenarios={test.limits.map((limit) => limit.name)} more={false} />
-		</section>
-	)}
+	<section aria-labelledby="price">
+		<h2 id="price">{echo ? "What the microphone sends back" : "Late, or lost"}</h2>
+		{echo ? <Echo run={run} name={name} /> : <Tradeoff run={run} test={test} />}
+	</section>
 
 	<section aria-labelledby="heard">
 		<div class="bar">

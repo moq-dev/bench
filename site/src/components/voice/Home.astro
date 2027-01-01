@@ -1,48 +1,292 @@
 ---
-// The Voice results: one section per question, each with what is not equal under it.
-
+// The Voice AI page: one test at a time as the agent heard it, then all of them at a glance.
+import Choice from "@/components/Choice.astro";
+import Faces from "@/components/Faces.astro";
+import Kraken from "@/components/Kraken.astro";
 import Notes from "@/components/Notes.astro";
+import Row from "@/components/Row.astro";
+import you from "@/drawn/you.svg?url";
 import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
-import { notes, shown, tests } from "@/lib/voice/run";
-import Echo from "./Echo.astro";
-import Heard from "./Heard.astro";
-import Tradeoff from "./Tradeoff.astro";
+import { line, type Point, voice } from "@/lib/pen";
+import { GAPS, readout } from "@/lib/readout";
+import { severity, shortfalls, type Tone } from "@/lib/severity";
+import { nick, protocol, rows } from "@/lib/views";
+import { columns, listen, loudness, outage, spoken, takes } from "@/lib/voice/chart";
+import { cell, ECHO, notes, page, price, settings, shown, time } from "@/lib/voice/run";
+import Play from "./Play.astro";
+
+const [WIDTH, HEIGHT, COUNT] = [590, 50, 148];
+const VIEWS = [
+	{ id: "words", label: "Words" },
+	{ id: "delay", label: "Delay" },
+];
+/** What a group of tests is about, in a few words. A new one goes by its own name until it has some here. */
+const GROUPS: Record<string, string> = { control: "", dropout: "Dropout", reply: "Dropout in the reply", connect: "Talks while connecting", rebind: "", echo: "" };
+const about = (group: string) => GROUPS[group] ?? run.groups[group].label;
+const DOUBLE = "aec.double_talk_wer";
 
 const run = latest("voice");
-/** The dropout that its own chart starts with. A preview may have none. */
-const dropouts = tests(run, run.groups.dropout?.scenarios ?? []);
-const lead = dropouts[Math.floor(dropouts.length / 2)];
+const tests = spoken(run);
+const all = columns(run);
+type Measured = Extract<typeof run.cells[string], { status: "ok" }>;
+
+/** How many words the agent got wrong, or how much of a reply never came. */
+function lost(found: Measured, key: string): { text: string; tone: Tone; beside: string[] } {
+	const { spread, text } = readout(run, found, key);
+	const [tone, beside] = [severity(run, found, key), shortfalls(run, found, key)];
+	if (!spread) return { text, tone, beside };
+	// The rest of a sentence is counted in words, but only some of it is spoken over an echo.
+	const words = Math.round(spread.median * run.caller.words.length);
+	if (key === "uplink.wer") return { text: words ? `${words} wrong` : "all right", tone, beside };
+	const short = (percent: number) => `${percent < 10 ? percent.toFixed(1) : Math.round(percent)}%`;
+	if (key === DOUBLE) return { text: `${short(100 * spread.median)} wrong`, tone, beside };
+	return { text: spread.median < 100 ? `${short(100 - spread.median)} lost` : "all heard", tone, beside };
+}
+
+/** Everything that the page knows of one cell, for its tooltip. */
+function told(name: string, found: Measured): string[] {
+	const scenario = run.scenarios[name];
+	const { late, second, lost: gone, also } = price(run, scenario);
+	const keys = scenario.metrics.includes(DOUBLE) ? [...ECHO].reverse() : [gone, late, ...(second ? [second] : []), ...also];
+	return keys.map((key) => readout(run, found, key)).map(({ label, text, range }) => `${label}: ${text}${range && ` (${range})`}`);
+}
+
+/** The line to the agent: cut where the network drops, late where the call is still connecting. */
+function glyph({ name, group }: typeof tests[number], seed: number): string {
+	const { links: { up }, blackout_ms: gone, placement, rtt_ms: rtt } = run.scenarios[name];
+	const draw = (from: number, to: number, y = 13) => line([[from, y], [to, y]] as Point[], seed + from, { wobble: 0.9, step: 6 });
+	if (gone) {
+		const wide = gone / 60;
+		const from = placement === "end" ? 70 - wide : placement === "mid" ? 37 - wide / 2 : 4;
+		return [from > 6 ? draw(2, from) : "", from + wide < 68 ? draw(from + wide, 72) : ""].join("");
+	}
+	if (up.steps.some((step) => step.new_address)) return draw(2, 36, 9) + draw(38, 72, 18);
+	return draw(group === "connect" && rtt ? 6 + rtt / 8 : 2, 72);
+}
+
+const charts = tests.map((test, i) => {
+	const calls = takes(run, test).map((take) => ({ take, clip: listen(run, take), bad: outage(run, take) }));
+	const seconds = Math.max(1, ...calls.map(({ clip }) => clip.seconds));
+	const levels = calls.map(({ clip }) => clip.sides.map((side) => loudness(side, clip.rate, seconds, COUNT)));
+	/** As loud as the caller ever gets, so a fainter copy looks fainter. */
+	const top = Math.max(...levels.flatMap(([said]) => said), 1);
+	const draw = (side: number[], seed: number) =>
+		voice(side.map((level) => Math.min(1, level / top) ** 0.75).map((level) => (level < 0.05 ? 0 : level)), WIDTH, HEIGHT, seed);
+	const share = (at: number) => (100 * at) / seconds;
+	return {
+		test,
+		said: levels[0] && draw(levels[0][0], i),
+		bad: calls[0]?.bad && { from: share(calls[0].bad.from), to: share(calls[0].bad.to) },
+		calls: calls.map(({ take, bad }, at) => ({ take, heard: draw(levels[at][1], 13 * at + i), bad: bad && { from: share(bad.from), to: share(bad.to) } })),
+	};
+});
+const limits = [...new Set(tests.flatMap(({ limits }) => limits.map(({ ms }) => ms)))].sort((a, b) => a - b);
+/** The limit that a test without one to choose was run with. */
+const usual = run.scenarios[tests[0].name].budget_ms;
+const budget = (ms: number) => `max-${ms}`;
+
+const table = rows(run).flatMap((group) => group.adapters.flatMap((adapter) => {
+	const choices = adapter.budgeted ? limits : [undefined];
+	return choices.map((ms) => ({
+		protocol: group.protocol,
+		nick: nick(adapter),
+		only: ms ? budget(ms) : undefined,
+		cells: all.map((test) => {
+			const own = settings(run, adapter.id, test);
+			const name = (own.find((each) => each.ms === ms) ?? own[0]).name;
+			const [found, href] = [run.cells[cell(adapter.id, name)], page(name, adapter.id)];
+			if (!found) return { gap: "n/a", reason: "This stack does not run this test" };
+			if (found.status !== "ok") return { href, gap: GAPS[found.status], reason: found.reason };
+			const scenario = run.scenarios[name];
+			const echo = scenario.metrics.includes(DOUBLE);
+			const { late, lost: gone } = price(run, scenario);
+			const words = lost(found, echo ? DOUBLE : gone);
+			return {
+				href,
+				tip: `${adapter.label}${ms && own.length > 1 ? `, ${time(ms)} max latency` : ""}, ${scenario.label.replace(/, [^,]* max latency$/, "")}`,
+				lines: told(name, found),
+				answers: {
+					words,
+					// Speech that came late is one thing, and speech that never came is another, so the delay always says both.
+					delay: echo ? undefined : { text: readout(run, found, late).text, tone: severity(run, found, late), beside: words.tone ? [words.text] : [] },
+				},
+			};
+		}),
+	}));
+}));
+const css = [
+	...tests.map(({ id }) => `.calls:has([name=test][value="${id}"]:checked) .test-${id}{display:block}`),
+	...limits.map((ms) => `.calls:has([name=max]:checked:not([value="${ms}"])) .${budget(ms)}{display:none}`),
+].join("");
+const start = tests.find(({ name }) => name === "blackout-1500-mid") ?? tests.find(({ group }) => group === "dropout") ?? tests[0];
+const unequal = run.notes.filter((note) => Object.keys(run.groups).some((group) => notes(run, group, shown(run, group)).includes(note)));
 ---
 
-<Page run={run} tab="results" canonical="/voice/" title="Voice AI · bench.moq.dev" description="What a bad network does to a voice AI call: which words the agent got over WebRTC, MoQ and WebSocket, and how late.">
-	<div class="lede">
-		<h1>What a bad network does to a voice AI call</h1>
-		<p>A caller says one sentence to an AI agent while we break the network. Then we check which words the agent got, and how late.</p>
-	</div>
+<Page run={run} title="Voice AI" description="Voice AI calls over bad networks: which words the agent got over MoQ, WebRTC and WebSocket, and how late.">
+	<div class="calls">
+		<h1><span class="scribble">Voice AI</span></h1>
+		<Choice name="test" legend="Test" start={start.id} options={tests.map((test, i) => ({ value: test.id, label: test.label, group: about(test.group), glyph: glyph(test, i + 3) }))} />
 
-	{lead && <Heard run={run} test={lead} />}
+		{charts.map(({ test, said, bad, calls }) => (
+			<div class={`test test-${test.id}`} role="group" aria-label={run.scenarios[test.name].label}>
+				<div class="row heads">
+					<div class="line">{bad && <div class="at" style={`left:${(bad.from + bad.to) / 2}%`}><Kraken /></div>}</div>
+				</div>
+				{said && (
+					<div class="row said" data-protocol="webrtc">
+						<img src={you} alt="You" width="48" height="52" />
+						<div class="line">
+							{bad && <i class="bad" style={`left:${bad.from.toFixed(2)}%;width:${(bad.to - bad.from).toFixed(2)}%`} />}
+							<svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} style={`height:${HEIGHT}px`} preserveAspectRatio="none" aria-hidden="true"><path d={said} /></svg>
+						</div>
+					</div>
+				)}
+				{calls.map(({ take, heard, bad }) => {
+					const [adapter, found] = [run.adapters[take.adapter], run.cells[take.cell]];
+					if (found.status !== "ok") return null;
+					const { late, lost: gone } = price(run, run.scenarios[take.scenario]);
+					const [words, delay] = [lost(found, gone), readout(run, found, late)];
+					return (
+						<Row protocol={protocol(adapter)} nick={take.ms ? `${time(take.ms)} max` : nick(adapter)} href={page(take.scenario, take.adapter)} tip={`${adapter.label}${take.ms ? `, ${time(take.ms)} max latency` : ""}`} lines={told(take.scenario, found)} width={WIDTH} height={HEIGHT} bad={bad}>
+							<Play slot="play" run={run} adapter={take.adapter} scenario={take.scenario} seed={take.seed} />
+							<path d={heard} />
+							<p slot="numbers">
+								<span class={`t${words.tone}`}>{words.text === "all right" ? "every word" : <>{words.text.split(" ")[0]} <span class="roomy">{words.text === "1 wrong" ? "word" : "words"}</span> wrong</>}</span>
+								<span class={`t${severity(run, found, late)}`}>{delay.spread ? `${delay.text} late` : delay.text}</span>
+								{words.beside.map((text) => <small class={`t${words.tone}`}>{text}</small>)}
+							</p>
+						</Row>
+					);
+				})}
+			</div>
+		))}
 
-	{Object.entries(run.groups).map(([id, group]) => (
-		<section aria-labelledby={id}>
-			<h2 id={id}>{group.label}</h2>
-			<p class="about">{group.about}</p>
-			{id === "echo" ? group.scenarios.map((name) => <Echo run={run} name={name} />) : <Tradeoff run={run} id={`t-${id}`} scenarios={group.scenarios} />}
-			<Notes run={run} notes={notes(run, id, shown(run, id))} fold />
+		<section aria-labelledby="all">
+			<h2 id="all"><span class="scribble">All tests</span></h2>
+			<Faces label="All tests" views={VIEWS} columns={all.map(({ name, label, group }) => ({ label, href: page(name), group: about(group) }))} rows={table}>
+				{limits.length > 1 && <Choice name="max" legend="MoQ max latency" said options={limits.map((ms) => ({ value: String(ms), label: time(ms) }))} start={String(usual)} />}
+			</Faces>
 		</section>
-	))}
+	</div>
+	<Notes run={run} notes={unequal} fold />
 </Page>
 
+<style is:inline set:html={css} />
+
 <style>
-	.lede h1 {
-		max-width: 17ch;
+	.calls {
+		display: grid;
+		gap: 2rem;
+	}
+
+	h1 {
+		font-size: clamp(2.3rem, 1rem + 5vw, 3.6rem);
 	}
 
 	h2 {
-		margin-bottom: -0.6rem;
+		font-size: clamp(1.7rem, 1.2rem + 2vw, 2.4rem);
 	}
 
-	.about {
-		color: var(--soft);
+	section {
+		gap: 1.5rem;
+		margin-top: 2.5rem;
+	}
+
+	.test {
+		display: none;
+		--columns: 9.5rem 2.4rem minmax(0, 1fr) 8rem;
+	}
+
+	.test :global(.row) {
+		min-height: 4.6rem;
+	}
+
+	.test :global(.line) {
+		grid-column: 3;
+		margin-left: 1rem;
+	}
+
+	.test .heads {
+		min-height: 4.2rem;
+	}
+
+	.test p {
+		display: grid;
+		line-height: 1.3;
+		text-align: right;
+		white-space: nowrap;
+	}
+
+	.test small {
+		font-size: 0.85rem;
+	}
+
+	.at {
+		position: absolute;
+		bottom: 0.2rem;
+		width: 3.7rem;
+		aspect-ratio: 1304 / 1352;
+		translate: -50% 0;
+	}
+
+	.at :global(.kraken) {
+		inset: 0;
+	}
+
+	@media (max-width: 48rem) {
+		.test {
+			--columns: 2.4rem minmax(6rem, 1fr) minmax(0, auto);
+			--between: 0.75rem;
+		}
+
+		.test :global(.row) {
+			padding-bottom: 1rem;
+		}
+
+		.test :global(.row .play) {
+			grid-area: 2 / 1;
+		}
+
+		.test :global(.row .who) {
+			grid-column: 1 / 3;
+		}
+
+		.test :global(.line) {
+			grid-row: 2;
+			grid-column: 2 / -1;
+			margin-left: 0;
+		}
+
+		.test .said {
+			padding-bottom: 1rem;
+		}
+
+		.test .said img {
+			grid-area: 2 / 1;
+			width: 2.2rem;
+			height: auto;
+		}
+
+		.test .heads {
+			min-height: 0;
+			padding: 0;
+		}
+
+		.test .heads .line {
+			min-height: 4rem;
+		}
+
+		.test .roomy {
+			display: none;
+		}
+
+		.test p {
+			display: flex;
+			flex-wrap: wrap;
+			justify-content: end;
+			gap: 0 0.6rem;
+			font-size: 0.85rem;
+		}
 	}
 </style>

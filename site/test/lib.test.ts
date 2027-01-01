@@ -1,17 +1,23 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { comparison, intervals, select } from "@/lib/compare";
 import type { Metric } from "@/lib/data";
-import { contrast, DARK, heated, ink, LIGHT, scale } from "@/lib/heat";
 import { cards, extras } from "@/lib/method";
-import { beside, between, format, pairs, readout, type Value } from "@/lib/readout";
+import { face, ribbon } from "@/lib/pen";
+import { beside, between, format, readout, type Value } from "@/lib/readout";
 import { command, hashes } from "@/lib/reproduce";
-import { finish, holds, parse, seconds, sizes, wire } from "@/lib/timeline";
+import { companions, judge, severity, shortfalls, type Tone } from "@/lib/severity";
+import { begin, finish, holds, parse, seconds, sizes, wire } from "@/lib/timeline";
 import { observations } from "@/lib/tradeoff";
 import { history, lanes, type Point, segments, strokes, versionTransitions } from "@/lib/trend";
+import { stretches } from "@/lib/video";
 import {
+	bunch,
 	copies,
 	facts,
+	nick,
 	PROTOCOLS,
 	protocol,
 	rows,
@@ -19,10 +25,10 @@ import {
 	short,
 	TABLES,
 	tablesFor,
-	VIEWS,
 } from "@/lib/views";
+import { loudness, wav } from "@/lib/voice/chart";
 import { keep } from "@/scripts/load";
-import { run, runs } from "./fixture";
+import { run, runs, site, voices } from "./fixture";
 
 const percent = { unit: "%", better: "higher" } as Metric;
 
@@ -103,32 +109,13 @@ test("a seed that measured nothing never becomes a number", () => {
 	expect(readout(run, late, "startup.time_to_720p_ms").text).toBe("2 of 3 never");
 });
 
-test("shows signed lip sync tails and an unsigned magnitude alongside cadence and frame loss", () => {
-	expect(format(-82, run.metrics["av_sync.lip_sync_ms.p05"])).toBe("−82 ms");
-	expect(format(82, run.metrics["av_sync.lip_sync_ms.abs_p95"])).toBe("82 ms");
-	const context = (id: string) => VIEWS.find((view) => view.id === id)?.also;
-	expect(context("sync")).toContain("av_sync.lip_sync_ms.abs_p95");
-	expect(context("freeze")).toContain("video.cadence_jitter_ms");
-	expect(context("frames")).toContain("video.unreadable_frames");
+test("shows signed lip sync tails and an unsigned magnitude", () => {
+	expect(format(-82, run.metrics["av_sync.lip_sync_ms.p05"])).toBe("−82\u00a0ms");
+	expect(format(82, run.metrics["av_sync.lip_sync_ms.abs_p95"])).toBe("82\u00a0ms");
 });
 
-test("every metric is in a table, heat is restricted to objective completeness, and view pairings are satisfied", () => {
+test("every metric is in a table", () => {
 	expect(TABLES.flatMap((table) => table.keys).sort()).toEqual(Object.keys(run.metrics).sort());
-	for (const view of VIEWS) for (const key of [view.key, ...view.also]) expect(run.metrics[key]).toBeDefined();
-	for (const view of VIEWS) expect([view.id, run.metrics[view.key].better]).not.toEqual([view.id, "none"]);
-	const objective = Object.entries(run.metrics)
-		.filter(([, metric]) => heated(metric))
-		.map(([key]) => key)
-		.sort();
-	expect(objective).toEqual(["audio.audio_coverage_pct", "audio.silence_pct", "video.frames_received_pct"]);
-	for (const view of VIEWS) {
-		const shown = new Set([view.key, ...pairs(run.metrics, view.key), ...view.also]);
-		for (const key of view.also) {
-			for (const needed of run.metrics[key].with ?? []) {
-				expect(shown.has(needed)).toBe(true);
-			}
-		}
-	}
 });
 
 test("scenario and cell tables use the run's embedded A/V layout", () => {
@@ -184,12 +171,33 @@ test("rows are grouped by protocol, then path shape, and alphabetical within", (
 		expect(new Set(names).size).toBe(names.length);
 		for (const adapter of group.adapters) expect(protocol(adapter)).toBe(group.protocol);
 	}
+	// Beside its protocol alone, a name must still say whether a server sits between.
+	for (const all of [run, voices[0]]) {
+		const names = rows(all).flatMap(({ protocol, adapters }) => adapters.map((each) => `${protocol} ${nick(each)}`));
+		expect(names.every((name) => !name.endsWith(" "))).toBe(true);
+		expect(new Set(names).size).toBe(Object.keys(all.adapters).length);
+	}
 	expect(() => protocol({ transport: "carrier-pigeon" })).toThrow("no protocol is known");
 	expect(groups.flatMap((group) => group.adapters)).toHaveLength(Object.keys(run.adapters).length);
 	for (const { adapters } of groups) {
 		const labels = adapters.map((adapter) => adapter.label);
 		expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })));
 	}
+});
+
+test("neighbors of a kind are put together, in order", () => {
+	expect(bunch(["a1", "a2", "b1", "a3"], ([kind]) => kind)).toEqual([
+		{ label: "a", items: ["a1", "a2"] },
+		{ label: "b", items: ["b1"] },
+		{ label: "a", items: ["a3"] },
+	]);
+	expect(bunch([], String)).toEqual([]);
+});
+
+test("a stack that carries MoQ over something else still says so", () => {
+	expect(nick({ label: "MoQ JS QMux WebSocket", transport: "websocket-tcp" })).toBe("MoQ JS QMux");
+	expect(nick({ label: "MoQ JS Relay", transport: "webtransport" })).toBe("JS relay");
+	expect(nick({ label: "LiveKit SFU", transport: "webrtc-udp" })).toBe("LiveKit");
 });
 
 test("TCP bloat link facts expose the competing Cubic window", () => {
@@ -267,19 +275,68 @@ test("receipt commands select the exact A/V and Voice cells", () => {
 	);
 });
 
-test("heat text is readable on every step", () => {
-	for (const step of [...LIGHT, ...DARK]) expect([step, contrast(step, ink(step)) >= 4.5]).toEqual([step, true]);
+/** The median of one metric in a copy of a cell. */
+function changed(cell: { summary: Record<string, unknown> }, key: string, median: number | null) {
+	const copy = structuredClone(cell) as Extract<(typeof run.cells)[string], { status: "ok" }>;
+	copy.summary[key] = median === null ? null : { median, iqr: 0, min: median, max: median };
+	return copy;
+}
+
+test("a face never looks happier than what its number leaves out", () => {
+	const seen = new Set<Tone>();
+	for (const from of [run, voices[0]]) {
+		const shown =
+			from === run
+				? ["video.freeze_pct", "video.latency_ms.p95", "video.vmaf.mean", "audio.audio_coverage_pct"]
+				: ["uplink.wer", "uplink.end_of_turn_ms", "downlink.speech_coverage_pct", "aec.double_talk_wer"];
+		for (const key of shown) {
+			const paired = companions(from, key);
+			for (const cell of Object.values(from.cells)) {
+				if (cell.status !== "ok" || cell.summary[key] === undefined) continue;
+				const tone = severity(from, cell, key);
+				seen.add(tone);
+				expect(tone).toBeGreaterThanOrEqual(judge(key, cell.summary[key]?.median));
+				// Each shortfall is said, and nothing else is.
+				const short = paired.filter((other) => judge(other, cell.summary[other]?.median) > 0);
+				expect(shortfalls(from, cell, key)).toHaveLength(short.length);
+				for (const other of paired) {
+					expect(tone).toBeGreaterThanOrEqual(judge(other, cell.summary[other]?.median));
+					// However good the number, a companion that was never measured is broken, and said.
+					const worse = changed(cell, other, null);
+					expect([key, other, severity(from, worse, key)]).toEqual([key, other, 3]);
+					expect(shortfalls(from, worse, key).length).toBeGreaterThan(0);
+				}
+				expect(severity(from, changed(cell, key, null), key)).toBe(3);
+			}
+		}
+	}
+	expect([...seen].sort()).toEqual([0, 1, 2, 3]);
+	expect(companions(run, "video.vmaf.mean")).toEqual(["video.frames_received_pct", "video.freeze_pct"]);
+	expect(companions(run, "audio.audio_coverage_pct")).toEqual(["audio.silence_pct"]);
+	expect(companions(run, "video.freeze_pct")).toEqual(["video.frames_received_pct"]);
 });
 
-test("heat follows distance from perfect on objective completeness metrics, and nothing measured is the worst", () => {
-	const spread = (median: number) => ({ median, iqr: 0, min: median, max: median });
-	const frames = scale(run, "bufferbloat", "video.frames_received_pct");
-	expect(frames.step(spread(100))).toBe(0);
-	expect(frames.step(spread(95))).toBeLessThan(frames.step(spread(60)));
-	expect(frames.step(null)).toBe(LIGHT.length - 1);
-	expect(heated(run.metrics["video.frames_received_pct"])).toBe(true);
-	expect(heated(run.metrics["video.freeze_pct"])).toBe(false);
-	expect(heated(run.metrics["av_sync.lip_sync_ms.p50"])).toBe(false);
+test("a number is judged worse the worse it is, and only on a scale that exists", () => {
+	const tones = (key: string, values: number[]) => values.map((value) => judge(key, value));
+	expect(tones("video.freeze_pct", [0, 2, 2.1, 10, 10.1, 25, 25.1])).toEqual([0, 0, 1, 1, 2, 2, 3]);
+	expect(tones("video.vmaf.mean", [100, 90, 89.9, 75, 74.9, 55, 54.9])).toEqual([0, 0, 1, 1, 2, 2, 3]);
+	expect(tones("uplink.wer", [0, 0.01, 0.1, 0.2, 0.3, 1.2])).toEqual([0, 1, 1, 2, 3, 3]);
+	expect(judge("uplink.end_of_turn_ms", null)).toBe(3);
+	expect(() => judge("link.bitrate_bps", 1)).toThrow("no scale says how bad");
+});
+
+test("every color that carries words is readable on the page", () => {
+	const css = readFileSync(join(site, "src/styles/global.css"), "utf8");
+	const color = (name: string) => css.match(new RegExp(`--${name}: (#[0-9a-f]{6});`))?.[1] ?? name;
+	const light = (hex: string) => {
+		const [r, g, b] = [1, 3, 5]
+			.map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255)
+			.map((part) => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4));
+		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	};
+	const paper = light(color("paper"));
+	for (const name of ["ink", "text", "soft", "tone-0", "tone-1", "tone-2", "tone-3", ...Object.keys(PROTOCOLS)])
+		expect([name, (light(color(name)) + 0.05) / (paper + 0.05) >= 4.5]).toEqual([name, true]);
 });
 
 const point = (id: number, epoch: number, schema_version: number, value: number | null = 1): Point => ({
@@ -336,7 +393,16 @@ test("history keeps gaps and orders runs oldest first", () => {
 });
 
 const row = (capture_ms: number, extra = {}) =>
-	JSON.stringify({ capture_ms, latency_ms: 100, lip_sync_ms: 20, fresh: true, width: 1280, height: 720, ...extra });
+	JSON.stringify({
+		capture_ms,
+		latency_ms: 100,
+		lip_sync_ms: 20,
+		fresh: true,
+		phase: "steady",
+		width: 1280,
+		height: 720,
+		...extra,
+	});
 
 test("the timeline counts frozen time as the grader does", () => {
 	const text = [row(1000), row(1033.4), row(1066.8, { fresh: false }), row(1500, { width: 640, height: 360 })].join(
@@ -362,6 +428,128 @@ test("a missing end counts as frozen, however late the last picture came", () =>
 	expect(holds(found, 3.5, end).at(-1)?.to).toBe(5);
 	expect(seconds(found, 0, end).map(({ frozen }) => Number(frozen.toFixed(2)))).toEqual([1, 1, 1, 0.97, 1]);
 	expect(finish([], 3)).toBe(3);
+});
+
+/** Made-up calls of 2 s after a 1 s warmup, with lost pictures, repeats, a queue that comes and goes, and two sizes. */
+function calls(count: number) {
+	let state = 7;
+	const random = () => {
+		state = (state * 48271) % 2147483647;
+		return state / 2147483647;
+	};
+	return Array.from({ length: count }, () => {
+		const [loss, swing] = [random() * 0.9, random() * 900];
+		const turn = random() * 9;
+		let shown = 0;
+		return Array.from({ length: 90 }, (_, frame) => {
+			const due = (frame * 1000) / 30;
+			const latency_ms = Math.max(60 + swing * (1 + Math.sin(frame / 9 + turn)), shown - due);
+			if (random() < loss) return undefined;
+			shown = due + latency_ms;
+			const phase = frame < 30 ? "warmup" : "steady";
+			return {
+				capture_ms: shown,
+				latency_ms,
+				lip_sync_ms: 0,
+				fresh: random() > 0.1,
+				phase,
+				width: 640,
+				height: random() > 0.5 ? 360 : 720,
+			};
+		}).filter((found) => found !== undefined);
+	});
+}
+
+test("the drawing of a call freezes exactly as long as its grade says, and leaves no moment out", () => {
+	const made = calls(200);
+	const grader = Bun.spawnSync(
+		[
+			"python3",
+			"-c",
+			`import itertools, json, sys
+from grader.video import FRAME_MS, freeze, playout_end, playout_start
+for rows in json.load(sys.stdin):
+    start, end = playout_start(rows, 1), playout_end(90, rows)
+    changes = [row["capture_ms"] for row in rows if row["fresh"]]
+    if not changes or changes[0] > start:
+        changes.insert(0, start - FRAME_MS)
+    print(json.dumps([start, end, sum(freeze(a, b, start) for a, b in itertools.pairwise([*changes, end]))]))`,
+		],
+		{ cwd: join(site, ".."), stdin: Buffer.from(JSON.stringify(made)) },
+	);
+	expect([grader.exitCode, grader.stderr.toString()]).toEqual([0, ""]);
+	const wanted = grader.stdout.toString().trim().split("\n");
+	expect(wanted).toHaveLength(made.length);
+	let froze = 0;
+	for (const [i, call] of made.entries()) {
+		const rows = parse(call.map((each) => JSON.stringify(each)).join("\n"), 1);
+		const drawn = stretches(rows, 1, 2);
+		const [start, end, frozen] = JSON.parse(wanted[i]).map((ms: number) => ms / 1000);
+		expect([begin(rows, 1), finish(rows, 2)]).toEqual([expect.closeTo(start - 1, 9), expect.closeTo(end - 1, 9)]);
+		const still = drawn.filter(({ size }) => size === null).reduce((sum, { from, to }) => sum + to - from, 0);
+		expect([i, still]).toEqual([i, expect.closeTo(frozen, 9)]);
+		if (frozen) froze++;
+		expect(drawn[0].from).toBeCloseTo(begin(rows, 1), 9);
+		expect(drawn[drawn.length - 1].to).toBeCloseTo(finish(rows, 2), 9);
+		for (const [at, { from }] of drawn.slice(1).entries()) expect(from).toBeCloseTo(drawn[at].to, 9);
+	}
+	expect(froze).toBeGreaterThan(made.length / 4);
+	// A call that never showed a picture stood still throughout.
+	expect(stretches([], 1, 2)).toEqual([{ from: 0, to: 2, size: null }]);
+});
+
+test("the briefest picture is drawn no wider than it lasted, and a missing one is scribbled", () => {
+	const { ink, thin, scribble } = ribbon(
+		[
+			{ from: 0, to: 100, size: 1 },
+			{ from: 100, to: 150, size: null },
+			{ from: 150, to: 152, size: 1 },
+			{ from: 152, to: 200, size: null },
+		],
+		26,
+		3,
+	);
+	expect(thin).toBe("M150 0h2v26h-2Z");
+	expect(scribble.match(/M/g)).toHaveLength(2);
+	const across = [...ink.matchAll(/[ML]([\d.-]+) /g)].map(([, x]) => Number(x));
+	// The outline of the pen takes up the rest.
+	expect([Math.min(...across), Math.max(...across)]).toEqual([1.5, 98.5]);
+	expect(new Set([0, 1, 2, 3].map((tone) => face(tone, 5).strokes)).size).toBe(4);
+});
+
+test("a recording keeps what was said apart from what was heard", () => {
+	const sound = (pairs: [number, number][], channels = 2) => {
+		const file = Buffer.alloc(44 + 4 * pairs.length);
+		file.write("RIFF", 0);
+		file.write("WAVEfmt ", 8);
+		file.writeUInt32LE(16, 16);
+		file.writeUInt16LE(1, 20);
+		file.writeUInt16LE(channels, 22);
+		file.writeUInt32LE(4, 24);
+		file.writeUInt16LE(16, 34);
+		file.write("data", 36);
+		file.writeUInt32LE(4 * pairs.length, 40);
+		for (const [i, [said, heard]] of pairs.entries()) {
+			file.writeInt16LE(said, 44 + 4 * i);
+			file.writeInt16LE(heard, 46 + 4 * i);
+		}
+		return file;
+	};
+	const clip = wav(
+		sound([
+			[3, 0],
+			[-3, 0],
+			[0, 5],
+			[0, -5],
+		]),
+	);
+	expect([clip.seconds, clip.rate]).toEqual([1, 4]);
+	expect(clip.sides.map((side) => loudness(side, clip.rate, 2, 4))).toEqual([
+		[3, 0, 0, 0],
+		[0, 5, 0, 0],
+	]);
+	expect(() => wav(sound([[1, 1]], 1))).toThrow("cannot read a WAV");
+	expect(() => wav(Buffer.from("not a recording"))).toThrow("not a WAV file");
 });
 
 test("wire rates use the media direction, observed sample spacing and warmup clock", () => {
