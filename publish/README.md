@@ -271,7 +271,8 @@ for 30 days, and nothing has to be measured again:
   gh workflow run bench.yml -R moq-dev/bench -f action=publish -f suite=av -f measured=<sealed artifact ID>
   ```
 
-Nobody picks between finished runs. Publish a kept run before its suite is measured again. If it can't be published, first
+Nobody picks between finished runs. Publish a kept run before its suite is measured again, which the
+schedule does within a week. If it can't be published, first
 record its workflow run ID and the reason in an issue, never its scores. Re-running a workflow run never measures again, so a
 new measurement takes a new dispatch.
 
