@@ -58,10 +58,18 @@ export function judge(key: string, value: number | null | undefined): Tone {
 
 type Measured = Extract<Cell<Pick<Seed, "metrics">>, { status: "ok" }>;
 
-/** The completeness metrics that a run pairs with this one. Sound has none of its own, but silence is part of it. */
+/** What counts against a number besides what the run pairs with it: silence is part of sound, and a reply is late without its lost words. */
+const MORE: Record<string, string[]> = {
+	"audio.audio_coverage_pct": ["audio.silence_pct"],
+	"downlink.ttfa_ms": ["downlink.speech_coverage_pct"],
+	"downlink.added_delay_ms": ["downlink.speech_coverage_pct"],
+	"downlink.latency_ms.p95": ["downlink.speech_coverage_pct"],
+};
+
+/** The completeness metrics that go with this one. */
 export function companions(run: Pick<AnyRun, "metrics">, key: string): string[] {
-	const paired = key === "audio.audio_coverage_pct" ? ["audio.silence_pct"] : (run.metrics[key].with ?? []);
-	return paired.filter((other) => WHOLE.includes(other) && run.metrics[other]);
+	const paired = new Set([...(run.metrics[key].with ?? []), ...(MORE[key] ?? [])]);
+	return [...paired].filter((other) => WHOLE.includes(other) && run.metrics[other]);
 }
 
 /** Judge a cell's median by one metric, and by everything that metric does not cover. */

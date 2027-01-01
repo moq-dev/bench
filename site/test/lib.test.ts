@@ -288,7 +288,14 @@ test("a face never looks happier than what its number leaves out", () => {
 		const shown =
 			from === run
 				? ["video.freeze_pct", "video.latency_ms.p95", "video.vmaf.mean", "audio.audio_coverage_pct"]
-				: ["uplink.wer", "uplink.end_of_turn_ms", "downlink.speech_coverage_pct", "aec.double_talk_wer"];
+				: [
+						"uplink.wer",
+						"uplink.end_of_turn_ms",
+						"downlink.ttfa_ms",
+						"downlink.latency_ms.p95",
+						"downlink.speech_coverage_pct",
+						"aec.double_talk_wer",
+					];
 		for (const key of shown) {
 			const paired = companions(from, key);
 			for (const cell of Object.values(from.cells)) {
@@ -314,6 +321,8 @@ test("a face never looks happier than what its number leaves out", () => {
 	expect(companions(run, "video.vmaf.mean")).toEqual(["video.frames_received_pct", "video.freeze_pct"]);
 	expect(companions(run, "audio.audio_coverage_pct")).toEqual(["audio.silence_pct"]);
 	expect(companions(run, "video.freeze_pct")).toEqual(["video.frames_received_pct"]);
+	// A reply that lost a third of its words was not on time.
+	expect(companions(voices[0], "downlink.latency_ms.p95")).toContain("downlink.speech_coverage_pct");
 });
 
 test("a number is judged worse the worse it is, and only on a scale that exists", () => {

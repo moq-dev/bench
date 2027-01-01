@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { middle, where } from "@/lib/evidence";
 import { cards } from "@/lib/method";
 import { beside, between, GAPS, readout } from "@/lib/readout";
-import { severity, shortfalls } from "@/lib/severity";
+import { judge, severity, shortfalls } from "@/lib/severity";
 import { history, lanes } from "@/lib/trend";
 import { columns, spoken, takes } from "@/lib/voice/chart";
 import { type Band, made, parse, parts, spans } from "@/lib/voice/delay";
@@ -311,15 +311,17 @@ test("every stack has a face for every test at every max latency, no happier tha
 			scenario,
 			true,
 		]);
-		// A short delay never shows without what it skipped.
-		if (tone && scenario !== "aec") {
-			const [delay] = texts(home, `.faces a[href="${href}"] .v-delay small`);
-			expect([adapter, scenario, delay]).toEqual([
-				adapter,
-				scenario,
-				expect.stringMatching(/wrong|lost|all right|all heard/),
-			]);
-		}
+		if (scenario === "aec") continue;
+		// A short delay never shows without what it skipped, and never looks better than the speech that never came.
+		const [delay] = texts(home, `.faces a[href="${href}"] .v-delay small`);
+		if (tone)
+			expect([adapter, scenario, delay]).toEqual([adapter, scenario, expect.stringMatching(/wrong|lost|heard/)]);
+		const missing = ["uplink.speech_coverage_pct", "downlink.speech_coverage_pct"]
+			.filter((each) => each.startsWith(run.scenarios[scenario].direction === "up" ? "uplink." : "downlink."))
+			.map((each) => judge(each, cell.summary[each]?.median));
+		const shown = [0, 1, 2, 3].find((each) => texts(home, `.faces a[href="${href}"] .v-delay .f${each}`).length);
+		expect([adapter, scenario, shown ?? -1]).toEqual([adapter, scenario, expect.any(Number)]);
+		expect(shown ?? -1).toBeGreaterThanOrEqual(Math.max(...missing));
 	}
 	for (const { href, cell } of gaps) expect(texts(home, `.faces a[href="${href}"]`)).toContain(GAPS[cell.status]);
 });

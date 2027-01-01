@@ -109,7 +109,7 @@ const table = rows(run).flatMap((group) => group.adapters.flatMap((adapter) => {
 				answers: {
 					words,
 					// Speech that came late is one thing, and speech that never came is another, so the delay always says both.
-					delay: echo ? undefined : { text: readout(run, found, late).text, tone: severity(run, found, late), beside: words.tone ? [words.text] : [] },
+					delay: echo ? undefined : { text: readout(run, found, late).text, tone: severity(run, found, late), beside: words.text === "all right" ? words.beside : words.tone ? [words.text] : [] },
 				},
 			};
 		}),
