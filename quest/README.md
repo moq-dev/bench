@@ -35,9 +35,11 @@ can be built and verified in parallel without weakening benchmark integrity.
   bisection — nightly `just quick` upstream tracking against `moq-dev/moq`
   `main` and one-command deterministic `git bisect` tooling.
 - [m8](/quest/m8/README.md): upstream `moq` `0.23.x` Rule 8 adapter
-  retirements — remove `RUST_LOG` scraping, `Symbol.for("@moq/watch/rendered")`,
-  the custom `voice-moq-js` WebCodecs/libav loop, and `adapters/voice-moq-native/`
-  (dropping Cargo from `flake.nix`).
+  retirements and native Rattle `moq` cutover — remove `RUST_LOG` scraping,
+  `Symbol.for("@moq/watch/rendered")`, the custom `voice-moq-js`
+  WebCodecs/libav loop, and `adapters/voice-moq-native/` (dropping Cargo from
+  `flake.nix`), then adopt upstream native Rattle/`snek` `moq` flake packages
+  without Cargo `buildFeatures` overrides.
 - [m9](/quest/m9/README.md): 1-to-many relay fan-out and scaling suite
   (`10 → 100 → 1,000` heterogeneous viewers vs. SFUs, WHEP, LL-HLS, and HLS).
 - [m10](/quest/m10/README.md): A/V Epoch 3 — multi-content deterministic
