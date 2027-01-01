@@ -35,7 +35,7 @@ run `2026-12-29T2219Z-588435b`):
   labels from the runtime-observed `encoder` and `decoder` fields (rejected:
   hardcoding stack-to-codec mappings, or hiding 20 fps frame drops by altering
   `frames_received_pct` formulas).
-- ✅ Coordinate with `quest/m3/redesign-av-home-for-humans.md`: place the
+- ✅ Coordinate with `quest/m6/redesign-av-home-for-humans.md`: place the
   software-encoding note inside the home redesign's existing methodology drawer
   and compact per-row encoder metadata on overview pages (no extra above-the-fold
   banner on `/` or `/livetok-parity/`), and surface it prominently on scenario
@@ -61,7 +61,7 @@ Implementation steps:
     `WebCodecs VideoEncoder` under `--disable-gpu` is Chromium software
     OpenH264) and resolution distribution from `run.json` in progressive
     disclosure details on scenario views and cell drill-downs, aligning overview
-    placement with `quest/m3/redesign-av-home-for-humans.md`.
+    placement with `quest/m6/redesign-av-home-for-humans.md`.
   - Extend the browser-side `extras()` drill-down loader (`site/src/lib/method.ts`)
     to surface per-rung `frames` / `keyframes` / `skipped` / `bytes` from
     `adapter.json` (`publisher_reports[-1].renditions` / `ladder`) and declared
@@ -79,6 +79,6 @@ Implementation steps:
 
 ## Related
 
-- [Redesign A/V home and overview pages for humans](/quest/m3/redesign-av-home-for-humans.md) - aligns overview methodology drawer and per-row metadata without adding an above-the-fold banner conflict
-- [Redesign A/V scenario and compare pages for scannability and progressive disclosure](/quest/m3/redesign-av-scenario-and-compare.md) - coordinates progressive disclosure layout on A/V scenario pages
+- [Redesign A/V home and overview pages for humans](/quest/m6/redesign-av-home-for-humans.md) - aligns overview methodology drawer and per-row metadata without adding an above-the-fold banner conflict
+- [Redesign A/V scenario and compare pages for scannability and progressive disclosure](/quest/m6/redesign-av-scenario-and-compare.md) - coordinates progressive disclosure layout on A/V scenario pages
 - [Add per-phase dynamic metrics for stepped A/V scenarios in Epoch 2](/quest/m4/av-epoch-2-phase-metrics-and-recovery.md) - adds per-phase resolution and latency breakdowns in Epoch 2
