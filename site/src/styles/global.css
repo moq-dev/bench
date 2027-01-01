@@ -1,54 +1,39 @@
-/* Matches moq.dev: slate surfaces, two rounded typefaces, and one color per protocol. */
+/* Matches moq.dev: a dark page, plain type, and drawings that look like a marker made them. Dark only, like its art. */
 
 :root {
-	color-scheme: light dark;
-	--paper: #f7f9fc;
-	--surface: #ffffff;
-	--raise: #eef2f8;
-	--ink: #131c2e;
-	--soft: #56627a;
-	--rule: #dfe5ee;
-	--axis: #a9b4c6;
-	--webrtc: #f47230;
-	--moq: #257de0;
-	--websocket: #00b894;
-	--hls: #a855f7;
+	color-scheme: dark;
+	--paper: #0f172a;
+	--surface: #131d33;
+	--raise: #1a2540;
+	--ink: #eef2f8;
+	--text: #c4cddc;
+	--soft: #94a1b8;
+	--rule: #1f2a42;
+	--axis: #475674;
+	--accent: #22c55e;
+	/* One color for each protocol. Every mark that uses one is also named. */
+	--webrtc: #eef2f8;
+	--moq: #22c55e;
+	--websocket: #6bbcff;
+	--hls: #f47fcb;
+	/* Good, fair, bad and broken, in `severity.ts`. Nothing missing has no color, and no protocol has one of these. */
+	--tone-0: #c4cddc;
+	--tone-1: #f2dc7c;
+	--tone-2: #f79f3c;
+	--tone-3: #ff5c5c;
 	/* What a chart draws with. Inside `data-protocol` it is that protocol's color. */
-	--pen: #3c4f78;
+	--pen: #b3c3e4;
 	--pen-2: var(--soft);
-	--focus: #257de0;
-	--gap: #dfe5ee;
-	--gap-ink: #47536b;
-	--layer-0: #a9b8d3;
-	--layer-1: #6f83aa;
-	--layer-2: #3c4f78;
+	--focus: #22c55e;
+	--gap: #24304b;
+	--gap-ink: #b9c4d6;
+	--layer-0: #3d4f75;
+	--layer-1: #6f86b4;
+	--layer-2: #b3c3e4;
 	--gutter: clamp(1rem, 4vw, 3rem);
 	/* Centers a full-width bar's content on the page column. */
-	--side: max(var(--gutter), calc(50% - 35rem));
-	--display: "Bricolage Grotesque Variable", "DM Sans Variable", system-ui, sans-serif;
-}
-
-@media (prefers-color-scheme: dark) {
-	:root {
-		--paper: #0f172a;
-		--surface: #131d33;
-		--raise: #1a2540;
-		--ink: #eef2f8;
-		--soft: #a5b1c5;
-		--rule: #24304b;
-		--axis: #475674;
-		--webrtc: #e76624;
-		--moq: #338ced;
-		--websocket: #00a888;
-		--hls: #9333ea;
-		--pen: #b3c3e4;
-		--focus: #338ced;
-		--gap: #24304b;
-		--gap-ink: #b9c4d6;
-		--layer-0: #3d4f75;
-		--layer-1: #6f86b4;
-		--layer-2: #b3c3e4;
-	}
+	--side: max(var(--gutter), calc(50% - 33rem));
+	--display: "Public Sans Variable", "DM Sans Variable", system-ui, sans-serif;
 }
 
 [data-protocol="webrtc"] {
@@ -80,8 +65,11 @@ html {
 
 body {
 	margin: 0;
-	background: var(--paper);
-	color: var(--ink);
+	min-height: 100vh;
+	display: flex;
+	flex-direction: column;
+	background: radial-gradient(38rem 26rem at 50% -3rem, #22c55e22, transparent) no-repeat var(--paper);
+	color: var(--text);
 	font:
 		400 1rem / 1.5 "DM Sans Variable",
 		system-ui,
@@ -94,10 +82,11 @@ h2,
 h3 {
 	margin: 0;
 	font-family: var(--display);
+	color: var(--ink);
 	line-height: 1.1;
 	text-wrap: balance;
 	font-weight: 700;
-	letter-spacing: -0.02em;
+	letter-spacing: -0.025em;
 }
 
 h1 {
@@ -236,92 +225,54 @@ fieldset label :where(:focus-visible) + span {
 
 .masthead {
 	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	gap: 0.5rem 2.5rem;
-	padding: 1.1rem var(--side) 0;
-	border-bottom: 1px solid var(--rule);
-}
-
-.mark {
-	font-family: var(--display);
-	font-weight: 750;
-	font-size: 1.2rem;
-	letter-spacing: -0.02em;
-	text-decoration: none;
-}
-
-.mark:only-child {
-	padding-bottom: 1.1rem;
-}
-
-.mark span {
+	align-items: center;
+	gap: 1.75rem;
+	height: 4.25rem;
+	padding-inline: var(--side);
 	font-weight: 500;
-	color: var(--soft);
 }
 
-.tabs {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 0 0.25rem;
-	margin: 0 0 -1px -0.8rem;
-}
-
-.tabs a {
-	padding: 0.55rem 0.8rem 0.7rem;
-	white-space: nowrap;
+.masthead a {
+	flex: none;
 	text-decoration: none;
-	color: var(--soft);
-	border-bottom: 3px solid transparent;
 }
 
-@media (max-width: 48rem) {
-	.tabs a {
-		padding-block: 0.5rem 0.45rem;
-		font-size: 0.95rem;
-	}
-}
-
-.kinds {
-	display: flex;
-	align-self: center;
-	padding: 3px;
-	background: var(--raise);
-	border-radius: 9px;
-	font-size: 0.92rem;
-	margin-bottom: 0.45rem;
-}
-
-.kinds a {
-	padding: 0.2rem 0.7rem;
-	border-radius: 7px;
-	color: var(--soft);
-	text-decoration: none;
-	white-space: nowrap;
-}
-
-.kinds a:hover,
-.tabs a:hover {
+.masthead a:hover,
+.masthead [aria-current] {
 	color: var(--ink);
 }
 
-.kinds a[aria-current] {
-	background: var(--ink);
-	color: var(--paper);
+.masthead img {
+	display: block;
 }
 
-.tabs a[aria-current] {
-	color: var(--ink);
-	font-weight: 620;
-	border-color: var(--ink);
+.masthead .code {
+	margin-left: auto;
 }
 
-.tabs a:focus-visible {
-	outline-offset: -3px;
+/* A marker stroke under what matters. */
+.scribble {
+	position: relative;
+	display: inline-block;
+}
+
+.scribble::after {
+	content: "";
+	position: absolute;
+	inset: auto -2% -0.1em;
+	height: 0.2em;
+	background: url("../drawn/stroke-1.svg") no-repeat center / 100% 100%;
+	pointer-events: none;
+}
+
+.masthead .scribble::after {
+	bottom: -0.3em;
 }
 
 main {
-	padding: clamp(1.75rem, 5vw, 4rem) var(--side) 4.5rem;
+	flex: 1;
+	align-content: start;
+	padding: clamp(1.25rem, 3vw, 2rem) var(--side) 4.5rem;
 	display: grid;
 	gap: clamp(2.5rem, 6vw, 4.25rem);
 }

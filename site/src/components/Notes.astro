@@ -8,7 +8,7 @@ interface Props {
 	/** Leave out the names where the page is about one stack. */
 	bare?: boolean;
 	title?: string;
-	/** Say how many there are, and list them on request. */
+	/** List them only on request. */
 	fold?: boolean;
 }
 
@@ -18,7 +18,7 @@ const List = fold ? "details" : "div";
 
 {notes.length > 0 && (
 	<List class="notes">
-		{fold ? <summary>{notes.length === 1 ? "1 thing isn't" : `${notes.length} things aren't`} equal between these stacks</summary> : title && <h3>{title}</h3>}
+		{fold ? <summary>What is not equal between these stacks</summary> : title && <h3>{title}</h3>}
 		<ul>
 			{notes.map((note) => (
 				<li>
@@ -27,6 +27,7 @@ const List = fold ? "details" : "div";
 					{note.url && <a href={note.url}>Details</a>}
 				</li>
 			))}
+			<slot />
 		</ul>
 	</List>
 )}

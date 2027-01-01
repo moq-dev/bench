@@ -42,9 +42,9 @@ test("timeline and comparator keep an isolated fresh frame visible", () => {
 		const { svg } = drawTimeline(
 			800,
 			[
-				{ at: 0, video: 100, audio: 100, sync: 0, fresh: true, size: "1280×720", height: 720 },
-				{ at: 0.1, video: 100, audio: 100, sync: 0, fresh: true, size: "1280×720", height: 720 },
-				{ at: 1, video: 100, audio: 100, sync: 0, fresh: true, size: "1280×720", height: 720 },
+				{ at: 0, video: 100, audio: 100, sync: 0, fresh: true, steady: true, size: "1280×720", height: 720 },
+				{ at: 0.1, video: 100, audio: 100, sync: 0, fresh: true, steady: true, size: "1280×720", height: 720 },
+				{ at: 1, video: 100, audio: 100, sync: 0, fresh: true, steady: true, size: "1280×720", height: 720 },
 			],
 			[],
 			-1,
@@ -62,11 +62,11 @@ test("timeline and comparator keep an isolated fresh frame visible", () => {
 				{
 					label: "A",
 					rows: [
-						{ at: 0, video: 100, sync: 0, fresh: true, size: "1280×720", height: 720 },
-						{ at: 0.1, video: 100, sync: 0, fresh: true, size: "1280×720", height: 720 },
-						{ at: 1, video: 100, sync: 0, fresh: true, size: "1280×720", height: 720 },
-						{ at: 1.9, video: 100, sync: 0, fresh: true, size: "1280×720", height: 720 },
-						{ at: 2.05, video: 100, sync: 0, fresh: true, size: "1280×720", height: 720 },
+						{ at: 0, video: 100, sync: 0, fresh: true, steady: true, size: "1280×720", height: 720 },
+						{ at: 0.1, video: 100, sync: 0, fresh: true, steady: true, size: "1280×720", height: 720 },
+						{ at: 1, video: 100, sync: 0, fresh: true, steady: true, size: "1280×720", height: 720 },
+						{ at: 1.9, video: 100, sync: 0, fresh: true, steady: true, size: "1280×720", height: 720 },
+						{ at: 2.05, video: 100, sync: 0, fresh: true, steady: true, size: "1280×720", height: 720 },
 					],
 					end: 2,
 					link: [

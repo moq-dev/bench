@@ -1,24 +1,22 @@
-# m5: human-first media-forward site redesign
+# m5: hand-drawn site redesign
 
 ## Goal
 
-Make `bench.moq.dev` immediately scannable and verifiable by eye and ear:
-generate lightweight deterministic stills, filmstrips, and stereo Voice
-waveforms in secret-free site builds, lead A/V and Voice overviews with curated
-visual comparisons and clean headline numbers with progressive disclosure, and
-upgrade scenario, cell, and comparator pages with inline video and full-size
-received-vs-received playback—shipping directly on already-published immutable
-R2 runs ahead of Voice Epoch 5 (`m6`), without colliding with `m3`
-stabilization or `m4` A/V Epoch 2 cutovers.
+Make `bench.moq.dev` readable at a glance and checkable by eye and ear, on
+already-published immutable R2 runs and ahead of Voice Epoch 5 (`m6`), without
+colliding with `m3` stabilization or `m4` A/V Epoch 2 cutovers. The splash page,
+`/video/`, and `/voice/` have shipped. The pages behind them still have the old
+look.
 
 ## Plan
 
-Per `AGENTS.md` Rules 6–7, overview views may progressively disclose seed
-spreads, secondary bitrates, and methodology notes into tooltips, `<details>`
-drawers, and drill-down pages while flagging degraded delivery completeness or
-interruption inline. Heat shading remains strictly for objective delivery
-completeness and interruption (missing frames/sound, freezes, silence,
-cut-short turns, outages); subjective trade-offs (latency, picture/voice
-quality, lip sync, bitrate, bundle size) remain neutral numbers and paired
-trade-off frontiers without arbitrary color-graded thresholds or composite
-winner badges.
+Few words and no taglines. Lines drawn from each call's own recording, each with
+a play button, take the place of film stills (decided 2027-01-01 by the
+maintainer, from mockups).
+
+Per `AGENTS.md` Rules 6-7, the overview may fold seed spreads, bitrates, and
+method notes into tooltips, `<details>` drawers, and the pages behind it, while
+it says beside each number what is missing from it. Only missing, frozen,
+silent, or cut-short media is ever colored. Delay, picture and voice quality,
+wrong words, lip sync, bitrate, and bundle size stay neutral, with no composite
+winner.

@@ -19,6 +19,8 @@ export interface Row {
 	sync: number | null;
 	/** Whether this frame moved the picture forward. */
 	fresh: boolean;
+	/** Whether the frame is scored, rather than part of the warmup. */
+	steady: boolean;
 	size: string;
 	height: number;
 }
@@ -29,6 +31,13 @@ export interface Span {
 }
 
 const maybe = (value: unknown) => value === null || typeof value === "number";
+
+/** Where scoring starts: when the first scored picture was due, which a queue from the warmup must not push back. */
+export function begin(rows: Row[], warmup: number): number {
+	const fresh = rows.filter((row) => row.fresh);
+	const first = (fresh.find((row) => row.steady) ?? fresh.at(-1))?.video ?? 0;
+	return (warmup ? Math.min(first, fresh.findLast((row) => row.at <= 0)?.video ?? 0) : first) / 1000;
+}
 
 /** Where scoring ends: after the last new picture's delay, so a missing tail counts as frozen. */
 export function finish(rows: Row[], duration: number): number {
@@ -46,6 +55,7 @@ export function parse(text: string, warmup: number): Row[] {
 			if (
 				typeof row.capture_ms !== "number" ||
 				typeof row.fresh !== "boolean" ||
+				typeof row.phase !== "string" ||
 				!maybe(row.latency_ms) ||
 				!maybe(row.lip_sync_ms)
 			) {
@@ -57,6 +67,7 @@ export function parse(text: string, warmup: number): Row[] {
 				sync: row.lip_sync_ms,
 				audio: row.latency_ms === null || row.lip_sync_ms === null ? null : row.latency_ms + row.lip_sync_ms,
 				fresh: row.fresh,
+				steady: row.phase === "steady",
 				size: `${row.width}\u00d7${row.height}`,
 				height: row.height,
 			};

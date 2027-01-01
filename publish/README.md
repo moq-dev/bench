@@ -146,7 +146,7 @@ shares nothing with the ones that hold a token:
 | --- | --- | --- | --- |
 | `measure` | Ours, the same for every run, wiped after each job | Every contender, with its npm, Go and Cargo dependencies | None |
 | `upload` | GitHub's, new for each job | This publisher | The R2 token and the key that opens a sealed run |
-| `build` | GitHub's, new for each job | The site's npm packages | None |
+| `build` | GitHub's, new for each job | The site's npm packages, over `pull`'s data and the [recordings that the pages draw](../site/README.md#design-invariants), which it fetches from the public site | None |
 | `deploy` | GitHub's, new for each job | `wrangler` | The Cloudflare token |
 
 - `run` and the schedule measure and upload the commit at [`release/bench`](#promoting-a-release), never `main` itself.

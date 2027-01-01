@@ -261,6 +261,8 @@ jobs:
         run: |
           source "$RUNNER_TEMP/bench-env"
           bun install --cwd site --frozen-lockfile
+          # The few public recordings that the pages are drawn from.
+          BENCH_DATA="$RUNNER_TEMP/data" bun run --cwd site evidence
           BENCH_DATA="$RUNNER_TEMP/data" site/scripts/bundle
           BENCH_DATA="$RUNNER_TEMP/data" bun run --cwd site build
           cp "$RUNNER_TEMP/data/bundle-sizes.json" site/dist/bundle-sizes.json

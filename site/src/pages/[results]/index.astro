@@ -1,0 +1,15 @@
+---
+// The results of each benchmark that has a run.
+import Video from "@/components/Video.astro";
+import Voice from "@/components/voice/Home.astro";
+import { latest } from "@/lib/data";
+
+export function getStaticPaths() {
+	return [
+		...(latest() ? [{ params: { results: "video" } }] : []),
+		...(latest("voice") ? [{ params: { results: "voice" } }] : []),
+	];
+}
+---
+
+{Astro.params.results === "video" ? <Video /> : <Voice />}

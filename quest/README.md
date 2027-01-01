@@ -25,11 +25,9 @@ can be built and verified in parallel without weakening benchmark integrity.
   (MoQ JS QMux WebSocket, LL-HLS, classic HLS), static consumer JS bundle-size
   comparison, MoQ bounded auto-delay and `av-bloat` latency-budget sweeps, and
   shared competing-TCP bufferbloat (`tcp-bloat`).
-- [m5](/quest/m5/README.md): human-first media-forward site redesign —
-  deterministic visual stills, filmstrips, and Voice stereo waveforms, curated
-  flagship overviews with progressive disclosure, inline video and cropped
-  received-vs-received comparison, while keeping heat shading strictly for
-  objective delivery completeness and interruption.
+- [m5](/quest/m5/README.md): hand-drawn site redesign — carry the look of the
+  shipped splash, Video, and Voice pages into the scenario, cell, and comparator
+  pages, while coloring only objective delivery completeness and interruption.
 - [m6](/quest/m6/README.md): Voice Epoch 5 — competing-TCP bufferbloat
   scenarios (`caller-bloat`, `tts-bloat`) contrasting sustained 1.5 s FIFO
   queue bloat against hard blackouts, plus Epoch 5 grader fixes.

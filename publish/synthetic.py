@@ -296,24 +296,23 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
     (root / "index.json").write_text(json.dumps(index(root, completed)))
 
 
-def site(output: Path, lay_out):
-    """Lay out several marked runs. The newest shows every kind of gap."""
+def made(output: Path, run_id: str, commit: str) -> tuple:
+    """Make one marked run, and say where each cell's evidence is. The newest run shows every kind of gap."""
     cells = list(matrix())
     failed_cell = next(
         cell
         for cell in cells
         if cell.adapter == "webrtc-mediasoup-sfu" and cell.mode == "receiver" and cell.scenario == "bw-drop"
     )
-    for run_id, commit in RUNS:
-        root = output / "bundles" / run_id
-        bundle(root, salt=run_id)
-        captures = {cell: {seed: run.capture(root, cell, seed)[1] for seed in SEEDS} for cell in cells}
-        gaps = {}
-        if run_id == RUNS[-1][0]:
-            for cell, status, reason in ((cells[12], "missing", "Not in this run"),
-                                         (cells[31], "void", "SYNTHETIC: contended host"),
-                                         (failed_cell, "failed", "SYNTHETIC: adapter exited early")):
-                gaps[cell] = dict(status=status, reason=reason)
-                del captures[cell]
-        lay_out(run, output, run.describe(captures, gaps, run_id, commit, "synthetic", run.machine()),
-                {cell: root / cell.path for cell in captures})
+    root = output / "bundles" / run_id
+    bundle(root, salt=run_id)
+    captures = {cell: {seed: run.capture(root, cell, seed)[1] for seed in SEEDS} for cell in cells}
+    gaps = {}
+    if run_id == RUNS[-1][0]:
+        for cell, status, reason in ((cells[12], "missing", "Not in this run"),
+                                     (cells[31], "void", "SYNTHETIC: contended host"),
+                                     (failed_cell, "failed", "SYNTHETIC: adapter exited early")):
+            gaps[cell] = dict(status=status, reason=reason)
+            del captures[cell]
+    return (run.describe(captures, gaps, run_id, commit, "synthetic", run.machine()),
+            {cell: root / cell.path for cell in captures})

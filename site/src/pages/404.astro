@@ -8,10 +8,10 @@ const root = first?.params.root ? `/${first.params.root}/` : "/";
 ---
 
 {first ? (
-	<Page run={latest(first.props.suite)} title="Not found · bench.moq.dev" description="No such page.">
+	<Page run={latest(first.props.suite)} title="Not found" description="No such page.">
 		<div class="lede">
 			<h1>Nothing here</h1>
-			<p>That page does not exist. <a href={root}>See the results</a>, or <a href={`${root}data/`}>read how the data is laid out</a>.</p>
+			<p>That page does not exist. <a href="/">See the results</a>, or <a href={`${root}data/`}>read how the data is laid out</a>.</p>
 		</div>
 	</Page>
 ) : <Empty />}

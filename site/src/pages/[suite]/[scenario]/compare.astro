@@ -17,7 +17,7 @@ const config = comparison(run,key);
 const initial = select(config,new URLSearchParams());
 const { label, about } = run.scenarios[key];
 ---
-<Page run={run} tab={suite} title={`Compare stacks · ${label} · bench.moq.dev`} description={about}>
+<Page run={run} title={`Compare stacks · ${label}`} description={about}>
 	<div class="lede">
 		<p class="crumbs"><a href={`/${key}/`}>{label}</a></p>
 		<h1>Compare two stacks</h1>

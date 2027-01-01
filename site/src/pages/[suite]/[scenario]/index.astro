@@ -23,9 +23,9 @@ const once = Object.keys(run.adapters).some((id) => !paths.includes(`${id}/${sui
 const modes = (Object.keys(MODES) as Mode[]).filter((mode) => paths.some((path) => path.endsWith(`/${mode}`)));
 ---
 
-<Page run={run} tab={suite} title={`${scenario.label} · bench.moq.dev`} description={`${scenario.about} Every number for every stack.`}>
+<Page run={run} title={`${scenario.label}`} description={`${scenario.about} Every number for every stack.`}>
 	<div class="lede">
-		<p class="crumbs"><a href={suite === Object.keys(run.suites)[0] ? "/" : `/${suite}/`}>{run.suites[suite].label}</a></p>
+		<p class="crumbs"><a href="/video/">Video</a></p>
 		<h1>{scenario.label}</h1>
 		<p>{scenario.about}</p>
 		<Capacity scenario={scenario} top={link.bits_per_second ? Math.max(link.bits_per_second, ...link.steps.map((step) => step.bits_per_second)) : 1} axis />
