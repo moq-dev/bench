@@ -17,14 +17,14 @@ Decided 2027-01-01 (maintainer, `/quest-plan` vision backlog audit):
 
 - ✅ Track upstream `moq-dev/moq` `main` via a dedicated secret-free
   `upstream-quick.yml` workflow running `runner.quick` (seed 1, high-signal
-  A/V + Voice cells) completely decoupled from monthly immutable R2
+  A/V + Voice cells) completely decoupled from weekly immutable R2
   publications in `bench.yml` (rejected: running full multi-hour matrix sweeps
   nightly; letting upstream runs write to R2 or `release/bench`).
 - ✅ Keep the workflow strictly secret-free on the `[self-hosted, public-bench,
-  nixos]` runner and schedule it away from monthly cron windows (`0 8 1 * *`
-  and `0 8 2 * *`), sharing the `bench` concurrency group without
-  `cancel-in-progress` so a nightly run never interrupts a monthly `bench.yml`
-  measurement (`publish/README.md` & `site/test/workflow.test.ts`).
+  nixos]` runner and schedule it away from the weekly Friday/Saturday cron
+  windows (`0 8 * * 5` and `0 8 * * 6`), sharing the `bench` concurrency group
+  without `cancel-in-progress` so a nightly run never interrupts a weekly
+  `bench.yml` measurement (`publish/README.md` & `site/test/workflow.test.ts`).
 
 Implementation steps:
 
@@ -41,9 +41,9 @@ Implementation steps:
     from neutral trade-off shifts (latency, VMAF, ViSQOL, WER), matching
     `publish/diff.py`'s neutrality discipline.
 - **Add `.github/workflows/upstream-quick.yml`**:
-  - Trigger on nightly cron (skipping days 1–2 of the month to avoid monthly
-    A/V and Voice sweeps) plus `workflow_dispatch` with optional `moq_ref`
-    (default `main`) and `suite` (`all|av|voice`).
+  - Trigger on Sun–Thu nightly cron (skipping Friday `0 8 * * 5` and Saturday
+    `0 8 * * 6` weekly A/V and Voice sweeps) plus `workflow_dispatch` with
+    optional `moq_ref` (default `main`) and `suite` (`all|av|voice`).
   - Use `concurrency: { group: bench, cancel-in-progress: false }` so nightly
     runs serialize cleanly with `bench.yml` on the dedicated host without ever
     cancelling an active measurement.
@@ -61,9 +61,11 @@ Implementation steps:
        to `$GITHUB_STEP_SUMMARY`, and upload `quick.json` + `quick.md` (no raw
        media) as a workflow artifact.
 - **Tests & workflow invariants**:
-  - Update `site/test/workflow.test.ts` to enforce that `upstream-quick.yml`
-    holds zero secrets, never touches R2 or Cloudflare, and never sets
-    `cancel-in-progress: true` on the shared `bench` host concurrency group.
+  - Update `site/test/workflow.test.ts` to allow `schedule` on
+    `upstream-quick.yml` alongside `bench.yml` while enforcing that
+    `upstream-quick.yml` holds zero secrets, never touches R2 or Cloudflare,
+    and never sets `cancel-in-progress: true` on the shared `bench` host
+    concurrency group.
   - Add unit tests in `runner/test_runner.py` for `runner/quick.py`'s
     `--out-md` paired output and revision provenance fields.
   - Document the nightly workflow and how to dispatch an ad-hoc upstream SHA
@@ -77,5 +79,5 @@ Implementation steps:
 ## Related
 
 - [Add deterministic git-bisect CLI over just quick for upstream regressions](/quest/m7/upstream-regression-bisection-cli.md) - pairs nightly regression detection with one-command commit bisection
-- [Investigate Jan 1 A/V Clean audio gate failure and seal CI failure forensics](/quest/m3/investigate-jan-av-clean-audio-gate-and-ci-forensics.md) - prevents 30-day blind spots between monthly crons
+- [Investigate Jan 1 A/V Clean audio gate failure and seal CI failure forensics](/quest/m3/investigate-jan-av-clean-audio-gate-and-ci-forensics.md) - prevents multi-day blind spots between weekly crons
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m8/retire-voice-moq-native-crate.md) - once landed, enables `moq-native-*` Voice rows in `--override-input moq` quick runs too

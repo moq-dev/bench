@@ -78,4 +78,4 @@ Implementation steps:
 ## Related
 
 - [Harden capture, resume, and publish verification parity and anti-tamper evidence binding](/quest/m3/harden-runner-publish-verification-parity.md) - shares runner evidence verification boundaries
-- [Add nightly upstream quick tracking workflow for moq-dev/moq](/quest/m7/nightly-upstream-quick-tracking.md) - catches upstream `moq-js-direct` regressions within 24 h instead of waiting for monthly crons
+- [Add nightly upstream quick tracking workflow for moq-dev/moq](/quest/m7/nightly-upstream-quick-tracking.md) - catches upstream `moq-js-direct` regressions within 24 h instead of waiting for weekly crons

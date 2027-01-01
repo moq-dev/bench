@@ -40,7 +40,7 @@ Implementation steps:
     `profiles/voice-epoch-{1..4}/` immutable) and update `runner/README.md`,
     `grader/README.md`, and `publish/README.md` with the new bufferbloat
     scenarios.
-  - After merge (well clear of the monthly `0 8 2 * *` cron window), dispatch
+  - After merge (well clear of the weekly `0 8 * * 6` cron window), dispatch
     `.github/workflows/bench.yml` (`rehearse` on `voice` with default inputs);
     revert the cutover commit immediately before the next cron if it fails.
     Once `rehearse` is green (following [Promoting a

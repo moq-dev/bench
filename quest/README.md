@@ -14,7 +14,7 @@ can be built and verified in parallel without weakening benchmark integrity.
   anti-tamper dual 1:1 orchestrator, and all v1 MoQ and WebRTC adapters
   (complete).
 - [m1](/quest/m1/README.md): public interactive index site (`bench.moq.dev`),
-  R2 artifact publishing, and monthly scheduled runs (complete).
+  R2 artifact publishing, and weekly scheduled runs (complete).
 - [m2](/quest/m2/README.md): Voice AI black-box corpus & offline ASR/TTS/AEC
   graders, self-contained Voice contender harness, and the
   `bench.moq.dev/voice` shootout view (complete).
