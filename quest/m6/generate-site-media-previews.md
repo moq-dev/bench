@@ -159,6 +159,6 @@ Implementation steps:
 
 ## Related
 
-- [Redesign A/V home page with visual hero, human scorecard, and severity cues](/quest/m3/redesign-av-home-for-humans.md) - consumes A/V posters, worst-moment stills, and filmstrips on `/` and suite pages
-- [Redesign A/V scenario, cell, and comparator pages with inline video and frame galleries](/quest/m3/redesign-av-scenario-and-compare.md) - consumes A/V posters, worst-moment stills, and filmstrips across scenario, cell, and comparator pages
-- [Redesign Voice AI pages with audio waveforms, curated overview, and simpler bars](/quest/m3/redesign-voice-pages-for-humans.md) - consumes per-seed Voice stereo waveform envelopes on `/voice/` and Voice detail pages
+- [Redesign A/V home page with visual hero, human scorecard, and objective completeness cues](/quest/m6/redesign-av-home-for-humans.md) - consumes A/V posters, worst-moment stills, and filmstrips on `/` and suite pages
+- [Redesign A/V scenario, cell, and comparator pages with inline video and frame galleries](/quest/m6/redesign-av-scenario-and-compare.md) - consumes A/V posters, worst-moment stills, and filmstrips across scenario, cell, and comparator pages
+- [Redesign Voice AI pages with audio waveforms, curated overview, and simpler bars](/quest/m6/redesign-voice-pages-for-humans.md) - consumes per-seed Voice stereo waveform envelopes on `/voice/` and Voice detail pages

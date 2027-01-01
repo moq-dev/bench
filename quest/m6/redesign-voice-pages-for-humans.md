@@ -8,9 +8,9 @@ ear and eye: embed interactive dual-channel SVG audio waveforms with shaded
 blackout/rebind windows and live playheads beside every key clip, lead
 `/voice/` sections with curated protocol leads plus a one-click toggle to show
 all 10 stacks, simplify the 8-column dual-tone trade-off rows to clean delay
-and loss numbers with visual severity cues, replace the raw ERLE echo table
-with an audible transcript/waveform comparison, and fold full multi-table
-metric/methodology walls into `<details>` drawers.
+and loss numbers with objective completeness/interruption flags, replace the
+raw ERLE echo table with an audible transcript/waveform comparison, and fold
+full multi-table metric/methodology walls into `<details>` drawers.
 
 Boundaries:
 
@@ -19,8 +19,8 @@ Boundaries:
   `downlink.added_delay_ms`, `aec.erle_db`, seed spreads, and comparability
   notes in tooltips, detail drawers, cell pages, `run.json`, `summary.json`,
   `results.md`, and `llms.txt` (`AGENTS.md` Rule 6).
-- Never introduce an opaque composite score or "Winner" badge (`AGENTS.md`
-  Rule 7).
+- Never introduce subjective color-graded delay/WER thresholds, an opaque
+  composite score, or a "Winner" badge (`AGENTS.md` Rule 7).
 - Remain compatible with both published Voice Epoch 3 and staged Voice Epoch 4
   (`rebinds`, `downlink.added_delay_ms`, `seed_links`) without breaking
   [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md).
@@ -35,10 +35,15 @@ Decided 2026-12-31 (maintainer, `/quest-plan` from live `bench.moq.dev` audit):
   listening (rejected: keeping 192 bare play buttons with no visual audio
   feedback).
 - ✅ Lead `/voice/` sections with curated protocol leads and simplified
-  single-number delay/loss rows with visual severity cues, paired with a
-  one-click `"Show all stacks"` toggle and progressive disclosure for
-  `Arrives vs. Ends` / trailing loss / full tables (rejected: showing all 10
-  stacks × 3 budgets in an 8-column wall by default).
+  single-number delay/loss rows, paired with a one-click `"Show all stacks"`
+  toggle and progressive disclosure for `Arrives vs. Ends` / trailing loss /
+  full tables (rejected: showing all 10 stacks × 3 budgets in an 8-column wall
+  by default).
+- ✅ Decided 2027-01-01 (maintainer, 24h audit): keep heat/warning shading
+  strictly for objective completeness and interruption (speech coverage,
+  trailing loss, outages) and keep delay and WER bars/numbers neutral with
+  inline shortfall badges whenever turns are cut short or incomplete
+  (`AGENTS.md` Rules 6–7).
 
 Implementation steps:
 
@@ -78,11 +83,11 @@ Implementation steps:
     every measured cell remains in the built HTML).
   - Simplify each lane from 8 cramped columns down to clean human essentials:
     - Stack name + budget pill, Play + compact `Waveform.astro`, **1 clear
-      delay number + bar** (`Turn delay` or `Reply delay`), and **1 clear loss
-      number + bar** (`Words wrong` or `Reply lost`) with completeness-capped
-      severity cues (`AGENTS.md` Rules 6–7: a cut-short ending or degraded
-      speech coverage always flags the shortfall inline and never receives a
-      favorable delay/WER cue).
+      delay number + neutral bar** (`Turn delay` or `Reply delay`), and **1
+      clear loss number + neutral bar** (`Words wrong` or `Reply lost`), with
+      objective completeness/interruption shading and an inline shortfall badge
+      whenever a turn is cut short or speech coverage is degraded (`AGENTS.md`
+      Rules 6–7).
     - Keep `uplink.speech_arrived_ms` (arrived vs. finished),
       `uplink.trailing_lost_ms`, `speech_coverage_pct`, seed min–max, and IQR
       in the hover/focus tooltip (`data-lines`), screen-reader text, and cell
@@ -119,11 +124,12 @@ Implementation steps:
       Epoch 4 scenarios (including reply tests and seed-switched views).
     - Curated-leads default + `"Show all stacks"` toggle renders every measured
       Voice cell in HTML and preserves every play link for the middle seed.
-    - Simplified headline lanes enforce completeness-capped severity cues (no
-      cut-short or low-coverage row appears favorable) and retain full paired
-      context (`speech_arrived_ms`, `trailing_lost_ms`, `speech_coverage_pct`,
-      `downlink.added_delay_ms`, `aec.erle_db`, seed spreads) in tooltips,
-      folded tables, cell pages, and `llms.txt`.
+    - Simplified headline lanes keep delay/WER bars neutral, shade only
+      objective completeness/interruption (flagging cut-short or low-coverage
+      rows inline), and retain full paired context (`speech_arrived_ms`,
+      `trailing_lost_ms`, `speech_coverage_pct`, `downlink.added_delay_ms`,
+      `aec.erle_db`, seed spreads) in tooltips, folded tables, cell pages, and
+      `llms.txt`.
     - Both Voice Epoch 3 and staged Voice Epoch 4 (`BENCH_VOICE_EPOCH=4`) build
       and pass tests cleanly.
   - Update the Voice design invariants in `site/README.md`.
@@ -131,9 +137,9 @@ Implementation steps:
 
 ## Required
 
-- [Generate media preview stills and audio waveforms for site builds](/quest/m3/generate-site-media-previews.md) - provides precomputed Voice stereo waveform peak envelopes in `previews/manifest.json`
+- [Generate media preview stills and audio waveforms for site builds](/quest/m6/generate-site-media-previews.md) - provides precomputed Voice stereo waveform peak envelopes in `previews/manifest.json`
 
 ## Related
 
-- [Redesign A/V home page with visual hero, human scorecard, and severity cues](/quest/m3/redesign-av-home-for-humans.md) - parallel human-first redesign for Video Calls
+- [Redesign A/V home page with visual hero, human scorecard, and objective completeness cues](/quest/m6/redesign-av-home-for-humans.md) - parallel human-first redesign for Video Calls
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - Voice Epoch 4 cutover whose `rebinds`, `seed_links`, and `downlink.added_delay_ms` fields remain supported

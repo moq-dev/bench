@@ -62,4 +62,4 @@ Implementation steps:
 ## Related
 
 - [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - end-to-end Epoch 2 site build and cutover
-- [Redesign A/V scenario, cell, and comparator pages with inline video and frame galleries](/quest/m3/redesign-av-scenario-and-compare.md) - owns the human-first A/V scenario page layout and labeled `AvTradeoff.astro` scatter plots that Epoch 2 budget curves extend
+- [Redesign A/V scenario, cell, and comparator pages with inline video and frame galleries](/quest/m6/redesign-av-scenario-and-compare.md) - owns the human-first A/V scenario page layout and labeled `AvTradeoff.astro` scatter plots that Epoch 2 budget curves extend
