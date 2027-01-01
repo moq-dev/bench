@@ -1,5 +1,6 @@
 import { beforeAll, expect, test } from "bun:test";
 import { EPOCHS as AV_EPOCHS, STAGED as AV_STAGED } from "@/lib/av/registry";
+import { clip } from "@/lib/clip";
 import { KNOWN } from "@/lib/data";
 import { EPOCHS, STAGED } from "@/lib/voice/registry";
 import { accept, acceptVoice, build, data, folder, raw, rawVoice, retained, texts, voice, whole } from "./fixture";
@@ -28,6 +29,12 @@ test("the staged A/V schema is readable only when selected", () => {
 
 test("reads a run it knows", () => {
 	expect(accept(raw()).base).toBe("/runs/1/x/");
+});
+
+test("credits the film each run plays", () => {
+	expect(clip(accept(raw())).title).toBe("Sintel");
+	expect(clip({ run_id: "x", clip: "tears-of-steel" }).title).toBe("Tears of Steel");
+	expect(() => clip({ run_id: "x", clip: "home-video" })).toThrow("x: unknown clip home-video");
 });
 
 test("refuses formats, epochs, schemas and kinds it does not know", () => {

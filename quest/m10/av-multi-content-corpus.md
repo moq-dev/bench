@@ -19,7 +19,7 @@ Decided 2027-01-01 (maintainer, `/quest-plan` vision backlog audit; refined
 after round-1 review):
 
 - ✅ Add 2 orthogonal content classes (high-motion 60 fps gaming + sharp-text
-  screen share) alongside talking-head Sintel rather than multiplying every
+  screen share) alongside the talking-head clip rather than multiplying every
   network scenario by every clip; pair each new content class strictly with
   the scenarios that isolate its failure mode (e.g., gaming on `clean`,
   `av-bloat-game-stream`, and trace/cellular; screen-share on `clean` and
@@ -40,10 +40,11 @@ Implementation steps:
       rendered or pinned lossless clip with high-frequency text edges).
   - Parameterize `grader/stamp.py`, `grader/video.py`, and `grader/grade.py`
     by source FPS (`fps = 30 | 60`), canvas dimensions, and content fixture ID
-    (keeping Epoch 1 and Epoch 2 hardcoded to 720p30 Sintel for strict Rule 6
-    immutability).
+    (keeping Epoch 1 on `sintel` and Epoch 2 on `tears-of-steel`, both 720p30,
+    for strict Rule 6 immutability). Add the fixtures to `CLIPS` in
+    `grader/stamp.py`, which each epoch's policy picks from by name.
 - **Extend `runner/calibrate.py` & verify real-time CPU headroom**:
-  - Extend `runner/calibrate.py` (which currently encodes only 720p Sintel with
+  - Extend `runner/calibrate.py` (which currently encodes only the epoch's 720p clip with
     offline `libx264` and `libopus`) to accept fixture selection and test
     180p–720p downscaled rungs across both `libx264` and `kodecs-h264`,
     confirming barcode CRC readability at 180p–720p and non-corrupt Clean VMAF

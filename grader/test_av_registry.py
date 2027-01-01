@@ -1,11 +1,12 @@
 """Contract tests for the declarative A/V metric and epoch registry."""
+import json
 import os
 import subprocess
 import sys
 import unittest
 
 from grader.av import registry
-from grader import report
+from grader import report, stamp
 from publish import run
 from runner import bundle, quick
 
@@ -43,7 +44,19 @@ class AVRegistry(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        self.assertEqual(child.stdout.strip(), "2 15 30")
+        self.assertEqual(child.stdout.strip(), "2 16 30")
+
+    def test_each_epoch_plays_its_own_clip(self):
+        # Runs name their clip from schema 16, so the published ones stay as they were.
+        show = ("import json; from publish import run; from runner.common import CLIP; "
+                "data = run.describe({}, {cell: dict(status='missing', reason='') for cell in run.matrix()}, "
+                "'2020-01-01T0000Z-abcdef0', 'abcdef0', 'preview', {}); print(json.dumps([CLIP, data.get('clip')]))")
+        for epoch, expected in (("1", ["sintel", None]), ("2", ["tears-of-steel", "tears-of-steel"])):
+            with self.subTest(epoch=epoch):
+                child = subprocess.run([sys.executable, "-c", show], env={**os.environ, "BENCH_AV_EPOCH": epoch},
+                                       check=True, capture_output=True, text=True)
+                self.assertEqual(json.loads(child.stdout), expected)
+                self.assertIn(expected[0], stamp.CLIPS)
 
     def test_staged_registry_propagates_to_publish_and_validation(self):
         child = subprocess.run(

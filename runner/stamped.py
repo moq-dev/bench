@@ -86,7 +86,7 @@ def _cached(cache, key, names, build):
         raise
 
 
-def av_inputs(cache, program, durations):
+def av_inputs(cache, program, durations, clip):
     durations = sorted(set(durations))
     @contextmanager
     def inputs():
@@ -101,13 +101,13 @@ def av_inputs(cache, program, durations):
         with ExitStack() as stack, tempfile.TemporaryDirectory(dir=stamped, prefix=".assembled-") as assembled:
             root = Path(assembled)
             for seconds in durations:
-                key = _key((stamp.VIDEO, stamp.SPEECH), (seconds,))
+                key = _key((stamp.CLIPS[clip], stamp.SPEECH), (seconds,))
 
                 def build(path, seconds=seconds):
                     staged = path.parent / f".{path.name}.source"
                     staged.mkdir()
                     try:
-                        subprocess.run([program, staged, "--durations", str(seconds), "--cache", cache], check=True)
+                        subprocess.run([program, staged, "--durations", str(seconds), "--clip", clip, "--cache", cache], check=True)
                         source = staged / str(seconds)
                         path.mkdir()
                         source.joinpath("video.y4m").rename(path / "video.y4m")

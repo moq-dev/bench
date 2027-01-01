@@ -73,10 +73,16 @@ The cache defaults to `$BENCH_CACHE_DIR`, then `$XDG_CACHE_HOME/moq-bench`,
 then `~/.cache/moq-bench` (override with `--cache`). Both downloaded and cached
 bytes must match the SHA-256 pins in [stamp.py](stamp.py).
 
-- [Sintel](https://corpus.moq.dev/sintel-face.mkv), © Blender Foundation,
-  [durian.blender.org](https://durian.blender.org/), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
-  MoQ's ten-second lossless FFV1 talking-head clip is 720p24. FFmpeg repeats
-  frames to 720p30 before assigning distinct IDs. The top 36 luma lines
+- Each A/V epoch names its picture as `clip` in its policy, and `--clip` picks
+  one by hand. Both are ten seconds of lossless 720p24 FFV1, © Blender
+  Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+  - `tears-of-steel`, from Epoch 2: two people talking on a bridge in one
+    daylight take, [Tears of Steel](https://corpus.moq.dev/tears-of-steel-bridge.mkv),
+    [mango.blender.org](https://mango.blender.org/).
+  - `sintel`, Epoch 1: a dark scene with several cuts,
+    [Sintel](https://corpus.moq.dev/sintel-face.mkv), [durian.blender.org](https://durian.blender.org/).
+
+  FFmpeg repeats frames to 720p30 before assigning distinct IDs. The top 36 luma lines
   carry five copies of a 16-bit frame number above its CRC-16. At 180p
   each bit spans four pixels across and four (ID) or five (CRC) down.
   Vote on each bit across the five cell interiors. A failed CRC earns no
@@ -86,6 +92,18 @@ bytes must match the SHA-256 pins in [stamp.py](stamp.py).
   6 kchip/s pilot at ±400 PCM units distinguishes repeats. Speech is scaled
   by 0.98 to leave headroom. The tracks are independent, so A/V offset
   measures transport timing relative to stamped media time.
+
+The bridge clip is frames 661 to 900 of Xiph's
+[lossless copy](https://media.xiph.org/tearsofsteel/tearsofsteel-1080-png/),
+which lists each frame's SHA-256. With those PNGs in the current directory, this
+writes the pinned bytes:
+
+```bash
+ffmpeg -framerate 24 -start_number 661 -i graded_edit_final_%05d.png -frames:v 240 \
+  -vf "scale=1728:720:flags=lanczos+accurate_rnd+full_chroma_int:out_color_matrix=bt709:out_range=tv,crop=1280:720:268:0,format=yuv420p" \
+  -colorspace bt709 -color_range tv -c:v ffv1 -level 3 -slices 4 -threads 1 -g 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact tears-of-steel-bridge.mkv
+```
 
 Use `grader/stamp --duration 30 .tmp/source` for longer scenarios. The
 stamper loops the raw clip before assigning unique frame IDs and generates

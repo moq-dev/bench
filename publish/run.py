@@ -16,6 +16,7 @@ from pathlib import Path
 from grader.report import EPOCH, SCHEMA_VERSION
 from grader.av import registry
 from runner.bundle import METRICS, fingerprint, index, regular, summarize, verify_seed
+from runner.common import CLIP
 from runner.matrix import GROUPS, POLICY, ROWS, SCENARIO_PRESET, SEEDS, Cell, matrix, scenario_budget
 from runner.netns import duration
 from runner.transport import route_key
@@ -277,4 +278,5 @@ def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_
                              versions=versions.get(name)) for name, row in ROWS.items()},
         notes=CATALOG["notes"],
         cells=cells,
-        **({"tables": registry.tables(), "columns": registry.columns(SCHEMA_VERSION)} if SCHEMA_VERSION > 14 else {}))
+        **({"tables": registry.tables(), "columns": registry.columns(SCHEMA_VERSION)} if SCHEMA_VERSION > 14 else {}),
+        **({"clip": CLIP} if SCHEMA_VERSION > 15 else {}))

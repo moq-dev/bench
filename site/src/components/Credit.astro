@@ -1,9 +1,17 @@
 ---
 // Who made the picture and the speech in every video. Their licenses ask for it wherever one plays.
+import { clip } from "@/lib/clip";
+import type { Run } from "@/lib/data";
+
+interface Props {
+	run: Run;
+}
+
+const { title, href } = clip(Astro.props.run);
 ---
 
 <p class="credit">
-	Picture from <a href="https://durian.blender.org/">Sintel</a>, © Blender Foundation,{" "}
+	Picture from <a href={href}>{title}</a>, © Blender Foundation,{" "}
 	<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, resized, looped and marked with frame numbers. Speech from{" "}
 	<a href="https://github.com/google/visqol/tree/v3.3.3/testdata/clean_speech">ViSQOL's test data</a>, Apache 2.0.
 </p>
