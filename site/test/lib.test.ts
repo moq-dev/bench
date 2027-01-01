@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { comparison, intervals, select } from "@/lib/compare";
 import type { Metric } from "@/lib/data";
+import { alone } from "@/lib/evidence";
 import { cards, extras } from "@/lib/method";
 import { face, laps, MARK, ribbon, tally, thickness } from "@/lib/pen";
 import { beside, between, format, readout, type Value } from "@/lib/readout";
@@ -295,6 +296,18 @@ const WHOLE = [
 	"aec.speech_coverage_pct",
 ];
 
+/** Whether a call of this cell was lost, by the number that every other call has. */
+function lost(cell: { summary: Record<string, unknown> }, key: string): boolean {
+	const came = {
+		video: "video.latency_ms.p95",
+		audio: "audio.latency_ms.p95",
+		uplink: "uplink.end_of_turn_ms",
+		downlink: "downlink.latency_ms.p95",
+	};
+	const other = came[key.split(".")[0] as keyof typeof came];
+	return other !== undefined && other !== key && cell.summary[other] === null;
+}
+
 test("only missing media is ever judged, and never as better than what else is missing", () => {
 	const seen = new Set<Tone>();
 	const judged = new Set<string>();
@@ -308,14 +321,19 @@ test("only missing media is ever judged, and never as better than what else is m
 				expect(severity(from, changed(cell, key, null), key)).toBe(3);
 				if (cell.summary[key] === null) continue;
 				expect([key, tone !== undefined]).toEqual([key, WHOLE.includes(key)]);
+				const gone = lost(cell, key);
+				if (gone) expect([key, tone ?? 3]).toEqual([key, 3]);
 				if (tone !== undefined) {
 					judged.add(key);
 					seen.add(tone);
 					expect(tone).toBeGreaterThanOrEqual(judge(key, cell.summary[key]?.median));
 				}
 				// Each shortfall is said, as bad as it is, and nothing else is.
-				const short = paired.map((other) => judge(other, cell.summary[other]?.median)).filter((each) => each > 0);
-				expect(shortfalls(from, cell, key).map((each) => each.tone)).toEqual(short);
+				const short = paired
+					.filter((other) => !gone || other !== "uplink.trailing_lost_ms")
+					.map((other) => judge(other, cell.summary[other]?.median))
+					.filter((each) => each > 0);
+				expect(shortfalls(from, cell, key).map((each) => each.tone)).toEqual(gone ? [3, ...short] : short);
 				for (const other of paired) {
 					// However good the number, a companion that was never measured is broken, and said.
 					const worse = changed(cell, other, null);
@@ -335,6 +353,42 @@ test("only missing media is ever judged, and never as better than what else is m
 	// A turn or a reply that lost a third of its words was not on time.
 	expect(companions(voices[0], "uplink.end_of_turn_ms")).toContain("uplink.speech_coverage_pct");
 	expect(companions(voices[0], "downlink.latency_ms.p95")).toContain("downlink.speech_coverage_pct");
+});
+
+test("one lost call is never hidden by the median of the others", () => {
+	const cases = [
+		[run, "video.latency_ms.p95", ["video.freeze_pct", "video.vmaf.mean"], "1 of 3 got nothing"],
+		[run, "audio.latency_ms.p95", ["audio.audio_coverage_pct"], "1 of 3 got nothing"],
+		[voices[0], "uplink.end_of_turn_ms", ["uplink.speech_coverage_pct", "uplink.wer"], "1 of 3 cut short"],
+		[voices[0], "downlink.latency_ms.p95", ["downlink.speech_coverage_pct"], "1 of 3 got nothing"],
+	] as const;
+	for (const [from, came, keys, said] of cases) {
+		const fine = Object.values(from.cells).find(
+			(cell) =>
+				cell.status === "ok" &&
+				cell.summary[came] &&
+				keys.every((key) => cell.summary[key] && !severity(from, cell, key)),
+		);
+		if (fine?.status !== "ok") throw new Error(`no cell has ${came}`);
+		const cell = changed(fine, came, null);
+		cell.seeds[Object.keys(cell.seeds)[1]].metrics[came] = null;
+		for (const key of keys) {
+			expect(shortfalls(from, fine, key)).toEqual([]);
+			expect(shortfalls(from, cell, key)).toEqual([{ text: said, tone: 3 }]);
+			expect([key, severity(from, cell, key)]).toEqual([key, WHOLE.includes(key) ? 3 : undefined]);
+		}
+	}
+});
+
+test("one call of a cell reads as that call alone", () => {
+	const cell = Object.values(voices[0].cells).find((each) => each.status === "ok");
+	if (cell?.status !== "ok") throw new Error("the synthetic run measured nothing");
+	for (const seed of Object.keys(cell.seeds)) {
+		const one = alone(cell, Number(seed));
+		expect(Object.keys(one.summary)).toEqual(Object.keys(cell.summary));
+		for (const key of Object.keys(cell.summary))
+			expect(one.summary[key]?.median ?? null).toBe(cell.seeds[seed].metrics[key]);
+	}
 });
 
 test("a number is judged worse the worse it is, and only on a scale that exists", () => {
@@ -380,6 +434,33 @@ test("every color that carries words is readable on the page", () => {
 			.map((part) => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4));
 		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 	};
+	// No protocol looks graded, and no grade looks like a protocol. Distances are in OKLab.
+	const lab = (hex: string) => {
+		const [r, g, b] = [1, 3, 5]
+			.map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255)
+			.map((part) => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4));
+		const [l, m, s] = [
+			0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
+			0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b,
+			0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b,
+		].map(Math.cbrt);
+		return [
+			0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+			1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+			0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+		];
+	};
+	for (const protocol of Object.keys(PROTOCOLS))
+		for (const tone of ["tone-1", "tone-2", "tone-3"]) {
+			const [one, other] = [lab(color(protocol)), lab(color(tone))];
+			expect([protocol, tone, Math.hypot(...one.map((part, i) => part - other[i])) > 0.1]).toEqual([
+				protocol,
+				tone,
+				true,
+			]);
+		}
+	// Nothing missing is as plain as the text, so it praises nobody.
+	expect(color("tone-0")).toBe(color("text"));
 	const paper = light(color("paper"));
 	for (const name of ["ink", "text", "soft", "tone-0", "tone-1", "tone-2", "tone-3", ...Object.keys(PROTOCOLS)])
 		expect([name, (light(color(name)) + 0.05) / (paper + 0.05) >= 4.5]).toEqual([name, true]);

@@ -2,10 +2,11 @@
 // The Video page: one network at a time as each stack drew it, then all of them at a glance.
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode } from "@/lib/data";
+import { alone } from "@/lib/evidence";
 import { laps, line, type Mark, type Point, ribbon, thickness } from "@/lib/pen";
 import { GAPS, readout } from "@/lib/readout";
 import { severity, shortfalls } from "@/lib/severity";
-import { measured, networks, squeeze, watch } from "@/lib/video";
+import { call, measured, networks, squeeze, watch } from "@/lib/video";
 import { avNotes, copies, limited, media, nick, ONCE, rows } from "@/lib/views";
 import Bitrates from "./Bitrates.astro";
 import Choice from "./Choice.astro";
@@ -132,7 +133,7 @@ const css = [
 			<div class={`net net-${safe(net.id)}`} role="group" aria-label={net.scenario.label}>
 				<div class="row heads">
 					<span />
-					<div class="line"><span>thicker is sharper</span>{trouble && <div class="at" style={`left:${bad ? (bad.from + bad.to) / 2 : 50}%`}><Kraken /></div>}</div>
+					<div class="line"><span>one call each, thicker is more pixels</span>{trouble && <div class="at" style={`left:${bad ? (bad.from + bad.to) / 2 : 50}%`}><Kraken /></div>}</div>
 					<span>frozen</span><span>behind</span><span>frames</span>
 				</div>
 				{seen.map(({ mode, label, calls }) => (
@@ -145,13 +146,15 @@ const css = [
 									<span slot="numbers" class="gone">{cell.status === "ok" ? "" : GAPS[cell.status]}</span>
 								</Row>
 							);
+							/** The numbers are those of the call that is drawn. */
+							const one = alone(cell, call(found.path, cell).seed);
 							const { ink, thin, scribble } = ribbon(drawn.map(({ from, to, size }) => ({ from: from * scale, to: to * scale, size })), HEIGHT, seed);
 							return (
-								<Row protocol={stack.protocol} nick={stack.nick} href={found.href} tip={tip} lines={told(found.path, found.mode)} width={WIDTH} height={HEIGHT} bad={bad}>
+								<Row protocol={stack.protocol} nick={stack.nick} href={found.href} tip={tip} lines={[`Medians of ${run.seeds.length} calls`, ...told(found.path, found.mode)]} width={WIDTH} height={HEIGHT} bad={bad}>
 									{ink && <path class="ink" d={ink} />}
 									{thin && <path class="thin" d={thin} />}
 									{scribble && <path class="scribbled" d={scribble} />}
-									<Fragment slot="numbers">{NUMBERS.map((key) => <span class={`t${severity(run, cell, key) ?? 0}`}>{readout(run, cell, key).text}</span>)}</Fragment>
+									<Fragment slot="numbers">{NUMBERS.map((key) => <span class={`t${severity(run, one, key) ?? 0}`}>{readout(run, one, key).text}</span>)}</Fragment>
 								</Row>
 							);
 						})}

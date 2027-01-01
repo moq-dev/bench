@@ -36,3 +36,13 @@ export function middle(seeds: Measured<Pick<Seed, "metrics">>["seeds"], keys: st
 	});
 	return Number(order[Math.floor(order.length / 2)]);
 }
+
+/** One call of a cell as a cell of its own, so that what is said beside a recording is about that recording. */
+export function alone<S extends Pick<Seed, "metrics">, C extends Measured<S>>(cell: C, seed: number): C {
+	const { metrics } = cell.seeds[seed];
+	const summary = Object.keys(cell.summary).map((key) => {
+		const value = metrics[key];
+		return [key, value === null ? null : { median: value, iqr: 0, min: value, max: value }];
+	});
+	return { ...cell, seeds: { [seed]: cell.seeds[seed] }, summary: Object.fromEntries(summary) };
+}

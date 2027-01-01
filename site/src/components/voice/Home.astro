@@ -8,6 +8,7 @@ import Row from "@/components/Row.astro";
 import you from "@/drawn/you.svg?url";
 import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
+import { alone } from "@/lib/evidence";
 import { laps, line, type Point, tally, voice } from "@/lib/pen";
 import { GAPS, readout } from "@/lib/readout";
 import { severity, shortfalls } from "@/lib/severity";
@@ -105,19 +106,22 @@ const table = rows(run).flatMap((group) => group.adapters.flatMap((adapter, y) =
 			/** A dropout takes sound and speech out of a reply at once, so the worse of the two says it. */
 			const short = shortfalls(run, found, late);
 			const seed = 11 * y + x;
+			/** The limit that it ran with, which is not the chosen one where a test has no others. A reply has none. */
+			const max = ms && scenario.direction === "up" ? scenario.budget_ms : undefined;
+			const fixed = max && max !== ms ? [{ text: `at ${time(max)}` }] : [];
 			return {
 				href,
-				tip: `${adapter.label}${ms && own.length > 1 ? `, ${time(ms)} max latency` : ""}, ${scenario.label.replace(/, [^,]* max latency$/, "")}`,
+				tip: `${adapter.label}${max ? `, ${time(max)} max latency` : ""}, ${scenario.label.replace(/, [^,]* max latency$/, "")}`,
 				lines: told(name, found),
 				answers: {
 					heard: {
 						text: readout(run, found, coverage).text,
 						// An echo that gets through is heard as well, so hearing everything is nothing to smile about.
 						tone: echo && heard === 0 ? undefined : heard,
-						beside: [...shortfalls(run, found, coverage), ...(words && words.text !== "all right" ? [{ text: words.text }] : [])],
+						beside: [...shortfalls(run, found, coverage), ...(words && words.text !== "all right" ? [{ text: words.text }] : []), ...fixed],
 					},
-					words: key && words ? { text: words.text, tone: severity(run, found, key), mark: echo ? undefined : tally(words.count, seed), beside: shortfalls(run, found, key) } : undefined,
-					delay: echo ? undefined : { text: delay.text, tone: severity(run, found, late), mark: laps((delay.spread?.median ?? 0) / 1000, seed), beside: scenario.direction === "down" && short.length ? [short.reduce((worst, other) => ((other.tone ?? 0) >= (worst.tone ?? 0) ? other : worst))] : short },
+					words: key && words ? { text: words.text, tone: severity(run, found, key), mark: echo ? undefined : tally(words.count, seed), beside: [...shortfalls(run, found, key), ...fixed] } : undefined,
+					delay: echo ? undefined : { text: delay.text, tone: severity(run, found, late), mark: laps((delay.spread?.median ?? 0) / 1000, seed), beside: scenario.direction === "down" && short.length ? [short.reduce((worst, other) => ((other.tone ?? 0) >= (worst.tone ?? 0) ? other : worst))] : [...short, ...fixed] },
 				},
 			};
 		}),
@@ -140,6 +144,7 @@ const unequal = run.notes.filter((note) => Object.keys(run.groups).some((group) 
 			<div class={`test test-${test.id}`} role="group" aria-label={run.scenarios[test.name].label}>
 				<div class="row heads">
 					<div class="line">{bad && <div class="at" style={`left:${(bad.from + bad.to) / 2}%`}><Kraken /></div>}</div>
+					<span>one call each</span>
 				</div>
 				{said && (
 					<div class="row said" data-protocol="webrtc">
@@ -154,15 +159,17 @@ const unequal = run.notes.filter((note) => Object.keys(run.groups).some((group) 
 					const [adapter, found] = [run.adapters[take.adapter], run.cells[take.cell]];
 					if (found.status !== "ok") return null;
 					const { late, lost: gone } = price(run, run.scenarios[take.scenario]);
-					const [words, delay] = [wrong(found, gone), readout(run, found, late)];
+					/** The numbers are those of the call that is drawn and played. */
+					const one = alone(found, take.seed);
+					const [words, delay] = [wrong(one, gone), readout(run, one, late)];
 					return (
-						<Row protocol={protocol(adapter)} nick={take.ms ? `${time(take.ms)} max` : nick(adapter)} href={page(take.scenario, take.adapter)} tip={`${adapter.label}${take.ms ? `, ${time(take.ms)} max latency` : ""}`} lines={told(take.scenario, found)} width={WIDTH} height={HEIGHT} bad={bad}>
+						<Row protocol={protocol(adapter)} nick={take.ms ? `${time(take.ms)} max` : nick(adapter)} href={page(take.scenario, take.adapter)} tip={`${adapter.label}${take.ms ? `, ${time(take.ms)} max latency` : ""}`} lines={[`Medians of ${run.seeds.length} calls`, ...told(take.scenario, found)]} width={WIDTH} height={HEIGHT} bad={bad}>
 							<Play slot="play" run={run} adapter={take.adapter} scenario={take.scenario} seed={take.seed} />
 							<path d={heard} />
 							<p slot="numbers">
-								<span class={`t${severity(run, found, gone) ?? 0}`}>{words.text === "all right" ? "every word" : <>{words.text.split(" ")[0]} <span class="roomy">{words.text === "1 wrong" ? "word" : "words"}</span> wrong</>}</span>
-								<span class={`t${severity(run, found, late) ?? 0}`}>{delay.spread ? `${delay.text} late` : delay.text}</span>
-								{shortfalls(run, found, gone).map(({ text, tone }) => <small class={`t${tone}`}>{text}</small>)}
+								<span class={`t${severity(run, one, gone) ?? 0}`}>{words.text === "all right" ? "every word" : <>{words.text.split(" ")[0]} <span class="roomy">{words.text === "1 wrong" ? "word" : "words"}</span> wrong</>}</span>
+								<span class={`t${severity(run, one, late) ?? 0}`}>{delay.spread ? `${delay.text} late` : delay.text}</span>
+								{shortfalls(run, one, gone).filter(({ text }) => text !== delay.text).map(({ text, tone }) => <small class={`t${tone}`}>{text}</small>)}
 							</p>
 						</Row>
 					);
@@ -217,6 +224,14 @@ const unequal = run.notes.filter((note) => Object.keys(run.groups).some((group) 
 
 	.test .heads {
 		min-height: 4.2rem;
+		color: var(--soft);
+		font-size: 0.95rem;
+	}
+
+	.test .heads > span {
+		grid-column: 4;
+		align-self: end;
+		text-align: right;
 	}
 
 	.test p {
@@ -283,6 +298,10 @@ const unequal = run.notes.filter((note) => Object.keys(run.groups).some((group) 
 
 		.test .heads .line {
 			min-height: 4rem;
+		}
+
+		.test .heads > span {
+			grid-area: 2 / 3;
 		}
 
 		.test .roomy {

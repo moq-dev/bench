@@ -5,8 +5,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ref } from "@/lib/data";
+import { alone } from "@/lib/evidence";
 import { beside, format, GAPS, readout } from "@/lib/readout";
 import { severity, shortfalls } from "@/lib/severity";
+import { call } from "@/lib/video";
 import { copies, ONCE } from "@/lib/views";
 import { build, data, dead, folder, rawVoice, read, run, runs, site, texts, voice, voices } from "./fixture";
 
@@ -117,8 +119,10 @@ test("the chart on the Video page has every stack on every network, each with it
 			for (const { at, cell } of measured.filter(
 				({ at }) => `${at.suite}/${at.scenario}` === name && at.mode === way,
 			)) {
+				// The numbers belong to the call that is drawn.
+				const one = alone(cell, call(at.path, cell).seed);
 				const said = ["video.freeze_pct", "video.latency_ms.p95", "video.frames_received_pct"].map(
-					(key) => readout(run, cell, key).text,
+					(key) => readout(run, one, key).text,
 				);
 				expect([at.path, rows.some((row) => said.every((text) => row.includes(text)))]).toEqual([at.path, true]);
 			}

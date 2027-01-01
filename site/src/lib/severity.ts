@@ -44,6 +44,26 @@ const MORE: Record<string, string[]> = {
 	"downlink.latency_ms.p95": ["downlink.speech_coverage_pct"],
 };
 
+/** What each kind of metric always has, unless nothing came through a call or its turn was cut short. */
+const CAME: Record<string, string> = {
+	video: "video.latency_ms.p95",
+	audio: "audio.latency_ms.p95",
+	uplink: "uplink.end_of_turn_ms",
+	downlink: "downlink.latency_ms.p95",
+};
+
+/** The calls of a cell that were lost, which its medians can hide. */
+function outage(run: Pick<AnyRun, "metrics">, cell: Measured, key: string): Aside | undefined {
+	const kind = key.split(".")[0];
+	const other = CAME[kind];
+	// The number itself already says so.
+	if (!other || other === key || cell.summary[other] !== null) return undefined;
+	if (kind === "uplink") return { text: readout(run, cell, other).text, tone: 3 };
+	const seeds = Object.values(cell.seeds);
+	const gone = seeds.filter(({ metrics }) => metrics[other] === null).length;
+	return { text: `${gone < seeds.length ? `${gone} of ${seeds.length} ` : ""}got nothing`, tone: 3 };
+}
+
 /** The completeness metrics that go with this one. */
 export function companions(run: Pick<AnyRun, "metrics">, key: string): string[] {
 	const paired = new Set([...(run.metrics[key].with ?? []), ...(MORE[key] ?? [])]);
@@ -51,12 +71,13 @@ export function companions(run: Pick<AnyRun, "metrics">, key: string): string[] 
 }
 
 /**
- * Judge a cell's median by one completeness metric and the others that go with it. A trade-off has no tone, unless it
+ * Judge a cell's median by one completeness metric, the others that go with it, and any call that was lost. A trade-off has no tone, unless it
  * was never measured, such as the end of a turn that never came: that is an outage.
  */
 export function severity(run: Pick<AnyRun, "metrics">, cell: Measured, key: string): Tone | undefined {
 	if (!cell.summary[key]) return 3;
 	if (!(key in EDGES)) return undefined;
+	if (outage(run, cell, key)) return 3;
 	return Math.max(...[key, ...companions(run, key)].map((each) => judge(each, cell.summary[each]?.median))) as Tone;
 }
 
@@ -67,9 +88,12 @@ export interface Aside {
 	tone?: Tone;
 }
 
-/** What is missing from a number, in whole percents where there are many. */
+/** What is missing from a number, and any call that was lost, in whole percents where there are many. */
 export function shortfalls(run: Pick<AnyRun, "metrics">, cell: Measured, key: string): Aside[] {
-	return companions(run, key)
+	const gone = outage(run, cell, key);
+	const missing = companions(run, key)
+		// A turn that was cut short has lost its end.
+		.filter((other) => !gone || other !== "uplink.trailing_lost_ms")
 		.map((other) => ({ other, tone: judge(other, cell.summary[other]?.median) }))
 		.filter(({ tone }) => tone > 0)
 		.map(({ other, tone }) => ({
@@ -78,4 +102,5 @@ export function shortfalls(run: Pick<AnyRun, "metrics">, cell: Measured, key: st
 			),
 			tone,
 		}));
+	return gone ? [gone, ...missing] : missing;
 }

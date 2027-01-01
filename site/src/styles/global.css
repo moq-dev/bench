@@ -16,10 +16,10 @@
 	--moq: #22c55e;
 	--websocket: #6bbcff;
 	--hls: #f47fcb;
-	/* Good, fair, bad and broken, in `severity.ts`. Never used to tell stacks apart. */
-	--tone-0: #22c55e;
-	--tone-1: #eef2f8;
-	--tone-2: #f5b83d;
+	/* Good, fair, bad and broken, in `severity.ts`. Nothing missing has no color, and no protocol has one of these. */
+	--tone-0: #c4cddc;
+	--tone-1: #f2dc7c;
+	--tone-2: #f79f3c;
 	--tone-3: #ff5c5c;
 	/* What a chart draws with. Inside `data-protocol` it is that protocol's color. */
 	--pen: #b3c3e4;

@@ -2,7 +2,7 @@
 
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { middle, where } from "@/lib/evidence";
+import { alone, middle, where } from "@/lib/evidence";
 import { cards } from "@/lib/method";
 import { beside, between, GAPS, readout } from "@/lib/readout";
 import { severity, shortfalls } from "@/lib/severity";
@@ -280,8 +280,10 @@ test("the chart has every caller test, with one call per protocol and max latenc
 			expect(cell.summary[WRONG]?.median).toBe(errors ?? undefined);
 			const count = Math.round((errors ?? 0) * run.caller.words.length);
 			expect(rows[i]).toContain(count ? `${count} word` : "every word");
-			expect(rows[i]).toContain(readout(run, cell, LATE).text);
-			for (const { text } of shortfalls(run, cell, WRONG)) expect(rows[i]).toContain(text);
+			// So is everything else beside it, however late the other calls were.
+			const one = alone(cell, take.seed);
+			expect(rows[i]).toContain(readout(run, one, LATE).text);
+			for (const { text } of shortfalls(run, one, WRONG)) expect(rows[i]).toContain(text);
 			if (take.ms) expect(rows[i]).toContain(`${time(take.ms)} max`);
 		}
 	}
@@ -333,6 +335,12 @@ test("every stack has an answer for every test at every max latency, and a face 
 			const worst = Math.max(0, ...short.map(({ tone }) => tone ?? 0));
 			if (worst)
 				expect([adapter, scenario, at(`${answer} small.f${worst}`).length > 0]).toEqual([adapter, scenario, true]);
+		}
+		if (echo && run.adapters[adapter].budgeted) {
+			// The echo test ran at one limit, and says so wherever another one is chosen.
+			const all = at(".v-heard");
+			const ran = `at ${time(run.scenarios[scenario].budget_ms)}`;
+			expect([adapter, all.length, all.filter((text) => text.includes(ran)).length]).toEqual([adapter, 3, 2]);
 		}
 		if (wrong !== WRONG) continue;
 		const count = Math.round((cell.summary[WRONG]?.median ?? 0) * run.caller.words.length);

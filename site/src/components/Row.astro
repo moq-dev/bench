@@ -75,8 +75,10 @@ const { protocol, nick, href, tip, lines, width, height, bad, ...rest } = Astro.
 		z-index: 1;
 	}
 
+	/* The link under the drawing gets the pointer. */
 	.line {
 		position: relative;
+		pointer-events: none;
 		align-self: stretch;
 		display: grid;
 		align-items: center;
@@ -104,9 +106,12 @@ const { protocol, nick, href, tip, lines, width, height, bad, ...rest } = Astro.
 		background: #ef444422;
 	}
 
-	.t0,
-	.t1 {
+	.t0 {
 		color: var(--text);
+	}
+
+	.t1 {
+		color: var(--tone-1);
 	}
 
 	.t2 {
