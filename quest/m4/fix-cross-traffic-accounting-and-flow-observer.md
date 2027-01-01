@@ -95,6 +95,10 @@ Implementation steps:
     directions, with and without `pre_fill`.
   - Add a rapid-close TCP flow test for `FlowObserver` verifying no `ss` storm
     or dropped `AF_PACKET` frames.
+  - Re-measure Linux Cubic fill time and post-startup trough after the sender
+    rewrite and update the calibration table in
+    [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md)
+    if any numbers shift.
 - Run `just check` and `just ci`.
 
 ## Hosts
