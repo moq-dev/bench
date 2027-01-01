@@ -15,12 +15,13 @@ Decided 2027-01-01 (agent, `/quest-plan` from 7-day ClickHouse telemetry audit):
 
 - ✅ Keep `site` PR-tier running `site/scripts/install`, one full `bun run build`,
   `bun run check`, fast in-process `bun test` (including direct `runs()` checks
-  for `BENCH_PUBLIC` / unknown-schema / empty refusal), and one real
-  `BENCH_PUBLIC=1` Astro rejection smoke test, while moving the remaining 14
-  cold multi-epoch and single-suite Astro build assertions (`data.test.ts:170,
-  196, 241-242, 294-297`, `pages.test.ts:105, 388`) into a dedicated
-  `site-compat` `gate`-tier task (`site/test/compat.test.ts`) rather than
-  dropping their rendered-HTML, canonical-link, and `noindex` assertions.
+  for `BENCH_PUBLIC` synthetic and unknown-schema refusals, and `runs()`
+  returning `[]` on an empty store), and one real `BENCH_PUBLIC=1` Astro
+  rejection smoke test, while moving the remaining 14 cold multi-epoch and
+  single-suite Astro build assertions (`data.test.ts:170, 196, 241-242,
+  294-297`, `pages.test.ts:105, 388`) into a dedicated `site-compat`
+  `gate`-tier task (`site/test/compat.test.ts`) rather than dropping their
+  rendered-HTML, canonical-link, and `noindex` assertions.
 - ✅ Cache `publish/bundle.py` (`bundle-sizes.json`) via `runner/build_cache.py`
   keyed on Nix store paths (`BENCH_MOQ_SRC`, `BENCH_MOQ_MODULES`,
   `BENCH_MOQ_LIBAV`, `BENCH_LIVEKIT_CLIENT`, `BENCH_HLS_JS`, `esbuild`,
@@ -58,9 +59,10 @@ Implementation steps:
     `libx264` encoding.
 - **Split cold multi-build Astro matrix out of PR-tier `site` into `site-compat`**:
   - In `site/test/data.test.ts`, test `runs()` (`site/src/lib/data.ts:308`)
-    directly in-process for `unknown` schema, `synthetic` under `BENCH_PUBLIC=1`,
-    and `empty` under `BENCH_PUBLIC=1`, and keep one real `BENCH_PUBLIC=1`
-    Astro build rejection smoke test in `data.test.ts`.
+    directly in-process for `unknown` schema and `synthetic` under
+    `BENCH_PUBLIC=1` (refusals) and `empty` under `BENCH_PUBLIC=1` (returns
+    `[]`), and keep one real `BENCH_PUBLIC=1` Astro build rejection smoke test
+    in `data.test.ts`.
   - Move the multi-epoch retained-site and single-suite rendered-HTML Astro
     build tests (`data.test.ts:169-250, 294-297` — video-only, Voice-only,
     empty, retained-A/V, `retained(1)`, `retained(3)`, `grown`, `reaches`,

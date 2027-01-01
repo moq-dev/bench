@@ -73,9 +73,10 @@ Implementation steps (once the tiering policy below is settled):
     unrelated `runner/` and A/V paths).
 - **Require unified `just ci-release` before release promotion**:
   - Align with `decouple-suite-cache-scopes-and-drop-all-from-ci.md` on the
-    single `just ci-release` recipe (`quest test --tier release-gate --all "$@"`)
-    in `justfile`, `AGENTS.md:21`, `publish/README.md`, and `.githooks/pre-push`
-    on `release/*` pushes.
+    single Linux-only `just ci-release` recipe (keeping today's unconditional
+    `uname -s != Linux` refusal before running `quest test --tier release-gate
+    --all "$@"`) in `justfile`, `AGENTS.md:21`, `publish/README.md`, and
+    `.githooks/pre-push` on `release/*` pushes.
 - Update `test_cache.py` to cover all split `quest.toml` tasks and verify
   `quest check`, `just check`, `just ci`, and `just ci-release` on Linux.
 

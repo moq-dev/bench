@@ -90,11 +90,13 @@ Implementation steps:
     once before pushing.
   - Add a unified full-tree release-promotion recipe `just ci-release`
     (`quest test --tier release-gate --all "$@"`, which covers `pr`, `gate`,
-    `nightly`, and `release-gate`) and update `AGENTS.md:21`,
+    `nightly`, and `release-gate`) that keeps today's unconditional Linux-only
+    `uname -s` check (exiting non-zero off Linux so a macOS release push can
+    never skip `os = ["linux"]` suites), and update `AGENTS.md:21`,
     `publish/README.md`, and `.githooks/pre-push` (detecting `refs/heads/release/*`
     pushes from pre-push stdin) so release promotions ALWAYS run full-tree
-    `just ci-release` rather than a diff-scoped command that selects zero tasks
-    on `main`.
+    Linux `just ci-release` rather than a diff-scoped command that selects zero
+    tasks on `main`.
   - If the maintainer approves diff-scoped `just ci`:
     - Change `justfile:62` to diff-scoped `quest test --tier gate "$@"`.
     - Mark Linux-only netns/netem gate tasks with `os = ["linux"]` in
