@@ -50,6 +50,17 @@ Implementation steps:
       <=8 s -> >8 s; plus coverage/silence completeness scales).
     - Keep non-scored costs (`better === "none"`, e.g. bitrate, CPU, peak RSS)
       strictly neutral.
+    - **Completeness-capped severity & degraded-delivery flag (`AGENTS.md` Rules
+      6–7)**: for any conditional metric (VMAF, ViSQOL, DNSMOS, AECMOS, video/
+      audio delay, lip sync, recovery), clamp its severity tone so it is
+      **never more favorable than the worst severity of its completeness and
+      interruption companions** (`video.frames_received_pct`,
+      `video.freeze_pct`, `audio.audio_coverage_pct`, `audio.silence_pct`).
+      Whenever a companion crosses a degradation floor (e.g., frames received
+      `< 95%`, freeze `> 10%`, audio coverage `< 95%`), render a compact inline
+      shortfall badge on the cell (e.g., `30% frames` or `25% frozen`) so an
+      incomplete capture (such as VMAF 92 over 30% delivered frames) can never
+      appear favorable.
     - Maintain WCAG AA (`>= 4.5:1`) contrast across every step in both light
       and dark color schemes, verified mechanically in `site/test/lib.test.ts`.
 - **Reusable visual clip card (`site/src/components/AvClipCard.astro`) and A/V
@@ -88,11 +99,13 @@ Implementation steps:
     `Lip sync`, `Time to 720p`, `Frames received`, `Audio delay`), defaulting
     to `Frozen picture`.
   - Simplify each matrix cell face to **1 crisp headline number** with its
-    severity shade (removing the inline seed range, paired coverage/bitrate/
-    offered bitrate, and simulcast copy lines from the cell face) while
-    attaching the full paired readout (`readout(run, cell, view.key).paired`,
-    `copies()`, seed range, IQR, and per-seed values) to the cell's hover/focus
-    tooltip (`data-lines`) and accessible screen-reader text.
+    completeness-capped severity shade (plus a compact inline shortfall badge
+    only when a completeness/freeze companion is degraded, while keeping
+    healthy cells clutter-free). Remove inline seed ranges, offered/delivered
+    bitrates, and simulcast copy lines from the cell face while attaching the
+    full paired readout (`readout(run, cell, view.key).paired`, `copies()`,
+    seed range, IQR, and per-seed values) to the cell's hover/focus tooltip
+    (`data-lines`) and accessible screen-reader text.
   - Add clean CSS-only segmented controls above the matrix:
     - **Direction switcher (`Sending` / `Receiving`)** so the table shows 1
       spacious column per scenario instead of 8 cramped columns (displaying
@@ -111,6 +124,10 @@ Implementation steps:
     - Severity shading applies to headline metrics with WCAG `>= 4.5:1`
       contrast while keeping `better === "none"` metrics neutral and banning
       composite "winner" labels.
+    - Conditional-metric completeness capping holds mechanically: a synthetic
+      cell with high VMAF (e.g. 92) and poor frame delivery (e.g. 30% frames
+      received) never receives a favorable severity shade and displays an
+      inline shortfall flag on the `Picture quality` view.
     - A/V home pages render `AvHero` images (`worst.webp` / `strip.webp`) and
       on-demand video controls for protocol leads.
     - Matrix cells display clean single headline numbers while tooltips /

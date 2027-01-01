@@ -44,17 +44,20 @@ Implementation steps:
 
 - **Interactive audio waveform component
   (`site/src/components/voice/Waveform.astro`, `site/src/scripts/channels.ts`)**:
-  - Render a compact, static inline SVG waveform from
-    `site/src/lib/previews.ts` (`120` peak bins):
+  - Render a compact, static inline SVG waveform looked up strictly by
+    `(cellPath, seed)` via `voicePreview(run, cellPath, seed)` from
+    `site/src/lib/previews.ts` (`120` peak bins, generated for every seed of
+    the latest Voice run so seed-switched rows on scenario and cell pages
+    always match their exact `<audio>` clip and `seed_links[seed]`):
     - Subtle muted background bars/outline for the source channel (caller or
       synthesized reply) and crisp protocol-colored foreground bars for what
       the listener actually received, so dropped words, stretched bursts, and
       echo leakage jump out visually.
-    - Overlay shaded blackout or `New address` bands using the scenario's link
-      steps (`seed_links[seed] ?? links`).
+    - Overlay shaded blackout or `New address` bands using the exact seed's
+      link steps (`seed_links[seed] ?? links`).
     - Include a live playhead line driven by `channels.ts` while that row's
       audio plays, plus click-to-seek directly on the waveform (and graceful
-      fallback to the bare `Play.astro` button if previews are absent).
+      fallback to the bare `Play.astro` button if a seed has no preview).
   - Keep stereo channel routing (`Heard` / `Said` / `Both`) working cleanly in
     `channels.ts` on pages that expose `Channels.astro`.
 - **Upgrade `/voice/` hero (`site/src/components/voice/Heard.astro`)**:
@@ -76,8 +79,10 @@ Implementation steps:
   - Simplify each lane from 8 cramped columns down to clean human essentials:
     - Stack name + budget pill, Play + compact `Waveform.astro`, **1 clear
       delay number + bar** (`Turn delay` or `Reply delay`), and **1 clear loss
-      number + bar** (`Words wrong` or `Reply lost`) with subtle severity
-      indicators when speech is cut short or heavily garbled.
+      number + bar** (`Words wrong` or `Reply lost`) with completeness-capped
+      severity cues (`AGENTS.md` Rules 6–7: a cut-short ending or degraded
+      speech coverage always flags the shortfall inline and never receives a
+      favorable delay/WER cue).
     - Keep `uplink.speech_arrived_ms` (arrived vs. finished),
       `uplink.trailing_lost_ms`, `speech_coverage_pct`, seed min–max, and IQR
       in the hover/focus tooltip (`data-lines`), screen-reader text, and cell
@@ -109,11 +114,14 @@ Implementation steps:
     waveform playhead/seek behavior) to verify:
     - Interactive SVG waveforms render on `/voice/` (`Heard`, `Tradeoff`,
       `Echo`), `/voice/[scenario]/`, and cell pages with accurate blackout/
-      rebind bands.
+      rebind bands, and every rendered waveform's seed mechanically matches its
+      paired `Play` button's / `<audio>`'s exact seed across all Epoch 3 and
+      Epoch 4 scenarios (including reply tests and seed-switched views).
     - Curated-leads default + `"Show all stacks"` toggle renders every measured
       Voice cell in HTML and preserves every play link for the middle seed.
-    - Simplified headline lanes retain full paired context
-      (`speech_arrived_ms`, `trailing_lost_ms`, `speech_coverage_pct`,
+    - Simplified headline lanes enforce completeness-capped severity cues (no
+      cut-short or low-coverage row appears favorable) and retain full paired
+      context (`speech_arrived_ms`, `trailing_lost_ms`, `speech_coverage_pct`,
       `downlink.added_delay_ms`, `aec.erle_db`, seed spreads) in tooltips,
       folded tables, cell pages, and `llms.txt`.
     - Both Voice Epoch 3 and staged Voice Epoch 4 (`BENCH_VOICE_EPOCH=4`) build

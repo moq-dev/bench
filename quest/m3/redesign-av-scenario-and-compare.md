@@ -46,8 +46,9 @@ Implementation steps:
       `"Compare"` link into `/${suite}/${name}/compare/?a=${adapter}&mode=${mode}`.
   - Add a compact **Headline scorecard table** showing 6 human-scannable
     metrics per stack (Video delay p95, Frozen %, Picture quality VMAF, Sound
-    received %, Voice quality ViSQOL, Lip sync p50) with severity tones and
-    paired tooltips.
+    received %, Voice quality ViSQOL, Lip sync p50) using the shared
+    completeness-capped severity tones (with inline shortfall badges on
+    degraded delivery) and paired tooltips.
   - Fold the full multi-table 46-metric `Numbers.astro` (dot strips, seed
     ranges, paired companions, resources), `MethodCards.astro`, and
     `Notes.astro` into cleanly labeled `<details>` drawers (`"All metrics &
@@ -68,29 +69,35 @@ Implementation steps:
     instead of squished `32:9` double-source video), with a clean `"Show
     reference (Source | Received)"` checkbox toggle that switches back to the
     full `32:9` view smoothly.
-  - Populate `poster` on both `<video>` elements from `previews.ts`
-    (`poster.webp`, cropped to match the active view mode) so the comparator
-    never loads as two black rectangles.
+  - Look up posters strictly by `(cellPath, selectedSeed)` via
+    `avPreview(run, path, seed)`: set `poster` on each `<video>` only when the
+    selected seed has a matching `poster.webp` (clearing `poster` and using
+    `preload="metadata"` whenever the user switches to a non-representative
+    seed so no video ever shows another seed's still).
   - Render a compact **A vs. B 4-metric headline strip** (Delay, Frozen, VMAF,
     Audio) above/beside the pair that updates dynamically as the user switches
     Stack A, Stack B, mode, or seed.
 - **Streamlined A/V cell page
   (`site/src/pages/[suite]/[scenario]/[mode]/[adapter].astro`)**:
-  - Add a compact **4-number Hero Scorecard** with severity cues and the
-    **worst-moment still + 4-frame filmstrip** right above/beside the `<video>`
-    player.
-  - Set `poster={poster.webp}` on every seed `<video>` element (removing the
-    black box before Play).
+  - Add a compact **4-number Hero Scorecard** with completeness-capped severity
+    cues and the **worst-moment still + 4-frame filmstrip** (explicitly labeled
+    with its seed number, shown for the matching representative seed via
+    `avPreview(run, at.path, seed)`).
+  - Set `poster={preview.poster}` on a seed's `<video>` **only when
+    `avPreview(run, at.path, seed)` exists for that exact seed**; leave other
+    seeds without a cross-seed poster (`preload="metadata"`).
   - Keep the interactive `Timeline` scrubber open beneath the video and keep
     the one-command `Reproduce` card visible; fold the 46-row `Every seed`
     table and `What ran` evidence/JSON dump into `<details>` blocks.
 - **Tests & documentation**:
   - Update `site/test/pages.test.ts` (and `site/test/scripts.test.ts` if
-    needed) to verify scenario galleries render stills/filmstrips & posters,
-    `AvTradeoff.astro` labels every plotted stack, `/compare/` defaults to
-    cropped received playback with a reference toggle and summary strip, cell
-    videos carry posters, and all 46 metrics + paired companions + methodology
-    cards remain present inside their `<details>` drawers.
+    needed) to verify scenario galleries render stills/filmstrips & posters
+    strictly matching their seed, `AvTradeoff.astro` labels every plotted
+    stack, `/compare/` defaults to cropped received playback with a reference
+    toggle and summary strip (and clears `poster` on seeds without a matching
+    preview), cell videos only carry a `poster` matching their own seed, and
+    all 46 metrics + paired companions + methodology cards remain present
+    inside their `<details>` drawers.
   - Update `site/README.md` to document the scenario gallery, labeled
     trade-offs, and comparator view mode.
   - Run `just check` and `just site`.

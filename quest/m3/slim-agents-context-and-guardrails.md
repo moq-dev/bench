@@ -147,12 +147,15 @@ Implementation steps:
        coverage, turn delay, and trailing loss—in machine-readable outputs,
        detail tables, and cell drill-downs (allowing human-facing overview
        views on `bench.moq.dev` to use clean headline numbers with progressive
-       disclosure), and raw receipts + playable MP4/WAV evidence surfaced with
-       visual stills and audio waveforms per cell.
+       disclosure while flagging degraded delivery/interruption inline), and
+       raw receipts + playable MP4/WAV evidence surfaced with visual stills and
+       audio waveforms per cell.
     7. Keep human-scannable visual severity cues alongside inline images,
-       video, and audio while forbidding opaque composite scores or declared
-       overall winners without human studies and keeping full paired frontiers
-       and raw evidence one click away.
+       video, and audio (never letting a conditional metric's cue appear more
+       favorable than its completeness/interruption companions) while
+       forbidding opaque composite scores or declared overall winners without
+       human studies and keeping full paired frontiers and raw evidence one
+       click away.
     8. Keep thin adapters over shipped CLIs/SDKs with no bespoke media
        pipelines, jitter buffers, reconnect loops, scrapers, or monkey-patches,
        landing missing capabilities upstream in `moq-dev/moq` or
