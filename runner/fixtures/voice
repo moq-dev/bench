@@ -62,13 +62,19 @@ def synthesize(start, chunks, speed, handoffs):
 
 def echo(sock, tcp, done, events, synthesis, burst, heard):
     """Echo until the caller signals completion, following it across addresses. Without a synthesis, never reply."""
-    peers, sent, conn = [], 0, None
+    peers, sent, conn, peer = [], 0, None, None
     if tcp:
         sock.listen()
     while True:
         ready = select.select([item for item in (sock, conn) if item], [], [], 0.05)[0]
-        if not ready and done.exists():
-            return peers, sent
+        if not ready:
+            if done.exists():
+                return peers, sent
+            # A two-way blackout stops the requests that drive the echo. Keep the UDP burst
+            # reply live so the test measures the unsent share after observing real drops.
+            if burst and peer:
+                sent += sock.sendto(PAYLOAD, peer)
+            continue
         for item in ready:
             if tcp and item is sock:
                 conn, peer = sock.accept()
