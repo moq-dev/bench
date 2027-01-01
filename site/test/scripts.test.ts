@@ -65,9 +65,15 @@ test("timeline and comparator keep an isolated fresh frame visible", () => {
 						{ at: 0, video: 100, sync: 0, fresh: true, size: "1280×720", height: 720 },
 						{ at: 0.1, video: 100, sync: 0, fresh: true, size: "1280×720", height: 720 },
 						{ at: 1, video: 100, sync: 0, fresh: true, size: "1280×720", height: 720 },
+						{ at: 1.9, video: 100, sync: 0, fresh: true, size: "1280×720", height: 720 },
+						{ at: 2.05, video: 100, sync: 0, fresh: true, size: "1280×720", height: 720 },
 					],
 					end: 2,
-					link: [],
+					link: [
+						{ from: 0, to: 0.5, bps: 2e6, drops: 0 },
+						{ from: 0.5, to: 1, bps: 3e6, drops: 0 },
+						{ from: 1, to: 2, bps: 2.5e6, drops: 0 },
+					],
 					still: [],
 					bands: [],
 				},
@@ -75,14 +81,16 @@ test("timeline and comparator keep an isolated fresh frame visible", () => {
 			800,
 			-1,
 		);
+		// Two isolated points in [start, end] (at=1 and at=1.9 whose successor at=2.05 is clipped past end)
+		// across video delay + lip sync = 4 dots, and zero stray dots on the 3 wire-rate step intervals.
 		expect(
 			Array.from(comparison.svg.children).filter((child) => child.getAttribute("class") === "dot series-0"),
-		).toHaveLength(2);
+		).toHaveLength(4);
 		const comparatorPath = Array.from(comparison.svg.children).find(
 			(child) => child.getAttribute("class") === "series series-0",
 		);
 		expect(comparatorPath?.getAttribute("d")?.startsWith("M")).toBeTrue();
-		expect(comparatorPath?.getAttribute("d")?.match(/M/g)).toHaveLength(2);
+		expect(comparatorPath?.getAttribute("d")?.match(/M/g)).toHaveLength(3);
 	} finally {
 		Object.assign(globalThis, { document: old });
 	}

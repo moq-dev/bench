@@ -115,8 +115,14 @@ export function scrubber<Config>(root: HTMLElement, { read, nearest, page, lead 
 			index = Math.max(0, nearest(found.at, 0));
 			status.textContent = empty ? "Nothing was received." : "";
 			status.hidden = !empty;
-			chart.hidden = empty;
-			render();
+			if (empty) {
+				chart.replaceChildren();
+				chart.hidden = true;
+				tip.hidden = true;
+			} else {
+				chart.hidden = false;
+				render();
+			}
 			const table = document.createElement("table");
 			table.className = "numbers";
 			fill(table.createTHead(), found.table.head, "th");
