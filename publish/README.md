@@ -133,8 +133,9 @@ The cell pages show it as the stack's own count, and never rank by it.
 
 ## The workflow
 
-[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. Each month it
-also runs A/V on the 1st and Voice on the 2nd, both at 08:00 UTC. With `publish` it
+[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. Each week it
+also runs A/V on Friday and Voice on Saturday, both due at 08:00 UTC. GitHub often starts a schedule hours late, so
+check that both have finished before a [cutover](#promoting-a-release). With `publish` it
 starts from a run that is [already measured](#when-publishing-fails). With `rehearse` it measures, checks and seals a full
 run, and nothing can publish it, `publish` included. With `deploy` it only rebuilds the site from the runs
 already published, or says that there are none yet. Runs of both suites wait for each other,
@@ -270,7 +271,8 @@ for 30 days, and nothing has to be measured again:
   gh workflow run bench.yml -R moq-dev/bench -f action=publish -f suite=av -f measured=<sealed artifact ID>
   ```
 
-Nobody picks between finished runs. Publish a kept run before its suite is measured again. If it can't be published, first
+Nobody picks between finished runs. Publish a kept run before its suite is measured again, which the
+schedule does within a week. If it can't be published, first
 record its workflow run ID and the reason in an issue, never its scores. Re-running a workflow run never measures again, so a
 new measurement takes a new dispatch.
 

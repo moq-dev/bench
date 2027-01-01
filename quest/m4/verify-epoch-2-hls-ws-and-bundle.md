@@ -78,7 +78,7 @@ Implementation steps:
     one source of truth, keeping `profiles/epoch-1/` immutable and
     `site/src/lib/data.ts` reading both Epoch 1 (`1: [14]`) and Epoch 2 runs
     (`AGENTS.md` Rule 6).
-  - After the cutover merges to `main` (well clear of the monthly `0 8 1 * *`
+  - After the cutover merges to `main` (well clear of the weekly `0 8 * * 5`
     cron window), immediately dispatch `.github/workflows/bench.yml`
     (`rehearse` on `av`) to verify a complete Epoch 2 bundle on the benchmark
     host, reverting the `active = 2` flip before the next cron if `rehearse`
@@ -99,6 +99,7 @@ Implementation steps:
 - [Render A/V latency-budget frontiers on bench.moq.dev](/quest/m4/av-latency-frontier-site.md) - latency-budget sweeps and frontier site views must land before unified Epoch 2 cutover
 - [Fix cross-traffic accounting, sink lifecycle, and FlowObserver TCP scaling](/quest/m4/fix-cross-traffic-accounting-and-flow-observer.md) - `tcp-bloat` accounting, sink teardown, and `hls-tcp` `FlowObserver` fixes must land before Epoch 2 rehearsal
 - [Add missing grader randomized oracles and gate A/V Epoch 2 alignment fix](/quest/m4/add-grader-oracles-and-staged-alignment-fixes.md) - A/V Epoch 2+ `_spliced()` clock-stall gate must land before Epoch 2 becomes immutable
+- [Add per-phase dynamic metrics for stepped A/V scenarios in Epoch 2](/quest/m4/av-epoch-2-phase-metrics-and-recovery.md) - Epoch 2 per-phase dynamic metrics must land before Epoch 2 becomes immutable
 - [Harden capture, resume, and publish verification parity and anti-tamper evidence binding](/quest/m3/harden-runner-publish-verification-parity.md) - binds `tcp-bloat` schedules, media-only counters, and backlog to raw kernel evidence before rehearsal
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes runner, grader, and publisher inputs until the rehearsed Epoch 4 cutover completes
 
