@@ -52,5 +52,5 @@ accuracy, ERLE, double-talk WER, AECMOS, and `getSettings()` values, live in
 [`profiles/voice-epoch-4/calibration.md`](../../profiles/voice-epoch-4/calibration.md).
 Issue [#250](https://github.com/moq-dev/bench/issues/250) has its single-factor ENR control recorded
 in [`profiles/voice-epoch-4/calibration.md`](../../profiles/voice-epoch-4/calibration.md), which
-identifies the louder echo as the primary failure factor. The remaining pre-cutover gate is the
-three-seed browser sweep in [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md).
+identifies the louder echo as the primary failure factor. The [three-seed browser sweep](../../profiles/voice-epoch-4/calibration.md#three-seed-browser-aec-sweep)
+records the per-seed measurements for all five browser rows.

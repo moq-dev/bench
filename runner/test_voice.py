@@ -544,14 +544,18 @@ class VoiceRunner(Isolated):
                     for key in ("up_bytes", "down_bytes"):
                         self.assertGreaterEqual(samples[-1][key] - samples[0][key], report["media_bytes"])
                 path = folder / "adapter.json"
-                for field, bad in (("codec", "pcm16"), ("max_latency_ms", 0), ("media_interface", "veth-fake"),
-                                   ("hop", {**json.loads(path.read_text())["hop"], "local": "127.0.0.1:9"})):
-                    data = json.loads(path.read_text())
+                data = json.loads(path.read_text())
+                row = matrix.VOICE_ROWS[name]
+                options = dict(mode="sender", max_latency_ms=matrix.VOICE_DEFAULT_LATENCY_MS,
+                               expected_interface="veth-c", epoch=registry.SELECTED.number)
+                verify_adapter(path, row, **options)
+                for field, bad, error in (("codec", "pcm16", "codec"), ("max_latency_ms", 0, "caller.max_latency_ms"),
+                                          ("media_interface", "veth-fake", "media_interface"),
+                                          ("hop", {**data["hop"], "local": "127.0.0.1:9"}, "endpoint")):
                     wrong = self.root / "wrong.json"
                     wrong.write_text(json.dumps({**data, field: bad}))
-                    with self.assertRaises(ValueError):
-                        verify_adapter(wrong, matrix.VOICE_ROWS[name],
-                                       mode="sender", max_latency_ms=750, expected_interface="veth-c")
+                    with self.subTest(field=field), self.assertRaisesRegex(ValueError, f"field={error} "):
+                        verify_adapter(wrong, row, **options)
 
     def adapter(self, name, **update):
         row = matrix.VOICE_ROWS[name]

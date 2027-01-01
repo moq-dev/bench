@@ -286,10 +286,12 @@ The stamped `corpus.json` must specify `pilot_seed`, `pilot_amplitude`,
 
 Each capture needs `audio.wav`, `timestamps.json`, `downlink.wav`, `downlink_timestamps.json`
 and `metadata.json`. Metadata names the `scenario`, `uplink_asset_id`, `downlink_asset_id`
-and `burst_origin_ms`. For `aec`, include `rir_asset_id`, `far_lead_ms`, `acoustic_delay_ms`,
+and, for a nonempty reply, `burst_origin_ms`. For `aec`, include `rir_asset_id`, `far_lead_ms`, `acoustic_delay_ms`,
 `enr_db` and `render_tap: true`. For `nat-rebind`, supply the measured `rebind_ms` and use
-a caller asset with `word_timestamps_ms`. An empty
-reply is refused.
+a caller asset with `word_timestamps_ms`. An empty reply is accepted only for an
+unrecovered Voice Epoch 4 or later call. The grader requires `backend.json` to identify
+`nat-rebind` and `adapter.json` to show an empty `agent.tts_handoff_ms` list. It scores
+the entire reply as silent.
 
 `conversation.wav` places what the agent received on the caller's clock, so late speech sounds
 late for every stack. `reply.wav` and `reply-timeline.jsonl` do the same for the reply, counted

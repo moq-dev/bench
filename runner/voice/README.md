@@ -151,11 +151,12 @@ chunk 0. The runner voids a capture if any chunk is handed off early, missing,
 
 All Voice blackouts drop 100% of packets in both directions (verified by kernel
 readback at each transition), while keeping the rate cap on the direction under
-test. On `tts-blackout-*`, loss begins 500 ms after `first_audio` (when 37% of
-the reply exists). From Epoch 4, `tts-blackout-*-start` begins it at
-`first_audio` instead. The step lands a few milliseconds later, so the first
-chunks may beat it, and `downlink.ttfa_ms` is read beside
-`downlink.added_delay_ms`. On the later dropouts:
+test. In Epoch 4, `tts-blackout-*-start` begins at `first_audio`. The step
+lands a few milliseconds later, so the first chunks may beat it. Read
+`downlink.ttfa_ms` beside `downlink.added_delay_ms`. For `tts-blackout-*-mid`,
+loss begins 350, 500 and 600 ms after `first_audio` for seeds 1, 2 and 3
+respectively. The following examples use seed 2, when 37% of the reply has
+been synthesized.
 
 - **MoQ and WebSocket Opus** send chunks as synthesized, so the player already
   holds ~2.5 s of speech when loss begins; later speech queues until the link

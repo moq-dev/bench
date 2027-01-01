@@ -1450,7 +1450,7 @@ class VoiceCorpus(CorpusFixture):
 
     def test_clips_keep_the_waits_and_both_turns(self):
         self.conversation()
-        self.meta["scenario"] = "tts-blackout-500"
+        self.meta["scenario"] = "tts-blackout-500-mid" if EPOCH >= 4 else "tts-blackout-500"
         # Neither end records while it waits. The last 300 ms of each turn come 2 s after the rest.
         half = 300 * 48
         self.clock("timestamps.json", 1000, [(0, 1080), (300, 3380)])
