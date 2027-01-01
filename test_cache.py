@@ -226,5 +226,5 @@ class CacheScopes(unittest.TestCase):
 
     def test_no_new_cargo_crates(self):
         allowed = ({Path("adapters/voice-moq-native/Cargo.toml")}
-                   if (ROOT / "quest/m4/retire-voice-moq-native-crate.md").is_file() else set())
+                   if (ROOT / "quest/m8/retire-voice-moq-native-crate.md").is_file() else set())
         self.assertEqual(sorted(str(p) for p in FILES if p.name == "Cargo.toml" and p not in allowed), [])

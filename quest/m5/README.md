@@ -1,20 +1,24 @@
-# m5: Voice Epoch 5 competing-TCP bufferbloat
+# m5: human-first media-forward site redesign
 
 ## Goal
 
-Extend the Voice AI benchmark suite (`bench.moq.dev/voice`) into Voice Epoch 5
-(`profiles/voice-epoch-5/`) after staged Voice Epoch 4 cuts over, adding
-competing-TCP bufferbloat scenarios (`caller-bloat` and `tts-bloat`) on the
-shared `runner/cross_traffic.py` cross-traffic helpers to contrast sustained 1.5 s
-queueing bloat directly against Voice's 1.5 s hard blackouts across all 10
-contenders and MoQ's 100 ms / 1 s / 5 s latency caps.
+Make `bench.moq.dev` immediately scannable and verifiable by eye and ear:
+generate lightweight deterministic stills, filmstrips, and stereo Voice
+waveforms in secret-free site builds, lead A/V and Voice overviews with curated
+visual comparisons and clean headline numbers with progressive disclosure, and
+upgrade scenario, cell, and comparator pages with inline video and full-size
+received-vs-received playback—shipping directly on already-published immutable
+R2 runs ahead of Voice Epoch 5 (`m6`), without colliding with `m3`
+stabilization or `m4` A/V Epoch 2 cutovers.
 
 ## Plan
 
-Per `AGENTS.md` Rule 6, Voice Epochs 1–4 stay immutable and Voice Epoch 4 cuts
-over undisturbed via
-[Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md).
-Voice Epoch 5 builds on both that cutover and the shared competing-TCP
-cross-traffic helpers in `runner/cross_traffic.py`,
-preserving media-only `>= 50%` anti-bypass byte floors, byte-bounded `tbf`
-FIFO queues, zero adapter hacks, and neutral coverage-paired reporting.
+Per `AGENTS.md` Rules 6–7, overview views may progressively disclose seed
+spreads, secondary bitrates, and methodology notes into tooltips, `<details>`
+drawers, and drill-down pages while flagging degraded delivery completeness or
+interruption inline. Heat shading remains strictly for objective delivery
+completeness and interruption (missing frames/sound, freezes, silence,
+cut-short turns, outages); subjective trade-offs (latency, picture/voice
+quality, lip sync, bitrate, bundle size) remain neutral numbers and paired
+trade-off frontiers without arbitrary color-graded thresholds or composite
+winner badges.

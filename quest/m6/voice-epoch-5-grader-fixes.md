@@ -15,9 +15,9 @@ Decided 2026-12-31 (orchestrator, `/quest-plan` from repo-wide read-only bug
 hunt):
 
 - ✅ Gate all four Voice grader formula/timeline fixes strictly to staged Voice
-  Epoch 5+ in this dedicated `m5` quest (ordered after
-  `/quest/m5/voice-epoch-5-bufferbloat.md` stages `profiles/voice-epoch-5/` and
-  required by `/quest/m5/verify-voice-epoch-5.md` before cutover) so published
+  Epoch 5+ in this dedicated `m6` quest (ordered after
+  `/quest/m6/voice-epoch-5-bufferbloat.md` stages `profiles/voice-epoch-5/` and
+  required by `/quest/m6/verify-voice-epoch-5.md` before cutover) so published
   Voice Epochs 1, 3, and 4 remain 100% immutable per `AGENTS.md` Rule 6
   (rejected: editing ungated `grader/voice/score.py` and changing published
   Voice Epoch 3/4 outputs).
@@ -62,11 +62,11 @@ Implementation steps:
 
 ## Required
 
-- [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md) - Voice Epoch 5 must exist in `profiles/voice/epochs.toml` before Epoch 5+ grader branches can be selected and tested
+- [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m6/voice-epoch-5-bufferbloat.md) - Voice Epoch 5 must exist in `profiles/voice/epochs.toml` before Epoch 5+ grader branches can be selected and tested
 - [Add missing grader randomized oracles and gate A/V Epoch 2 alignment fix](/quest/m4/add-grader-oracles-and-staged-alignment-fixes.md) - adds the `check_splice_clock` hook in `grader/voice/align.py`
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes grader inputs until the rehearsed Epoch 4 cutover completes
 
 ## Related
 
-- [Verify and cut over to Voice Epoch 5](/quest/m5/verify-voice-epoch-5.md) - requires this quest before Voice Epoch 5 rehearsal and cutover
+- [Verify and cut over to Voice Epoch 5](/quest/m6/verify-voice-epoch-5.md) - requires this quest before Voice Epoch 5 rehearsal and cutover
 - [Lock published schemas, fix grader dispatch and validation bugs, and unify registries](/quest/m3/lock-published-schemas-and-unify-grader-registries.md) - companion formula-neutral grader/registry cleanup

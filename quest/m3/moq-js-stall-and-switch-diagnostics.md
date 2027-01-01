@@ -67,5 +67,5 @@ Implementation steps:
 
 ## Related
 
-- [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m4/retire-moq-rust-log-scraping.md) - parallel structured telemetry improvement on the native MoQ adapters
+- [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m8/retire-moq-rust-log-scraping.md) - parallel structured telemetry improvement on the native MoQ adapters
 - [moq-dev/moq#15158](https://github.com/moq-dev/moq/issues/15158) - 25-second mid-call WebTransport stall on `moq-js-relay/bw-drop/receiver/2`

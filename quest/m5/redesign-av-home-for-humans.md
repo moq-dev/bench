@@ -19,7 +19,7 @@ Boundaries:
 - Never introduce subjective latency/VMAF color-graded thresholds, an opaque
   composite score, or a "Winner" badge (`AGENTS.md` Rule 7).
 - Leave A/V scenario, cell, and comparator page redesigns to
-  [Redesign A/V scenario, cell, and comparator pages with inline video and frame galleries](/quest/m6/redesign-av-scenario-and-compare.md).
+  [Redesign A/V scenario, cell, and comparator pages with inline video and frame galleries](/quest/m5/redesign-av-scenario-and-compare.md).
 
 ## Plan
 
@@ -154,9 +154,9 @@ Implementation steps:
 
 ## Required
 
-- [Generate media preview stills and audio waveforms for site builds](/quest/m6/generate-site-media-previews.md) - provides `poster.webp`, `worst.webp`, and `strip.webp` previews via `site/src/lib/previews.ts`
+- [Generate media preview stills and audio waveforms for site builds](/quest/m5/generate-site-media-previews.md) - provides `poster.webp`, `worst.webp`, and `strip.webp` previews via `site/src/lib/previews.ts`
 
 ## Related
 
-- [Redesign A/V scenario, cell, and comparator pages with inline video and frame galleries](/quest/m6/redesign-av-scenario-and-compare.md) - reuses `AvClipCard.astro` and `heat.ts` objective completeness cues across scenario, cell, and comparator pages
-- [Redesign Voice AI pages with audio waveforms, curated overview, and simpler bars](/quest/m6/redesign-voice-pages-for-humans.md) - parallel human-first redesign for `/voice/`
+- [Redesign A/V scenario, cell, and comparator pages with inline video and frame galleries](/quest/m5/redesign-av-scenario-and-compare.md) - reuses `AvClipCard.astro` and `heat.ts` objective completeness cues across scenario, cell, and comparator pages
+- [Redesign Voice AI pages with audio waveforms, curated overview, and simpler bars](/quest/m5/redesign-voice-pages-for-humans.md) - parallel human-first redesign for `/voice/`
