@@ -58,4 +58,4 @@ Implementation steps:
 ## Related
 
 - [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - cuts over Epoch 2 once all Epoch 2 metrics and arms are rehearsed
-- [Surface resolution mix, rung keyframe/skip churn, and FPS-cap context in A/V reports and site](/quest/m3/surface-av-resolution-churn-and-fps-context.md) - pairs resolution and churn visibility across both Epoch 1 and Epoch 2
+- [Surface resolution mix, encoder disclosure, rung churn, and FPS-cap context in A/V reports and site](/quest/m3/surface-av-resolution-churn-and-fps-context.md) - pairs resolution, software-encoder disclosure, and churn visibility across both Epoch 1 and Epoch 2
