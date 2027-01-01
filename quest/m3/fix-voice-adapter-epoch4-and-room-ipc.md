@@ -19,9 +19,15 @@ hunt):
   Discipline: unblock launches fast), while still landing ahead of Voice
   Epoch 5 and upstream migration testing (rejected: blocking Epoch 4 cutover
   for a fresh rehearsal; deferring until `voice-moq-native` retirement).
+- ✅ Decided 2027-01-01 (maintainer, `/quest-plan` vision backlog audit): order
+  this quest after
+  [Prune Voice Epoch 3 adapter compat branches and staged test chains](/quest/m3/prune-voice-epoch-3-compat.md)
+  (`## Required`) so it lands cleanly on the pruned Epoch 4+ Voice adapters
+  without adding throwaway `epoch >= 4` / pre-Epoch-4 fallback branches that
+  would immediately be deleted.
 - ✅ Keep `adapters/voice-moq-js/agent.ts` fixes surgical and avoid redesigning
   its WebCodecs/libav loop, which belongs to
-  `/quest/m3/simplify-voice-moq-js-agent-headless.md`.
+  `/quest/m8/simplify-voice-moq-js-agent-headless.md`.
 
 Implementation steps:
 
@@ -42,10 +48,10 @@ Implementation steps:
     `self::interface(old_ip)`.
 - **`adapters/voice-moq-js/` AEC overlap timeout, atomic result, and resource
   leaks**:
-  - In `adapters/voice-moq-js/agent.ts:238-245`, guard the Epoch 4 recovery
-    `timeout` with `config.epoch >= 4 && !config.overlap` (matching `hangup` at
-    line `248` and `page.js:274`) so AEC overlap calls cannot abort mid-reply,
-    discard `speaking`, and emit `encoder_backend: null` / `reply.bytes: 0`.
+  - In `adapters/voice-moq-js/agent.ts:238-245`, guard the recovery `timeout`
+    with `!config.overlap` (matching `hangup` at line `248` and `page.js:274`)
+    so AEC overlap calls cannot abort mid-reply, discard `speaking`, and emit
+    `encoder_backend: null` / `reply.bytes: 0`.
   - Delete the dead `signal("abort", ...)` write at `agent.ts:371`.
   - Write `config.result` atomically (temp file + rename) at `agent.ts:374,395`
     so a mid-write crash cannot leave a truncated file that masks a non-zero
@@ -80,16 +86,15 @@ Implementation steps:
     in-flight restart guard once the agent has accepted the connection.
   - In `adapters/voice-webrtc-chrome/peer.js:169-207` and `session.mjs:47-57`,
     bound TCP connect on `exchange('/restart', offer)` and make the agent's
-    `/restart` handler tolerate a caller abort/disconnect during Epoch 4+
-    outage teardown (instead of throwing in `request.toArray()` -> `fail(error)`)
-    so a dead post-rebind path never hangs ~127 s on TCP SYN timeout or kills
-    the agent mid-outage. Trace the caller timeout through `peer.js`'s
+    `/restart` handler tolerate a caller abort/disconnect during outage
+    teardown (instead of throwing in `request.toArray()` -> `fail(error)`) so
+    a dead post-rebind path never hangs ~127 s on TCP SYN timeout or kills the
+    agent mid-outage. Trace the caller timeout through `peer.js`'s
     `await exchanging`/`exchange('/restart', offer)` path and test both
-    timeout-before-connect and abort-after-agent-accept. From Epoch 4 onward,
-    a failed or timed-out `/restart` must not reach `reportError` or reject the
-    caller's outage completion. The caller must finish with `outage = true` and
-    publish its outage evidence. Earlier epochs retain the existing failure
-    path, and a genuine outage remains gradable.
+    timeout-before-connect and abort-after-agent-accept: a failed or timed-out
+    `/restart` must not reach `reportError` or reject the caller's outage
+    completion; the caller must finish with `outage = true` and publish its
+    outage evidence so genuine outages remain gradable.
 - **Unit and live tests**:
   - Add unit tests for `adapters/voice-webrtc-livekit/` (`SignalReconnecting` /
     `Reconnecting` monotonic clock shift and empty `/route` history),
@@ -107,6 +112,7 @@ Implementation steps:
 ## Required
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - respects the active Voice Epoch 4 cutover freeze before editing Voice adapters and `room.py`
+- [Prune Voice Epoch 3 adapter compat branches and staged test chains](/quest/m3/prune-voice-epoch-3-compat.md) - deletes pre-Epoch-4 adapter branches first so these fixes land cleanly without throwaway compat conditionals
 
 ## Hosts
 
@@ -114,6 +120,5 @@ Implementation steps:
 
 ## Related
 
-- [Prune Voice Epoch 3 adapter compat branches and staged test chains](/quest/m3/prune-voice-epoch-3-compat.md) - post-cutover cleanup across the same Voice adapters
-- [Simplify adapters/voice-moq-js/agent.ts onto headless Node/Bun @moq audio API](/quest/m3/simplify-voice-moq-js-agent-headless.md) - upstream-blocked follow-up replacement for `agent.ts`
-- [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m4/retire-voice-moq-native-crate.md) - upstream-blocked follow-up retirement for `voice-moq-native`
+- [Simplify adapters/voice-moq-js/agent.ts onto headless Node/Bun @moq audio API](/quest/m8/simplify-voice-moq-js-agent-headless.md) - upstream-blocked follow-up replacement for `agent.ts`
+- [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m8/retire-voice-moq-native-crate.md) - upstream-blocked follow-up retirement for `voice-moq-native`

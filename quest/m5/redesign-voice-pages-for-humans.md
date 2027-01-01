@@ -139,9 +139,9 @@ Implementation steps:
 
 ## Required
 
-- [Generate media preview stills and audio waveforms for site builds](/quest/m6/generate-site-media-previews.md) - provides precomputed Voice stereo waveform peak envelopes in `previews/manifest.json`
+- [Generate media preview stills and audio waveforms for site builds](/quest/m5/generate-site-media-previews.md) - provides precomputed Voice stereo waveform peak envelopes in `previews/manifest.json`
 
 ## Related
 
-- [Redesign A/V home page with visual hero, human scorecard, and objective completeness cues](/quest/m6/redesign-av-home-for-humans.md) - parallel human-first redesign for Video Calls
+- [Redesign A/V home page with visual hero, human scorecard, and objective completeness cues](/quest/m5/redesign-av-home-for-humans.md) - parallel human-first redesign for Video Calls
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - Voice Epoch 4 cutover whose `rebinds`, `seed_links`, and `downlink.added_delay_ms` fields remain supported

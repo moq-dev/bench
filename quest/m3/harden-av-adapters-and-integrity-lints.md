@@ -22,7 +22,7 @@ hunt):
 - ✅ Close the `test_integrity_lint.py` blind spots mechanically and track the
   existing live `adapters/voice-moq-native/src/relay.rs` `--log-level info`
   tracing scraper in `adapters/integrity_allowlist.json` tied to
-  `/quest/m4/retire-voice-moq-native-crate.md` rather than leaving it
+  `/quest/m8/retire-voice-moq-native-crate.md` rather than leaving it
   undetected (rejected: leaving `--log-level` Rust log scraping and
   `globalThis.<WebAPI>` monkey-patching unscanned).
 - ✅ Leave `moq-native/adapter.py` and `moq-js-relay/page.js` bounded auto
@@ -81,7 +81,7 @@ Implementation steps:
       paired with tracing output parsing) and Python variable-indirection reads
       of `*.path.read_text()`, adding an explicit allowlist entry for
       `adapters/voice-moq-native/src/relay.rs` pointing to
-      `quest/m4/retire-voice-moq-native-crate.md`.
+      `quest/m8/retire-voice-moq-native-crate.md`.
     - Detect `globalThis.<WebAPI> = ...` / `window.<WebAPI> = ...` constructor
       monkey-patching on media/transport APIs (`VideoEncoder`, `VideoDecoder`,
       `AudioEncoder`, `AudioDecoder`, `WebTransport`,
@@ -125,5 +125,5 @@ Implementation steps:
 ## Related
 
 - [Wire MoQ bounded auto delay and add A/V Epoch 2 latency-budget sweeps](/quest/m4/av-epoch-2-latency-budget-sweeps.md) - touches `moq-js-relay/page.js` and `moq-native/adapter.py` latency-budget reporting
-- [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m4/retire-moq-rust-log-scraping.md) - companion Rule 8 log-scraping retirement
-- [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m4/retire-voice-moq-native-crate.md) - retires the `voice-moq-native/src/relay.rs` allowlist entry
+- [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m8/retire-moq-rust-log-scraping.md) - companion Rule 8 log-scraping retirement
+- [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m8/retire-voice-moq-native-crate.md) - retires the `voice-moq-native/src/relay.rs` allowlist entry

@@ -109,10 +109,10 @@ Implementation steps:
 
 ## Required
 
-- [Generate media preview stills and audio waveforms for site builds](/quest/m6/generate-site-media-previews.md) - supplies `poster.webp`, `worst.webp`, and `strip.webp` assets
-- [Redesign A/V home page with visual hero, human scorecard, and objective completeness cues](/quest/m6/redesign-av-home-for-humans.md) - supplies `AvClipCard.astro` and the shared `heat.ts` objective completeness scale
+- [Generate media preview stills and audio waveforms for site builds](/quest/m5/generate-site-media-previews.md) - supplies `poster.webp`, `worst.webp`, and `strip.webp` assets
+- [Redesign A/V home page with visual hero, human scorecard, and objective completeness cues](/quest/m5/redesign-av-home-for-humans.md) - supplies `AvClipCard.astro` and the shared `heat.ts` objective completeness scale
 
 ## Related
 
 - [Render A/V latency-budget frontiers on bench.moq.dev](/quest/m4/av-latency-frontier-site.md) - extends the labeled `AvTradeoff.astro` plots and scenario page with Epoch 2 swept latency budgets
-- [Redesign Voice AI pages with audio waveforms, curated overview, and simpler bars](/quest/m6/redesign-voice-pages-for-humans.md) - sibling Voice scenario and cell page redesign
+- [Redesign Voice AI pages with audio waveforms, curated overview, and simpler bars](/quest/m5/redesign-voice-pages-for-humans.md) - sibling Voice scenario and cell page redesign

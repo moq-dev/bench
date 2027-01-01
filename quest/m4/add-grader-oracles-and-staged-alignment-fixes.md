@@ -16,7 +16,7 @@ hunt):
 - ✅ Gate this quest's `_spliced()` clock-stall fix to staged A/V Epoch 2+
   (required by `/quest/m4/verify-epoch-2-hls-ws-and-bundle.md` so it lands
   before A/V Epoch 2 cuts over) and split all Voice Epoch 5+ grader formula
-  fixes into `/quest/m5/voice-epoch-5-grader-fixes.md` (ordered after Voice
+  fixes into `/quest/m6/voice-epoch-5-grader-fixes.md` (ordered after Voice
   Epoch 5 is staged and before `verify-voice-epoch-5`), keeping immutable A/V
   Epoch 1 and Voice Epochs 1, 3, and 4 untouched per `AGENTS.md` Rule 6
   (rejected: gating uncreated Voice Epoch 5 branches in `m4` or leaving Epoch 2
@@ -38,7 +38,7 @@ Implementation steps:
   - Enable `check_splice_clock=True` for A/V Epoch 2+ in `grader/audio.py` /
     `grader/grade.py` (leaving `False` for immutable A/V Epoch 1 and Voice
     Epochs 1–4; Voice Epoch 5+ enables it in
-    `/quest/m5/voice-epoch-5-grader-fixes.md`).
+    `/quest/m6/voice-epoch-5-grader-fixes.md`).
   - When `check_splice_clock=True`, refuse to interpolate a missing 10 ms step
     across a `>= 2 ms` clock stall (verify
     `audio.unbroken(clock, pos, round_wait=round_wait)` and an unbroken span
@@ -90,4 +90,4 @@ Implementation steps:
 
 - [Lock published schemas, fix grader dispatch and validation bugs, and unify registries](/quest/m3/lock-published-schemas-and-unify-grader-registries.md) - companion formula-neutral grader/registry cleanup and `LOCK.json` hardening
 - [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - requires this quest before A/V Epoch 2 cutover
-- [Gate Voice Epoch 5 alignment, downlink grid, underruns, and AEC timeline fixes](/quest/m5/voice-epoch-5-grader-fixes.md) - enables `check_splice_clock=True` and Voice formula fixes once Voice Epoch 5 is staged
+- [Gate Voice Epoch 5 alignment, downlink grid, underruns, and AEC timeline fixes](/quest/m6/voice-epoch-5-grader-fixes.md) - enables `check_splice_clock=True` and Voice formula fixes once Voice Epoch 5 is staged

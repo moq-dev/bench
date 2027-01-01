@@ -20,7 +20,7 @@ Decided 2026-12-31 (orchestrator, `/quest-import` triage of `#343`):
   `adapters/moq-native/` or loosening `test_rendition_switch`, which would hide
   real playback stutter and violate `AGENTS.md` Rules 1, 4, and 8).
 - ✅ Keep this as a standalone `[S]` quest in `m3` rather than folding it into
-  [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m4/retire-moq-rust-log-scraping.md)
+  [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m8/retire-moq-rust-log-scraping.md)
   or
   [Wire MoQ bounded auto delay and add A/V Epoch 2 latency-budget sweeps](/quest/m4/av-epoch-2-latency-budget-sweeps.md)
   so fixing a live `just ci` gate flake on `main` does not wait on unrelated
@@ -84,5 +84,5 @@ Evidence and code pointers:
 
 ## Related
 
-- [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m4/retire-moq-rust-log-scraping.md) - sibling upstream-gated `moq` flake bump
+- [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m8/retire-moq-rust-log-scraping.md) - sibling upstream-gated `moq` flake bump
 - [Wire MoQ bounded auto delay and add A/V Epoch 2 latency-budget sweeps](/quest/m4/av-epoch-2-latency-budget-sweeps.md) - downstream `moq-native` latency-budget work

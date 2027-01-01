@@ -53,5 +53,5 @@ Implementation steps:
 
 ## Related
 
-- [Retire Symbol.for("@moq/watch/rendered") onto @moq/watch public PCM tap](/quest/m3/retire-moq-watch-rendered-symbol.md) - sibling `#13805`-gated JS private-symbol cleanup
-- [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m4/retire-voice-moq-native-crate.md) - sibling upstream-gated native Voice simplification
+- [Retire Symbol.for("@moq/watch/rendered") onto @moq/watch public PCM tap](/quest/m8/retire-moq-watch-rendered-symbol.md) - sibling `#13805`-gated JS private-symbol cleanup
+- [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m8/retire-voice-moq-native-crate.md) - sibling upstream-gated native Voice simplification

@@ -1,14 +1,14 @@
 {
   "adapters/moq-js-direct/run": {
-    "rule8-rust-log-scrape": "quest/m4/retire-moq-rust-log-scraping.md"
+    "rule8-rust-log-scrape": "quest/m8/retire-moq-rust-log-scraping.md"
   },
   "adapters/moq-native/adapter.py": {
-    "rule8-rust-log-scrape": "quest/m4/retire-moq-rust-log-scraping.md"
+    "rule8-rust-log-scrape": "quest/m8/retire-moq-rust-log-scraping.md"
   },
   "adapters/moq_relay.py": {
-    "rule8-rust-log-scrape": "quest/m4/retire-moq-rust-log-scraping.md"
+    "rule8-rust-log-scrape": "quest/m8/retire-moq-rust-log-scraping.md"
   },
   "adapters/voice-moq-js/page.js": {
-    "rule8-private-symbol": "quest/m3/retire-moq-watch-rendered-symbol.md"
+    "rule8-private-symbol": "quest/m8/retire-moq-watch-rendered-symbol.md"
   }
 }

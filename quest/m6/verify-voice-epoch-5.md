@@ -13,7 +13,7 @@ and `nixos`, verify backward compatibility with retained Voice Epochs 1–4 on
 Decided 2026-12-29 (maintainer, `/quest-plan`):
 
 - ✅ Give Voice Epoch 5 its own dedicated verification and cutover quest after
-  [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md)
+  [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m6/voice-epoch-5-bufferbloat.md)
   lands so `active = 5` only flips after a complete green `nixos` rehearsal.
 
 Implementation steps:
@@ -53,8 +53,8 @@ Implementation steps:
 
 ## Required
 
-- [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md) - Epoch 5 scenarios, runner plumbing, and site views must land before rehearsal and cutover
-- [Gate Voice Epoch 5 alignment, downlink grid, underruns, and AEC timeline fixes](/quest/m5/voice-epoch-5-grader-fixes.md) - Epoch 5+ grader formula and timeline fixes must land before Epoch 5 rehearsal and cutover
+- [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m6/voice-epoch-5-bufferbloat.md) - Epoch 5 scenarios, runner plumbing, and site views must land before rehearsal and cutover
+- [Gate Voice Epoch 5 alignment, downlink grid, underruns, and AEC timeline fixes](/quest/m6/voice-epoch-5-grader-fixes.md) - Epoch 5+ grader formula and timeline fixes must land before Epoch 5 rehearsal and cutover
 - [Fix Voice adapter Epoch 4 rebind/outage, AEC overlap, and room IPC bugs](/quest/m3/fix-voice-adapter-epoch4-and-room-ipc.md) - promised adapter and caller outage fixes must land before the Epoch 5 rehearsal exercises those paths
 
 ## Hosts

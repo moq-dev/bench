@@ -29,6 +29,12 @@ hunt):
   calibration quest (`quest/m3/ground-cross-traffic-trough-test` branch) and
   re-measure that trough after the rewrite, because changing sender
   multiplexing can stale its measured floor.
+- ✅ Decided 2027-01-01 (maintainer, `/quest-plan` vision backlog audit): merge
+  former `quest/m4/simplify-cross-traffic-trough-test.md` (`[XS]`) directly
+  into this quest so `runner/test_cross_traffic_helpers.py` (`TroughTracker`)
+  is simplified/inlined and `[tests.cross-traffic]`'s ~60 s wall-clock runtime
+  is trimmed immediately against the re-measured Cubic behavior in one PR
+  instead of churning the same files across two quests.
 
 Implementation steps:
 
@@ -97,8 +103,18 @@ Implementation steps:
     or dropped `AF_PACKET` frames.
   - Re-measure Linux Cubic fill time and post-startup trough after the sender
     rewrite and update the calibration table in
-    [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md)
+    [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m6/voice-epoch-5-bufferbloat.md)
     if any numbers shift.
+  - Using that re-measured Linux Cubic behavior, simplify or inline the
+    standalone `runner/test_cross_traffic_helpers.py` (`TroughTracker`) state
+    machine into `runner/test_cross_traffic.py` (removing
+    `runner/test_cross_traffic_helpers.py` from `quest.toml` if deleted) and
+    trim unnecessary wall-clock runtime in `[tests.cross-traffic]` (currently
+    ~60 s in `phase = "fast"`) while strictly preserving fill-floor arming
+    (`>= 0.8 * queue`), startup-recovery exclusion (`TCPLostRetransmit`),
+    post-startup occupancy floors (`>= 200,000` B at 4 Mbit/s and
+    `>= 75,000` B at 1 Mbit/s), and stop-edge sample exclusion; verify at least
+    5 consecutive passes of `python3 -m unittest -v runner.test_cross_traffic`.
 - Run `just check` and `just ci`.
 
 ## Hosts
@@ -109,7 +125,7 @@ Implementation steps:
 
 - [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - consumes `tcp-bloat` accounting in Epoch 2 rehearsal
 - [Add LL-HLS and classic HLS playback arms](/quest/m4/hls-and-ll-hls-arms.md) - exercises short-lived `hls-tcp` connections in `FlowObserver`
-- [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md) - relies on `pre_fill` and `CrossTraffic` lifecycle
+- [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m6/voice-epoch-5-bufferbloat.md) - relies on `pre_fill` and `CrossTraffic` lifecycle
 - [Harden capture, resume, and publish verification parity and anti-tamper evidence binding](/quest/m3/harden-runner-publish-verification-parity.md) - sibling verification binding for `cross_traffic` receipts
 - [moq-dev/bench#344](https://github.com/moq-dev/bench/issues/344) - separate Cubic backlog trough floor calibration issue
 
