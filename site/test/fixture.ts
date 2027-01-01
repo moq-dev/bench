@@ -133,9 +133,9 @@ export function dead(html: Map<string, string>, dist: string, bucket = ""): stri
 	const found: string[] = [];
 	for (const [path, source] of html) {
 		new HTMLRewriter()
-			.on("a[href], link[href], script[src], video[src], audio[src], [data-src], [data-clip]", {
+			.on("a[href], link[href], script[src], video[src], audio[src], [data-src], [data-clip], [data-video]", {
 				element(element) {
-					const names = ["href", "src", "data-src", "data-clip"];
+					const names = ["href", "src", "data-src", "data-clip", "data-video"];
 					const [to] = (names.map((name) => element.getAttribute(name)).find(Boolean) ?? "").split(/[?#]/);
 					if (!to.startsWith("/") || html.has(to)) return;
 					if (!existsSync(join(dist, to)) && !(bucket && existsSync(join(bucket, to)))) found.push(`${path} to ${to}`);

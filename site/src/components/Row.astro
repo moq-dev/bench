@@ -84,6 +84,14 @@ const { protocol, nick, href, tip, lines, width, height, bad, ...rest } = Astro.
 		align-items: center;
 	}
 
+	/* Where its recording is, while it plays. */
+	.line .now {
+		position: absolute;
+		inset-block: 0;
+		width: 2px;
+		background: var(--ink);
+	}
+
 	.line svg {
 		position: relative;
 		display: block;

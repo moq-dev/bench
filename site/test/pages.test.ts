@@ -8,7 +8,7 @@ import { ref } from "@/lib/data";
 import { alone } from "@/lib/evidence";
 import { beside, format, GAPS, readout } from "@/lib/readout";
 import { severity, shortfalls } from "@/lib/severity";
-import { call } from "@/lib/video";
+import { call, measured as where } from "@/lib/video";
 import { copies, ONCE } from "@/lib/views";
 import { build, data, dead, folder, rawVoice, read, run, runs, site, texts, voice, voices } from "./fixture";
 
@@ -128,6 +128,31 @@ test("the chart on the Video page has every stack on every network, each with it
 			}
 		}
 	}
+});
+
+test("each line plays the very call that it draws, and no picture shows before that", () => {
+	for (const name of Object.keys(run.scenarios))
+		for (const way of ["sender", "receiver"] as const) {
+			const part = home
+				.split(`<div class="net net-${name.replace("/", "-")}"`)[1]
+				.split('<div class="net ')[0]
+				.split(`<div class="way-${way}"`)[1]
+				.split('<div class="way-')[0]
+				.split('<div class="player"')[0];
+			const drawn = Object.keys(run.adapters).flatMap((adapter) => {
+				const at = where(run, adapter, name, way);
+				const cell = at && run.cells[at.path];
+				return at && cell?.status === "ok" ? [`${run.base}${at.path}/${call(at.path, cell).seed}/comparison.mp4`] : [];
+			});
+			const plays = [...part.matchAll(/data-video="([^"]*)"/g)].map(([, video]) => video);
+			expect([name, way, plays.sort()]).toEqual([name, way, drawn.sort()]);
+		}
+	const videos = [...home.matchAll(/<video[^>]*>/g)].map(([tag]) => tag);
+	expect(videos).toHaveLength(1);
+	expect(videos[0]).toContain('preload="none"');
+	expect(videos[0]).not.toMatch(/src=|poster=/);
+	// Its picture needs its credit, which the synthetic one does not have.
+	expect(texts(home, ".player")).toHaveLength(1);
 });
 
 test("the front page leads to both kinds of call, and nowhere else", () => {

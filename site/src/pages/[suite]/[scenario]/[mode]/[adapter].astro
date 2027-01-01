@@ -1,5 +1,6 @@
 ---
 import Bitrates from "@/components/Bitrates.astro";
+import Credit from "@/components/Credit.astro";
 import Evidence from "@/components/Evidence.astro";
 import Gap from "@/components/Gap.astro";
 import Notes from "@/components/Notes.astro";
@@ -79,13 +80,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 				{run.seeds.map((seed) => (
 					<video data-chart class={`s s-${seed}`} controls preload="none" playsinline width="1280" height="360" src={`${base}${seed}/comparison.mp4`} aria-label={`Seed ${seed}: source on the left, received on the right`} />
 				))}
-				{run.kind !== "synthetic" && (
-					<p class="credit">
-						Picture from <a href="https://durian.blender.org/">Sintel</a>, © Blender Foundation,{" "}
-						<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, resized, looped and marked with frame numbers. Speech from{" "}
-						<a href="https://github.com/google/visqol/tree/v3.3.3/testdata/clean_speech">ViSQOL's test data</a>, Apache 2.0.
-					</p>
-				)}
+				{run.kind !== "synthetic" && <Credit />}
 				<Timeline run={run} scenario={scenario} mode={at.mode} />
 			</section>
 

@@ -23,8 +23,8 @@ taglines, no film stills or filmstrips, and drawings in the style of moq.dev.
 The overview shipped first. It supplies `Row.astro` (one call as a line),
 `Faces.astro`, and the completeness scale in `site/src/lib/severity.ts`.
 
-- **Scenario page:** lead with the overview's lines for this one network and a
-  play button that opens the call's video in place. Fold `Numbers.astro`,
+- **Scenario page:** lead with the overview's lines for this one network, which
+  play the call's video in place (`site/src/scripts/preview.ts`). Fold `Numbers.astro`,
   `MethodCards.astro`, and the notes into labeled `<details>` drawers.
 - **Scatter plots (`AvTradeoff.astro`):** put each stack's short name beside its
   point, with leader lines where they would collide. Keep the seed dots, the

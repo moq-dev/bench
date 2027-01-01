@@ -9,8 +9,9 @@ look.
 
 ## Plan
 
-Few words and no taglines. Lines drawn from each call's own recording take the
-place of film stills (decided 2027-01-01 by the maintainer, from mockups).
+Few words and no taglines. Lines drawn from each call's own recording, each with
+a play button, take the place of film stills (decided 2027-01-01 by the
+maintainer, from mockups).
 
 Per `AGENTS.md` Rules 6-7, the overview may fold seed spreads, bitrates, and
 method notes into tooltips, `<details>` drawers, and the pages behind it, while
