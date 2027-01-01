@@ -15,7 +15,7 @@ queue pre-filled before the agent's 6× TTS burst), wired through `runner/voice/
 Decided 2026-12-29 (maintainer, `/quest-plan`):
 
 - ✅ Preserve the staged Voice Epoch 4 cutover freeze and introduce Voice
-  bufferbloat cleanly as Voice Epoch 5 (`quest/m5/`) after
+  bufferbloat cleanly as Voice Epoch 5 (`quest/m6/`) after
   `/quest/m3/verify-voice-epoch-4.md` cuts over (rejected: fold Voice
   bufferbloat into Voice Epoch 4 before cutover; skip Voice bufferbloat).
 - ✅ Add 2 competing-TCP Voice scenarios (`caller-bloat` + `tts-bloat`:
@@ -153,4 +153,4 @@ hosts. Each sampled `tbf` backlog and drops every ~50 ms with `ss -tinmo` and
 
 ## Related
 
-- [Verify and cut over to Voice Epoch 5](/quest/m5/verify-voice-epoch-5.md) - full Epoch 5 rehearsal and cutover
+- [Verify and cut over to Voice Epoch 5](/quest/m6/verify-voice-epoch-5.md) - full Epoch 5 rehearsal and cutover
