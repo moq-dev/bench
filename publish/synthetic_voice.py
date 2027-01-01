@@ -24,9 +24,11 @@ from runner.voice.matrix import (
     TTS_SPEED, VOICE_ROWS, VoiceCell, impairment_steps, latency_budget, min_latency_budget, scenario_policy,
 )
 from . import run, voice
-from .synthetic import NOTE, RUNS, draw, host_log, sound
+from .synthetic import NOTE, RUNS as AV_RUNS, draw, host_log, sound
 
 matrix = voice.matrix
+# Voice started later, so the suites' histories differ in length.
+RUNS = AV_RUNS[1:]
 SENTENCE = "Made up: book a table for four at seven on Friday, under the name Baker."
 ENTITIES = ("four", "seven", "friday", "baker")
 WORDS = normalize(SENTENCE)
@@ -346,19 +348,18 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
     (root / "index.json").write_text(json.dumps(index(root, completed)))
 
 
-def site(output: Path, lay_out):
-    """Lay out two marked runs. The newest shows every kind of gap."""
+def made(output: Path, run_id: str, commit: str) -> tuple:
+    """Make one marked run, and say where each cell's evidence is. The newest run shows every kind of gap."""
     cells = list(matrix())
-    for run_id, commit in RUNS[1:]:
-        root = output / "voice-bundles" / run_id
-        bundle(root, salt=run_id)
-        captures = {cell: {seed: voice.capture(root, cell, seed)[1] for seed in voice.SEEDS} for cell in cells}
-        gaps = {}
-        if run_id == RUNS[-1][0]:
-            for cell, status, reason in ((cells[3], "missing", "Not in this run"),
-                                         (next(cell for cell in cells if cell.profile == "blackout-1500-mid"), "void", "SYNTHETIC: contended host"),
-                                         (cells[-3], "failed", "SYNTHETIC: adapter exited early")):
-                gaps[cell] = dict(status=status, reason=reason)
-                del captures[cell]
-        lay_out(voice, output, voice.describe(captures, gaps, run_id, commit, "synthetic", run.machine()),
-                {cell: root / cell.path for cell in captures})
+    root = output / "voice-bundles" / run_id
+    bundle(root, salt=run_id)
+    captures = {cell: {seed: voice.capture(root, cell, seed)[1] for seed in voice.SEEDS} for cell in cells}
+    gaps = {}
+    if run_id == RUNS[-1][0]:
+        for cell, status, reason in ((cells[3], "missing", "Not in this run"),
+                                     (next(cell for cell in cells if cell.profile == "blackout-1500-mid"), "void", "SYNTHETIC: contended host"),
+                                     (cells[-3], "failed", "SYNTHETIC: adapter exited early")):
+            gaps[cell] = dict(status=status, reason=reason)
+            del captures[cell]
+    return (voice.describe(captures, gaps, run_id, commit, "synthetic", run.machine()),
+            {cell: root / cell.path for cell in captures})

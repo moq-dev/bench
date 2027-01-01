@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import subprocess
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from grader.voice import registry
@@ -239,8 +240,12 @@ def main():
     elif args.command == "report":
         report.generate(args.data_dir, args.out_dir, SUITES.values())
     else:
-        for made_up in (synthetic, synthetic_voice):
-            made_up.site(args.output, lay_out)
+        # Each run has its own folder, so make them side by side. Only laying them out must go oldest first.
+        made_up = [(suite, source, each) for suite, source in ((run, synthetic), (voice, synthetic_voice)) for each in source.RUNS]
+        with ProcessPoolExecutor(len(made_up)) as pool:
+            jobs = [pool.submit(source.made, args.output, *each) for _, source, each in made_up]
+            for (suite, _, _), job in zip(made_up, jobs):
+                lay_out(suite, args.output, *job.result())
 
 
 if __name__ == "__main__":
