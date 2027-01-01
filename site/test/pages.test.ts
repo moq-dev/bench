@@ -62,7 +62,7 @@ test("both suites show neutral resource tables and the selected seed's role cost
 	}
 });
 
-test("every face on the Video page says its number, what that leaves out, and everything else in its tooltip", () => {
+test("every answer on the Video page says its number, what that leaves out, and everything else in its tooltip", () => {
 	const views = {
 		freeze: "video.freeze_pct",
 		delay: "video.latency_ms.p95",
@@ -80,8 +80,16 @@ test("every face on the Video page says its number, what that leaves out, and ev
 			const link = `.faces a[href="${at.href}"] .v-${view}`;
 			const [text] = texts(home, link);
 			expect(text).toStartWith(readout(run, cell, key).text);
-			for (const short of shortfalls(run, cell, key)) expect(text).toContain(short);
-			expect(texts(home, `${link} .f${severity(run, cell, key)}`).length).toBeGreaterThan(0);
+			for (const { text: short, tone } of shortfalls(run, cell, key))
+				expect(texts(home, `${link} small.f${tone}`)).toContain(short);
+			// Delay and sharpness are drawn, not judged.
+			const tone = severity(run, cell, key);
+			expect([
+				at.path,
+				view,
+				texts(home, `${link} ${tone === undefined ? ".mark" : `.face.f${tone}`}`).length > 0,
+			]).toEqual([at.path, view, true]);
+			expect([at.path, view, texts(home, `${link} .face`).length > 0]).toEqual([at.path, view, tone !== undefined]);
 			for (const value of [readout(run, cell, key), ...readout(run, cell, key).paired])
 				expect([at.path, tips.get(at.href)]).toEqual([
 					at.path,

@@ -117,6 +117,81 @@ export function voice(levels: number[], width: number, height: number, seed: num
 	return `M${points.map(([x, y]) => `${at(x)} ${at(y)}`).join("L")}`;
 }
 
+/** How wide and high a mark is, like a wider face. */
+export const MARK = [60, 40] as const;
+
+/** A number that is drawn as big as it is, without saying if that is good. */
+export interface Mark {
+	/** Strokes, or their outline where `solid`. */
+	ink: string;
+	solid?: boolean;
+	/** What it is measured against. */
+	faint?: string;
+}
+
+/** Draw seconds as lines across, one for each, which end in an arrow where there is no room for more. */
+export function laps(value: number, seed: number): Mark {
+	const [width, height] = MARK;
+	const [most, gap, full] = [3, 9, width - 6];
+	const count = Math.min(most, Math.max(1, Math.ceil(value)));
+	const top = (height - gap * (count - 1)) / 2;
+	const draw = (points: Point[], i: number) => line(points, seed + i, { wobble: 0.7, step: 7 });
+	const across = (share: number, i: number) =>
+		draw(
+			[
+				[3, top + gap * i],
+				[3 + Math.max(0.1, full * share), top + gap * i],
+			],
+			i,
+		);
+	const lines = Array.from({ length: count }, (_, i) => across(Math.min(1, value - i), i));
+	const [tip, y] = [3 + full, top + gap * (count - 1)];
+	const arrow: Point[] = [
+		[tip - 6, y - 5],
+		[tip, y],
+		[tip - 6, y + 5],
+	];
+	return { ink: [...lines, value > most ? draw(arrow, most) : ""].join(""), faint: across(1, count - 1) };
+}
+
+/** Draw a share of the whole as a stroke that is as thick. */
+export function thickness(share: number, seed: number): Mark {
+	const [width, height] = MARK;
+	const tall = 22;
+	const { ink } = ribbon([{ from: 2, to: width - 2, size: share }], tall, seed);
+	// The stroke is drawn from the top of its own box, which belongs in the middle.
+	return { ink: ink.replace(/ ([\d.-]+)(?=[LZ])/g, (_, y) => ` ${at(Number(y) + (height - tall) / 2)}`), solid: true };
+}
+
+/** Keep a tally in fives, which fills up at twenty. */
+export function tally(count: number, seed: number): Mark {
+	const [width, height] = MARK;
+	const shown = Math.min(20, count);
+	const rows = Math.ceil(shown / 10);
+	const [step, apart, tall] = [5, 27, rows > 1 ? 14 : 20];
+	const marks = Array.from({ length: shown }, (_, i) => {
+		const [row, place] = [Math.floor(i / 10), i % 10];
+		const [group, mark] = [Math.floor(place / 5), place % 5];
+		const here = Math.min(10, shown - 10 * row);
+		// As wide as what is in this row, so that it sits in the middle.
+		const wide = here > 5 ? apart + step * Math.min(3, here - 6) : step * Math.min(3, here - 1);
+		const x = (width - wide) / 2 + apart * group + step * mark;
+		const y = (height - rows * tall - (rows - 1) * 4) / 2 + row * (tall + 4);
+		const ends: Point[] =
+			mark < 4
+				? [
+						[x + 0.6, y],
+						[x - 0.6, y + tall],
+					]
+				: [
+						[x - step * 4 - 3, y + tall - 4],
+						[x - step + 3, y + 4],
+					];
+		return line(ends, seed + i, { wobble: 0.8, step: 7 });
+	});
+	return { ink: marks.join("") };
+}
+
 /** Draw a face in a 40 by 40 box: happy, unsure, sad or gone. */
 export function face(tone: number, seed: number): { strokes: string; eyes: Point[] } {
 	const head = Array.from({ length: 18 }, (_, i): Point => {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { comparison, intervals, select } from "@/lib/compare";
 import type { Metric } from "@/lib/data";
 import { cards, extras } from "@/lib/method";
-import { face, ribbon } from "@/lib/pen";
+import { face, laps, MARK, ribbon, tally, thickness } from "@/lib/pen";
 import { beside, between, format, readout, type Value } from "@/lib/readout";
 import { command, hashes } from "@/lib/reproduce";
 import { companions, judge, severity, shortfalls, type Tone } from "@/lib/severity";
@@ -282,56 +282,93 @@ function changed(cell: { summary: Record<string, unknown> }, key: string, median
 	return copy;
 }
 
-test("a face never looks happier than what its number leaves out", () => {
+/** What says how much came at all. `AGENTS.md` Rule 7 keeps faces and colors to these. */
+const WHOLE = [
+	"video.frames_received_pct",
+	"video.freeze_pct",
+	"audio.audio_coverage_pct",
+	"audio.silence_pct",
+	"uplink.speech_coverage_pct",
+	"uplink.trailing_lost_ms",
+	"downlink.speech_coverage_pct",
+	"downlink.audio_coverage_pct",
+	"aec.speech_coverage_pct",
+];
+
+test("only missing media is ever judged, and never as better than what else is missing", () => {
 	const seen = new Set<Tone>();
+	const judged = new Set<string>();
 	for (const from of [run, voices[0]]) {
-		const shown =
-			from === run
-				? ["video.freeze_pct", "video.latency_ms.p95", "video.vmaf.mean", "audio.audio_coverage_pct"]
-				: [
-						"uplink.wer",
-						"uplink.end_of_turn_ms",
-						"downlink.ttfa_ms",
-						"downlink.latency_ms.p95",
-						"downlink.speech_coverage_pct",
-						"aec.double_talk_wer",
-					];
-		for (const key of shown) {
+		for (const key of Object.keys(from.metrics)) {
 			const paired = companions(from, key);
 			for (const cell of Object.values(from.cells)) {
 				if (cell.status !== "ok" || cell.summary[key] === undefined) continue;
 				const tone = severity(from, cell, key);
-				seen.add(tone);
-				expect(tone).toBeGreaterThanOrEqual(judge(key, cell.summary[key]?.median));
-				// Each shortfall is said, and nothing else is.
-				const short = paired.filter((other) => judge(other, cell.summary[other]?.median) > 0);
-				expect(shortfalls(from, cell, key)).toHaveLength(short.length);
+				// A number that nobody could measure is an outage, whatever it is.
+				expect(severity(from, changed(cell, key, null), key)).toBe(3);
+				if (cell.summary[key] === null) continue;
+				expect([key, tone !== undefined]).toEqual([key, WHOLE.includes(key)]);
+				if (tone !== undefined) {
+					judged.add(key);
+					seen.add(tone);
+					expect(tone).toBeGreaterThanOrEqual(judge(key, cell.summary[key]?.median));
+				}
+				// Each shortfall is said, as bad as it is, and nothing else is.
+				const short = paired.map((other) => judge(other, cell.summary[other]?.median)).filter((each) => each > 0);
+				expect(shortfalls(from, cell, key).map((each) => each.tone)).toEqual(short);
 				for (const other of paired) {
-					expect(tone).toBeGreaterThanOrEqual(judge(other, cell.summary[other]?.median));
 					// However good the number, a companion that was never measured is broken, and said.
 					const worse = changed(cell, other, null);
+					expect(shortfalls(from, worse, key).some((each) => each.tone === 3)).toBe(true);
+					if (tone === undefined) continue;
+					expect(tone).toBeGreaterThanOrEqual(judge(other, cell.summary[other]?.median));
 					expect([key, other, severity(from, worse, key)]).toEqual([key, other, 3]);
-					expect(shortfalls(from, worse, key).length).toBeGreaterThan(0);
 				}
-				expect(severity(from, changed(cell, key, null), key)).toBe(3);
 			}
 		}
 	}
 	expect([...seen].sort()).toEqual([0, 1, 2, 3]);
+	expect([...judged].sort()).toEqual([...WHOLE].sort());
 	expect(companions(run, "video.vmaf.mean")).toEqual(["video.frames_received_pct", "video.freeze_pct"]);
 	expect(companions(run, "audio.audio_coverage_pct")).toEqual(["audio.silence_pct"]);
 	expect(companions(run, "video.freeze_pct")).toEqual(["video.frames_received_pct"]);
-	// A reply that lost a third of its words was not on time.
+	// A turn or a reply that lost a third of its words was not on time.
+	expect(companions(voices[0], "uplink.end_of_turn_ms")).toContain("uplink.speech_coverage_pct");
 	expect(companions(voices[0], "downlink.latency_ms.p95")).toContain("downlink.speech_coverage_pct");
 });
 
 test("a number is judged worse the worse it is, and only on a scale that exists", () => {
 	const tones = (key: string, values: number[]) => values.map((value) => judge(key, value));
 	expect(tones("video.freeze_pct", [0, 2, 2.1, 10, 10.1, 25, 25.1])).toEqual([0, 0, 1, 1, 2, 2, 3]);
-	expect(tones("video.vmaf.mean", [100, 90, 89.9, 75, 74.9, 55, 54.9])).toEqual([0, 0, 1, 1, 2, 2, 3]);
-	expect(tones("uplink.wer", [0, 0.01, 0.1, 0.2, 0.3, 1.2])).toEqual([0, 1, 1, 2, 3, 3]);
-	expect(judge("uplink.end_of_turn_ms", null)).toBe(3);
-	expect(() => judge("link.bitrate_bps", 1)).toThrow("no scale says how bad");
+	expect(tones("uplink.speech_coverage_pct", [100, 98, 97.9, 90, 89.9, 75, 74.9])).toEqual([0, 0, 1, 1, 2, 2, 3]);
+	expect(judge("uplink.trailing_lost_ms", null)).toBe(3);
+	for (const key of ["video.latency_ms.p95", "video.vmaf.mean", "uplink.wer", "link.bitrate_bps"])
+		expect(() => judge(key, 1)).toThrow("no scale says how bad");
+});
+
+test("a mark is as big as its number", () => {
+	const across = (path: string) => [...path.matchAll(/[ML ]?(-?[\d.]+) -?[\d.]+/g)].map(([, x]) => Number(x));
+	const wide = (path: string) => Math.max(...across(path)) - Math.min(...across(path));
+	const lines = (value: number) => laps(value, 4).ink.match(/M/g)?.length;
+	// One line for each second, then an arrow.
+	expect([0.2, 1, 1.4, 2.5, 3, 13].map(lines)).toEqual([1, 1, 2, 3, 3, 4]);
+	for (const share of [0.1, 0.25, 0.5, 0.75, 1])
+		expect(Math.abs(wide(laps(share, 4).ink) - 54 * share)).toBeLessThan(2);
+	expect([0, 1, 4, 5, 12, 17, 40].map((count) => tally(count, 4).ink.match(/M/g)?.length ?? 0)).toEqual([
+		0, 1, 4, 5, 12, 17, 20,
+	]);
+	const tall = (share: number) => {
+		const down = [...thickness(share, 4).ink.matchAll(/[ML][\d.-]+ ([\d.-]+)/g)].map(([, y]) => Number(y));
+		return Math.max(...down) - Math.min(...down);
+	};
+	const heights = [0.2, 0.4, 0.6, 0.8, 1].map(tall);
+	expect(heights).toEqual([...heights].sort((a, b) => a - b));
+	// Every mark fits its box.
+	for (const { ink } of [laps(99, 1), tally(99, 1), thickness(1, 1)])
+		for (const [, x, y] of ink.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)) {
+			expect(Number(x)).toBeWithin(0, MARK[0]);
+			expect(Number(y)).toBeWithin(0, MARK[1]);
+		}
 });
 
 test("every color that carries words is readable on the page", () => {

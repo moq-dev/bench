@@ -1,22 +1,25 @@
 ---
-// Every stack against every test, one question at a time. A face says how bad an answer is, and never looks happier
-// than what is missing from it.
-import { face } from "@/lib/pen";
-import type { Tone } from "@/lib/severity";
+// Every stack against every test, one question at a time. A face says how much came through, and never looks happier
+// than what is missing. A trade-off has no face, only a drawing of its size.
+import { face, MARK, type Mark } from "@/lib/pen";
+import type { Aside, Tone } from "@/lib/severity";
 import { bunch, PROTOCOLS, type Protocol } from "@/lib/views";
 import Choice from "./Choice.astro";
 
 interface Answer {
 	text: string;
-	tone: Tone;
+	/** How much came through, for a face. */
+	tone?: Tone;
+	/** What draws a number that is not judged. */
+	mark?: Mark;
 	/** What is missing from the number, printed under it. */
-	beside: string[];
+	beside: Aside[];
 }
 
 interface Props {
 	label: string;
 	/** The questions, each with its key in every cell's `answers`. */
-	views: { id: string; label: string }[];
+	views: { id: string; label: string; /** How to read its drawings. */ hint?: string }[];
 	columns: { label: string; href: string; group?: string }[];
 	rows: {
 		protocol: Protocol;
@@ -52,7 +55,7 @@ const SAID = ["good", "fair", "bad", "broken"];
 			<thead>
 				{groups.some((group) => group.label) && <tr class="groups"><td class="track" />{groups.map(({ label, items }) => label ? <th scope="colgroup" colspan={items.length}>{label}</th> : <td class="track" colspan={items.length} />)}</tr>}
 				<tr>
-					<th scope="col"><span class="hide">Stack</span></th>
+					<th scope="col"><span class="hide">Stack</span>{views.map(({ id, hint }) => hint && <span class={`v v-${id} hint`}>{hint}</span>)}</th>
 					{columns.map((column) => <th scope="col"><a href={column.href}>{column.label}</a></th>)}
 				</tr>
 			</thead>
@@ -70,9 +73,16 @@ const SAID = ["good", "fair", "bad", "broken"];
 											const answer = cell.answers[id];
 											return answer ? (
 												<span class={`v v-${id}`}>
-													<svg class={`face f${answer.tone}`} role="img" aria-label={SAID[answer.tone]}><use href={`#face-${answer.tone}-${(7 * y + 3 * x) % LOOKS.length}`} /></svg>
+													{answer.tone !== undefined ? (
+														<svg class={`face f${answer.tone}`} role="img" aria-label={SAID[answer.tone]}><use href={`#face-${answer.tone}-${(7 * y + 3 * x) % LOOKS.length}`} /></svg>
+													) : (
+														<svg class="mark" viewBox={`0 0 ${MARK[0]} ${MARK[1]}`} aria-hidden="true">
+															{answer.mark?.faint && <path class="faint" d={answer.mark.faint} />}
+															{answer.mark?.ink && <path class:list={{ solid: answer.mark.solid }} d={answer.mark.ink} />}
+														</svg>
+													)}
 													<b>{answer.text}</b>
-													{answer.beside.map((text) => <small>{text}</small>)}
+													{answer.beside.map(({ text, tone }) => <small class={tone === undefined ? "aside" : `f${tone}`}>{text}</small>)}
 												</span>
 											) : <span class={`v v-${id} none`}>n/a</span>;
 										})}
@@ -122,6 +132,10 @@ const SAID = ["good", "fair", "bad", "broken"];
 		vertical-align: bottom;
 	}
 
+	thead tr > :first-child {
+		padding-inline: 0;
+	}
+
 	thead a {
 		text-decoration: none;
 	}
@@ -157,11 +171,12 @@ const SAID = ["good", "fair", "bad", "broken"];
 	/* Fills its row, so the whole box can be hovered. */
 	tbody td {
 		height: 5.6rem;
+		vertical-align: top;
 	}
 
 	td a {
 		display: grid;
-		align-content: center;
+		align-content: start;
 		height: 100%;
 		border-radius: 8px;
 		text-decoration: none;
@@ -174,7 +189,7 @@ const SAID = ["good", "fair", "bad", "broken"];
 	.v {
 		display: none;
 		justify-items: center;
-		padding: 0.4rem 0.15rem;
+		padding: 0.6rem 0.05rem;
 		line-height: 1.15;
 		text-align: center;
 	}
@@ -186,8 +201,7 @@ const SAID = ["good", "fair", "bad", "broken"];
 	}
 
 	.v small {
-		color: var(--soft);
-		font-size: 0.78rem;
+		font-size: 0.76rem;
 		text-wrap: balance;
 	}
 
@@ -196,6 +210,11 @@ const SAID = ["good", "fair", "bad", "broken"];
 		place-items: center;
 		color: var(--soft);
 		font-size: 0.85rem;
+	}
+
+	/* Level with the numbers, which sit under a face or a mark. */
+	td .none {
+		padding-top: 3.25rem;
 	}
 
 	.v.none {
@@ -212,9 +231,38 @@ const SAID = ["good", "fair", "bad", "broken"];
 		stroke-linejoin: round;
 	}
 
+	.mark {
+		width: 3.75rem;
+		height: 2.5rem;
+		fill: none;
+		stroke: var(--text);
+		stroke-width: 3;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	.mark .solid {
+		fill: var(--text);
+	}
+
+	.mark .faint {
+		stroke: var(--rule);
+	}
+
+	.hint {
+		justify-items: start;
+		padding: 0;
+		font-size: 0.85rem;
+		text-align: left;
+	}
+
 	symbol ellipse {
 		fill: currentcolor;
 		stroke: none;
+	}
+
+	.aside {
+		color: var(--soft);
 	}
 
 	.f0 {
@@ -231,6 +279,10 @@ const SAID = ["good", "fair", "bad", "broken"];
 
 	.f3 {
 		color: var(--tone-3);
+	}
+
+	small.f1 {
+		color: var(--text);
 	}
 
 	@media (max-width: 48rem) {

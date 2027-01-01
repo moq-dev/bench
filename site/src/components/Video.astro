@@ -2,7 +2,7 @@
 // The Video page: one network at a time as each stack drew it, then all of them at a glance.
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode } from "@/lib/data";
-import { line, type Point, ribbon } from "@/lib/pen";
+import { laps, line, type Mark, type Point, ribbon, thickness } from "@/lib/pen";
 import { GAPS, readout } from "@/lib/readout";
 import { severity, shortfalls } from "@/lib/severity";
 import { measured, networks, squeeze, watch } from "@/lib/video";
@@ -22,8 +22,8 @@ const WAYS = [
 ] as const satisfies { value: Mode; label: string }[];
 const VIEWS = [
 	{ id: "freeze", label: "Frozen", key: "video.freeze_pct" },
-	{ id: "delay", label: "Delay", key: "video.latency_ms.p95" },
-	{ id: "picture", label: "Sharpness", key: "video.vmaf.mean" },
+	{ id: "delay", label: "Delay", key: "video.latency_ms.p95", hint: "a full line is 1 s" },
+	{ id: "picture", label: "Sharpness", key: "video.vmaf.mean", hint: "thicker is sharper" },
 	{ id: "sound", label: "Sound", key: "audio.audio_coverage_pct" },
 ];
 const NUMBERS = ["video.freeze_pct", "video.latency_ms.p95", "video.frames_received_pct"];
@@ -44,6 +44,12 @@ function told(path: string, mode: Mode): string[] {
 	const sent = copies(cell, mode);
 	return sent.length ? [...lines, sent.join(", ")] : lines;
 }
+
+/** A trade-off is drawn as big as it is, and not judged. */
+const MARKS: Record<string, (value: number, seed: number) => Mark> = {
+	"video.latency_ms.p95": (ms, seed) => laps(ms / 1000, seed),
+	"video.vmaf.mean": (score, seed) => thickness(score / 100, seed),
+};
 
 /** One network's line: capacity from left to right, and dots where packets go missing. */
 function glyph({ scenario }: typeof nets[number], seed: number) {
@@ -83,7 +89,7 @@ const charts = nets.map((net, i) => {
 /** Whether a stack was on this network at all, if only with a bad download. */
 const plays = (adapter: string, network: string) => measured(run, adapter, network, "receiver") !== undefined;
 
-const table = stacks.flatMap((stack) => {
+const table = stacks.flatMap((stack, y) => {
 	const found = WAYS.map(({ value: mode, label }) => ({ mode, label, cells: nets.map((net) => measured(run, stack.id, net.id, mode)) }));
 	/** A stack that ran the same calls both ways needs one row. */
 	const same = found[0].cells.every((cell, i) => cell?.path === found[1].cells[i]?.path);
@@ -99,7 +105,10 @@ const table = stacks.flatMap((stack) => {
 				href: at.href,
 				tip: `${stack.label}, ${nets[i].scenario.label}${same ? "" : `, ${label.toLowerCase()}`}`,
 				lines: told(at.path, at.mode),
-				answers: Object.fromEntries(VIEWS.map(({ id, key }) => [id, { text: readout(run, cell, key).text, tone: severity(run, cell, key), beside: shortfalls(run, cell, key) }])),
+				answers: Object.fromEntries(VIEWS.map(({ id, key }) => {
+					const { text, spread } = readout(run, cell, key);
+					return [id, { text, tone: severity(run, cell, key), mark: spread ? MARKS[key]?.(spread.median, 11 * y + i) : undefined, beside: shortfalls(run, cell, key) }];
+				})),
 			};
 		}),
 	}));
@@ -142,7 +151,7 @@ const css = [
 									{ink && <path class="ink" d={ink} />}
 									{thin && <path class="thin" d={thin} />}
 									{scribble && <path class="scribbled" d={scribble} />}
-									<Fragment slot="numbers">{NUMBERS.map((key) => <span class={`t${severity(run, cell, key)}`}>{readout(run, cell, key).text}</span>)}</Fragment>
+									<Fragment slot="numbers">{NUMBERS.map((key) => <span class={`t${severity(run, cell, key) ?? 0}`}>{readout(run, cell, key).text}</span>)}</Fragment>
 								</Row>
 							);
 						})}

@@ -8,9 +8,9 @@ import Row from "@/components/Row.astro";
 import you from "@/drawn/you.svg?url";
 import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
-import { line, type Point, voice } from "@/lib/pen";
+import { laps, line, type Point, tally, voice } from "@/lib/pen";
 import { GAPS, readout } from "@/lib/readout";
-import { severity, shortfalls, type Tone } from "@/lib/severity";
+import { severity, shortfalls } from "@/lib/severity";
 import { nick, protocol, rows } from "@/lib/views";
 import { columns, listen, loudness, outage, spoken, takes } from "@/lib/voice/chart";
 import { cell, ECHO, notes, page, price, settings, shown, time } from "@/lib/voice/run";
@@ -18,8 +18,9 @@ import Play from "./Play.astro";
 
 const [WIDTH, HEIGHT, COUNT] = [590, 50, 148];
 const VIEWS = [
+	{ id: "heard", label: "Heard" },
 	{ id: "words", label: "Words" },
-	{ id: "delay", label: "Delay" },
+	{ id: "delay", label: "Delay", hint: "a full line is 1 s" },
 ];
 /** What a group of tests is about, in a few words. A new one goes by its own name until it has some here. */
 const GROUPS: Record<string, string> = { control: "", dropout: "Dropout", reply: "Dropout in the reply", connect: "Talks while connecting", rebind: "", echo: "" };
@@ -31,17 +32,11 @@ const tests = spoken(run);
 const all = columns(run);
 type Measured = Extract<typeof run.cells[string], { status: "ok" }>;
 
-/** How many words the agent got wrong, or how much of a reply never came. */
-function lost(found: Measured, key: string): { text: string; tone: Tone; beside: string[] } {
+/** How many words the agent got wrong. Only some of the sentence is spoken over an echo, so there it is a share. */
+function wrong(found: Measured, key: string): { text: string; count: number } {
 	const { spread, text } = readout(run, found, key);
-	const [tone, beside] = [severity(run, found, key), shortfalls(run, found, key)];
-	if (!spread) return { text, tone, beside };
-	// The rest of a sentence is counted in words, but only some of it is spoken over an echo.
-	const words = Math.round(spread.median * run.caller.words.length);
-	if (key === "uplink.wer") return { text: words ? `${words} wrong` : "all right", tone, beside };
-	const short = (percent: number) => `${percent < 10 ? percent.toFixed(1) : Math.round(percent)}%`;
-	if (key === DOUBLE) return { text: `${short(100 * spread.median)} wrong`, tone, beside };
-	return { text: spread.median < 100 ? `${short(100 - spread.median)} lost` : "all heard", tone, beside };
+	const count = spread ? Math.round(spread.median * run.caller.words.length) : 0;
+	return { text: !spread ? text : !spread.median ? "all right" : key === DOUBLE ? `${Math.round(100 * spread.median)}% wrong` : `${count} wrong`, count };
 }
 
 /** Everything that the page knows of one cell, for its tooltip. */
@@ -86,13 +81,13 @@ const limits = [...new Set(tests.flatMap(({ limits }) => limits.map(({ ms }) => 
 const usual = run.scenarios[tests[0].name].budget_ms;
 const budget = (ms: number) => `max-${ms}`;
 
-const table = rows(run).flatMap((group) => group.adapters.flatMap((adapter) => {
+const table = rows(run).flatMap((group) => group.adapters.flatMap((adapter, y) => {
 	const choices = adapter.budgeted ? limits : [undefined];
 	return choices.map((ms) => ({
 		protocol: group.protocol,
 		nick: nick(adapter),
 		only: ms ? budget(ms) : undefined,
-		cells: all.map((test) => {
+		cells: all.map((test, x) => {
 			const own = settings(run, adapter.id, test);
 			const name = (own.find((each) => each.ms === ms) ?? own[0]).name;
 			const [found, href] = [run.cells[cell(adapter.id, name)], page(name, adapter.id)];
@@ -101,15 +96,28 @@ const table = rows(run).flatMap((group) => group.adapters.flatMap((adapter) => {
 			const scenario = run.scenarios[name];
 			const echo = scenario.metrics.includes(DOUBLE);
 			const { late, lost: gone } = price(run, scenario);
-			const words = lost(found, echo ? DOUBLE : gone);
+			const coverage = echo ? "aec.speech_coverage_pct" : scenario.direction === "up" ? "uplink.speech_coverage_pct" : gone;
+			const heard = severity(run, found, coverage);
+			/** Nobody writes down a reply, so it only has what was heard. */
+			const key = echo ? DOUBLE : scenario.direction === "up" ? gone : undefined;
+			const words = key && wrong(found, key);
+			const delay = readout(run, found, late);
+			/** A dropout takes sound and speech out of a reply at once, so the worse of the two says it. */
+			const short = shortfalls(run, found, late);
+			const seed = 11 * y + x;
 			return {
 				href,
 				tip: `${adapter.label}${ms && own.length > 1 ? `, ${time(ms)} max latency` : ""}, ${scenario.label.replace(/, [^,]* max latency$/, "")}`,
 				lines: told(name, found),
 				answers: {
-					words,
-					// Speech that came late is one thing, and speech that never came is another, so the delay always says both.
-					delay: echo ? undefined : { text: readout(run, found, late).text, tone: severity(run, found, late), beside: words.text === "all right" ? words.beside : words.tone ? [words.text] : [] },
+					heard: {
+						text: readout(run, found, coverage).text,
+						// An echo that gets through is heard as well, so hearing everything is nothing to smile about.
+						tone: echo && heard === 0 ? undefined : heard,
+						beside: [...shortfalls(run, found, coverage), ...(words && words.text !== "all right" ? [{ text: words.text }] : [])],
+					},
+					words: key && words ? { text: words.text, tone: severity(run, found, key), mark: echo ? undefined : tally(words.count, seed), beside: shortfalls(run, found, key) } : undefined,
+					delay: echo ? undefined : { text: delay.text, tone: severity(run, found, late), mark: laps((delay.spread?.median ?? 0) / 1000, seed), beside: scenario.direction === "down" && short.length ? [short.reduce((worst, other) => ((other.tone ?? 0) >= (worst.tone ?? 0) ? other : worst))] : short },
 				},
 			};
 		}),
@@ -146,15 +154,15 @@ const unequal = run.notes.filter((note) => Object.keys(run.groups).some((group) 
 					const [adapter, found] = [run.adapters[take.adapter], run.cells[take.cell]];
 					if (found.status !== "ok") return null;
 					const { late, lost: gone } = price(run, run.scenarios[take.scenario]);
-					const [words, delay] = [lost(found, gone), readout(run, found, late)];
+					const [words, delay] = [wrong(found, gone), readout(run, found, late)];
 					return (
 						<Row protocol={protocol(adapter)} nick={take.ms ? `${time(take.ms)} max` : nick(adapter)} href={page(take.scenario, take.adapter)} tip={`${adapter.label}${take.ms ? `, ${time(take.ms)} max latency` : ""}`} lines={told(take.scenario, found)} width={WIDTH} height={HEIGHT} bad={bad}>
 							<Play slot="play" run={run} adapter={take.adapter} scenario={take.scenario} seed={take.seed} />
 							<path d={heard} />
 							<p slot="numbers">
-								<span class={`t${words.tone}`}>{words.text === "all right" ? "every word" : <>{words.text.split(" ")[0]} <span class="roomy">{words.text === "1 wrong" ? "word" : "words"}</span> wrong</>}</span>
-								<span class={`t${severity(run, found, late)}`}>{delay.spread ? `${delay.text} late` : delay.text}</span>
-								{words.beside.map((text) => <small class={`t${words.tone}`}>{text}</small>)}
+								<span class={`t${severity(run, found, gone) ?? 0}`}>{words.text === "all right" ? "every word" : <>{words.text.split(" ")[0]} <span class="roomy">{words.text === "1 wrong" ? "word" : "words"}</span> wrong</>}</span>
+								<span class={`t${severity(run, found, late) ?? 0}`}>{delay.spread ? `${delay.text} late` : delay.text}</span>
+								{shortfalls(run, found, gone).map(({ text, tone }) => <small class={`t${tone}`}>{text}</small>)}
 							</p>
 						</Row>
 					);

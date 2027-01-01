@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { middle, where } from "@/lib/evidence";
 import { cards } from "@/lib/method";
 import { beside, between, GAPS, readout } from "@/lib/readout";
-import { judge, severity, shortfalls } from "@/lib/severity";
+import { severity, shortfalls } from "@/lib/severity";
 import { history, lanes } from "@/lib/trend";
 import { columns, spoken, takes } from "@/lib/voice/chart";
 import { type Band, made, parse, parts, spans } from "@/lib/voice/delay";
@@ -16,6 +16,7 @@ import {
 	conditions,
 	notes,
 	page,
+	price,
 	settings,
 	shown,
 	tests,
@@ -280,7 +281,7 @@ test("the chart has every caller test, with one call per protocol and max latenc
 			const count = Math.round((errors ?? 0) * run.caller.words.length);
 			expect(rows[i]).toContain(count ? `${count} word` : "every word");
 			expect(rows[i]).toContain(readout(run, cell, LATE).text);
-			for (const short of shortfalls(run, cell, WRONG)) expect(rows[i]).toContain(short);
+			for (const { text } of shortfalls(run, cell, WRONG)) expect(rows[i]).toContain(text);
 			if (take.ms) expect(rows[i]).toContain(`${time(take.ms)} max`);
 		}
 	}
@@ -291,38 +292,60 @@ test("the chart has every caller test, with one call per protocol and max latenc
 	expect(own.map(({ ms }) => ms)).toEqual([150, 750, 3000]);
 });
 
-test("every stack has a face for every test at every max latency, no happier than what is missing", () => {
+test("every stack has an answer for every test at every max latency, and a face only for what was heard", () => {
 	const all = columns(run);
 	expect(texts(home, ".faces thead a")).toHaveLength(all.length);
 	for (const { name } of all) expect(home).toContain(`<a href="${page(name)}"`);
 	expect(all.flatMap(({ limits }) => limits.map(({ name }) => name)).sort()).toEqual(Object.keys(run.scenarios).sort());
+	let marks = 0;
 	for (const { adapter, scenario, cell, href } of measured) {
-		const [key] = ["aec.double_talk_wer", WRONG, "downlink.speech_coverage_pct"].filter((each) =>
-			run.scenarios[scenario].direction === "up" || !each.startsWith("uplink.")
-				? cell.summary[each] !== undefined
-				: false,
-		);
-		const said = texts(home, `.faces a[href="${href}"] .v-words`);
-		expect([adapter, scenario, said.length > 0]).toEqual([adapter, scenario, true]);
-		for (const short of shortfalls(run, cell, key)) expect(said[0]).toContain(short);
-		const tone = severity(run, cell, key);
-		expect([adapter, scenario, texts(home, `.faces a[href="${href}"] .v-words .f${tone}`).length > 0]).toEqual([
-			adapter,
-			scenario,
-			true,
-		]);
-		if (scenario === "aec") continue;
-		// A short delay never shows without what it skipped, and never looks better than the speech that never came.
-		const [delay] = texts(home, `.faces a[href="${href}"] .v-delay small`);
-		if (tone)
-			expect([adapter, scenario, delay]).toEqual([adapter, scenario, expect.stringMatching(/wrong|lost|heard/)]);
-		const missing = ["uplink.speech_coverage_pct", "downlink.speech_coverage_pct"]
-			.filter((each) => each.startsWith(run.scenarios[scenario].direction === "up" ? "uplink." : "downlink."))
-			.map((each) => judge(each, cell.summary[each]?.median));
-		const shown = [0, 1, 2, 3].find((each) => texts(home, `.faces a[href="${href}"] .v-delay .f${each}`).length);
-		expect([adapter, scenario, shown ?? -1]).toEqual([adapter, scenario, expect.any(Number)]);
-		expect(shown ?? -1).toBeGreaterThanOrEqual(Math.max(...missing));
+		const at = (rest: string) => texts(home, `.faces a[href="${href}"] ${rest}`);
+		const echo = scenario === "aec";
+		const up = run.scenarios[scenario].direction === "up";
+		const own = `${echo ? "aec" : up ? "uplink" : "downlink"}.speech_coverage_pct`;
+		const heard = severity(run, cell, own);
+		// An echo that gets through is heard too, so hearing everything there earns no smile.
+		const faces = [0, 1, 2, 3].filter((tone) => at(`.v-heard .face.f${tone}`).length);
+		expect([adapter, scenario, faces]).toEqual([adapter, scenario, echo && heard === 0 ? [] : [heard as number]]);
+		expect(at(".v-heard")[0]).toContain(readout(run, cell, own).text);
+
+		// Wrong words and delay are drawn, not judged, and always say what never came.
+		const wrong = echo ? "aec.double_talk_wer" : up ? WRONG : undefined;
+		const late = echo ? undefined : up ? LATE : price(run, run.scenarios[scenario]).late;
+		for (const [view, key] of [
+			["words", wrong],
+			["delay", late],
+		] as const) {
+			const answer = `.v-${view}`;
+			if (!key) {
+				expect([adapter, scenario, at(answer)[0]]).toEqual([adapter, scenario, "n/a"]);
+				continue;
+			}
+			expect([adapter, scenario, view, at(`${answer} .face`).length > 0]).toEqual([
+				adapter,
+				scenario,
+				view,
+				!cell.summary[key],
+			]);
+			const short = shortfalls(run, cell, key);
+			const said = at(`${answer} small`);
+			if (up) expect(said).toEqual(expect.arrayContaining(short.map(({ text }) => text)));
+			const worst = Math.max(0, ...short.map(({ tone }) => tone ?? 0));
+			if (worst)
+				expect([adapter, scenario, at(`${answer} small.f${worst}`).length > 0]).toEqual([adapter, scenario, true]);
+		}
+		if (wrong !== WRONG) continue;
+		const count = Math.round((cell.summary[WRONG]?.median ?? 0) * run.caller.words.length);
+		const link = home.split(`<a href="${href}" data-tip`).at(-1) ?? "";
+		const tallied =
+			link
+				.split("v-words")[1]
+				.split("</svg>")[0]
+				.match(/M[\d-]/g)?.length ?? 0;
+		expect([adapter, scenario, tallied]).toEqual([adapter, scenario, Math.min(20, count)]);
+		marks += tallied;
 	}
+	expect(marks).toBeGreaterThan(0);
 	for (const { href, cell } of gaps) expect(texts(home, `.faces a[href="${href}"]`)).toContain(GAPS[cell.status]);
 });
 
