@@ -103,6 +103,10 @@ const config = {
 		stroke: var(--pen-2);
 	}
 
+	.timeline .chart .dot.audio {
+		fill: var(--pen-2);
+	}
+
 	.timeline .capacity-fill,
 	.timeline .band {
 		fill: color-mix(in oklab, var(--pen) 12%, transparent);
@@ -131,22 +135,13 @@ const config = {
 		fill: var(--layer-2);
 	}
 
-	.timeline .on-0,
+	.timeline .on-0 {
+		fill: #fff;
+	}
+
 	.timeline .on-1,
 	.timeline .on-2 {
 		fill: #0b120e;
-	}
-
-	@media (prefers-color-scheme: light) {
-		.timeline .on-2 {
-			fill: #fff;
-		}
-	}
-
-	@media (prefers-color-scheme: dark) {
-		.timeline .on-0 {
-			fill: #fff;
-		}
 	}
 </style>
 

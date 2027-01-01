@@ -11,7 +11,7 @@ function video() {
 	const run = latest();
 	const [[first, { scenarios }]] = Object.entries(run.suites);
 	return {
-		title: "Trends",
+		title: "Trends · Video",
 		description: "How each live video stack changed from run to run.",
 		tables: tablesFor(run),
 		networks: Object.entries(run.suites).map(([suite, { label, scenarios }]) => ({
@@ -44,7 +44,7 @@ const run = latest(suite);
 const { title, description, ...trends } = suite === "voice" ? voice() : video();
 ---
 
-<Page run={run} tab="trends" title={`${title} · bench.moq.dev`} description={description}>
+<Page run={run} title={`${title}`} description={description}>
 	<div class="lede">
 		<h1>Run over run</h1>
 		<p>Each dot is the median of {run.seeds.length} seeds, and the band spans lowest to highest. A line stops wherever the rules changed.</p>

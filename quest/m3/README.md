@@ -1,17 +1,19 @@
-# m3: simplify adapters, runner, and site
+# m3: Voice Epoch 4 cutover, integrity hardening, and Clean-gate forensics
 
 ## Goal
 
-Consolidate duplicated browser/WebRTC adapter infrastructure, shared runner and
-publisher primitives, premature site code, and redundant Voice toolchains so
-`moq-dev/bench` stays lean, fast to test, and easy to extend across future
-epochs without weakening any `AGENTS.md` Anti-Tamper rule or blocking the Epoch 1
-launches.
+Cut Voice over cleanly to Epoch 4, prune temporary Epoch 3 adapter compat
+branches, harden A/V and Voice adapter integrity lints, runner/publisher
+verification parity, published schema locks, and CI caches, and resolve the
+Jan 1 A/V Clean audio gate failure (`#355`) plus sealed failure diagnostics—
+without breaking published Epoch 1 schemas or weakening any `AGENTS.md`
+Anti-Tamper rule.
 
 ## Plan
 
 Every quest in `m3` preserves published epoch-1 evidence schemas and keeps
 genuinely useful test, calibration, visual, and local-preview capabilities
-intact while deleting real duplication and unnecessary toolchains. Quests run
-independently in parallel unless gated on a declared prerequisite quest or an
-upstream `moq-dev/moq` dependency.
+intact while deleting real duplication and closing verified integrity and
+correctness gaps. Upstream-blocked `moq` `0.23.x` Rule 8 retirements live in
+[m8](/quest/m8/README.md) so `m3` completes cleanly once local stabilization
+and Voice Epoch 4 cutover finish.

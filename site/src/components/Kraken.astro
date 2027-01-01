@@ -1,0 +1,45 @@
+---
+// The kraken eats packets. It sits wherever a network goes bad.
+import one from "@/drawn/kraken-1.svg?url";
+import two from "@/drawn/kraken-2.svg?url";
+---
+
+<span class="kraken" aria-hidden="true"><img src={one} alt="" /><img src={two} alt="" /></span>
+
+<style is:global>
+	.kraken {
+		position: absolute;
+		aspect-ratio: 1304 / 1352;
+		pointer-events: none;
+	}
+
+	.kraken img {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+	}
+
+	.kraken img + img {
+		opacity: 0;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.kraken img {
+			animation: kraken 0.5s steps(1) infinite;
+		}
+
+		.kraken img + img {
+			animation-delay: -0.25s;
+		}
+	}
+
+	@keyframes kraken {
+		0% {
+			opacity: 1;
+		}
+
+		50% {
+			opacity: 0;
+		}
+	}
+</style>

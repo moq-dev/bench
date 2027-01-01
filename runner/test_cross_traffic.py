@@ -1,9 +1,10 @@
 """Unit and Linux-kernel checks for runner-owned competing TCP traffic."""
 
-import select
+import random
 import unittest
 
 from . import netns, cross_traffic
+from .test_cross_traffic_helpers import TroughTracker
 from .testing import in_netns, on_linux
 
 
@@ -69,35 +70,151 @@ class CrossTrafficCounters(unittest.TestCase):
             cross_traffic.verify_cross_traffic_evidence(evidence, config)
 
 
+class TroughTrackerTests(unittest.TestCase):
+    """Samples are (seconds, backlog, drops) on a queue that takes one second to drain."""
+
+    STARTUP = ((0, 201_362, 0), (1, 400_000, 0), (2, 499_620, 1), (3, 100_000, 1), (4, 420_000, 1))
+    STEADY = ((5, 499_620, 2), (6, 349_734, 2), (7, 400_000, 2))
+
+    def track(self, samples, *, queue=500_000, stop=1000):
+        tracker = TroughTracker(queue, 1000, stop * 1000)
+        for at, backlog, drops in samples:
+            tracker.observe(backlog, drops, at * 1000)
+        return tracker
+
+    def test_arms_only_after_fill_and_skips_the_startup_recovery(self):
+        self.assertIsNone(self.track(((0, 201_362, 0), (1, 199_848, 0))).armed_at_ms)
+        tracker = self.track(self.STARTUP + self.STEADY)
+        self.assertEqual(tracker.armed_at_ms, 1000)
+        self.assertEqual(tracker.result(), 349_734)
+
+    def test_startup_drops_split_across_samples_stay_in_the_startup_cycle(self):
+        levels = ((150_000, 0), (187_000, 20), (186_000, 20), (187_000, 45), (120_000, 45), (31_794, 45),
+                  (100_000, 45), (155_000, 45), (187_000, 46), (137_000, 46), (155_000, 46))
+        for burst in (20, 45):
+            samples = [(index / 2, backlog, burst if drops == 20 else drops)
+                       for index, (backlog, drops) in enumerate(levels)]
+            with self.subTest(burst=burst):
+                self.assertEqual(self.track(samples, queue=187_500).result(), 137_000)
+
+    def test_retransmit_drops_stay_in_the_startup_cycle(self):
+        # Traced at 1 Mbit/s: a partial dip, more drops one queue delay later, then the drain.
+        samples = ((0, 499_620, 1), (.5, 415_000, 1), (1, 499_620, 2), (3, 100_000, 2), (4, 420_000, 2),
+                   (5, 499_620, 3), (6, 349_734, 3), (7, 400_000, 3))
+        self.assertEqual(self.track(samples).result(), 349_734)
+
+    def test_startup_recovery_need_not_fall_below_the_fill_level(self):
+        startup = ((0, 499_620, 1), (1, 401_210, 1), (2, 420_000, 1), (3, 440_000, 1))
+        self.assertEqual(self.track(startup + self.STEADY).result(), 349_734)
+
+    def test_late_samples_do_not_start_an_epoch(self):
+        # The sampler stalls for three queue delays inside the startup recovery.
+        samples = ((0, 499_620, 1), (.5, 440_000, 1), (3.5, 499_620, 2), (4, 100_000, 2), (4.5, 400_000, 2))
+        with self.assertRaisesRegex(ValueError, "no complete"):
+            self.track(samples).result()
+
+    def test_steady_wobble_and_split_drops_keep_the_trough(self):
+        steady = ((5, 390_000, 2), (5.1, 393_028, 2), (5.2, 389_000, 3), (6, 150_000, 3), (7, 400_000, 3))
+        self.assertEqual(self.track(self.STARTUP + steady).result(), 150_000)
+        with self.assertRaisesRegex(ValueError, "no complete"):
+            self.track(self.STARTUP + steady[:3]).result()
+
+    def test_covers_every_steady_cycle(self):
+        later = ((8, 440_000, 2), (9, 499_620, 3), (10, 150_000, 3))
+        self.assertEqual(self.track(self.STARTUP + self.STEADY + later).result(), 150_000)
+
+    def test_rejects_windows_without_a_complete_steady_cycle(self):
+        samples = self.STARTUP + self.STEADY
+        for count, message in ((1, "never reached the fill"), (2, "no tbf drop"), (3, "no complete"),
+                               (5, "no complete"), (6, "no complete"), (7, "no complete")):
+            with self.subTest(count=count), self.assertRaisesRegex(ValueError, message):
+                self.track(samples[:count]).result()
+
+    def test_excludes_stop_edge_samples(self):
+        samples = self.STARTUP + self.STEADY + ((8, 100_000, 2),)
+        self.assertEqual(self.track(samples, stop=8).result(), 349_734)
+        self.assertEqual(self.track(samples, stop=8.1).result(), 100_000)
+        with self.assertRaisesRegex(ValueError, "no complete"):
+            self.track(samples, stop=7).result()
+
+    def test_rejects_counter_regression(self):
+        with self.assertRaisesRegex(ValueError, "moved backwards"):
+            self.track(((0, 400_000, 2), (1, 400_000, 1)))
+
+    def test_sample_placement_does_not_change_the_measured_cycles(self):
+        """Any sampling phase and jitter must bound the same steady cycles."""
+        for seed in range(500):
+            rng = random.Random(seed)
+            queue = rng.choice((187_500, 500_000))
+            full = queue // netns.FRAME
+            # One (frames, drops) entry per 10 ms of a queue that takes one second to drain.
+            trace, drops = [(round(full * tick / 200), 0) for tick in range(200)], 0
+
+            def burst(ticks):
+                nonlocal drops
+                for _ in range(ticks):
+                    drops += rng.randint(0, 2)
+                    trace.append((full - rng.randint(0, 2), drops))
+                drops += 1
+                trace.append((full, drops))
+
+            def move(start, end, ticks):
+                trace.extend((round(start + (end - start) * tick / ticks), drops) for tick in range(ticks))
+
+            startup, steady = rng.uniform(.1, .82), [rng.uniform(.5, .82) for _ in range(rng.randint(1, 3))]
+            for index, trough in enumerate((startup, *steady)):
+                burst(rng.randint(0, 100))
+                if index == 0 and rng.random() < .5:
+                    # The retransmissions overflow the queue again one round trip later.
+                    move(full, .83 * full, 50)
+                    move(.83 * full, full, 50)
+                    burst(10)
+                low = int(trough * full)
+                move(full, low, rng.randint(60, 150))
+                trace += [(low, drops)] * 30
+                move(low, .97 * full, rng.choice((130, 400)))
+                if rng.random() < .5:
+                    trace += [(int(.97 * full), drops)] * 30
+            samples, at = [], rng.uniform(0, 20)
+            while at < len(trace):
+                level, count = trace[int(at)]
+                samples.append((at / 100, level * netns.FRAME, count))
+                at += rng.uniform(1, 20)
+            with self.subTest(seed=seed):
+                expected = min(int(trough * full) for trough in steady) * netns.FRAME
+                self.assertEqual(self.track(samples, queue=queue).result(), expected)
+
+
 @on_linux
 class LiveCrossTraffic(unittest.TestCase):
     def test_cubic_fills_a_byte_bounded_fifo(self):
         script = r'''
 import select
 from runner import netns, cross_traffic
+from runner.test_cross_traffic_helpers import TroughTracker
 netns.check_support()
 up, down = netns.Link("veth-a"), netns.Link("veth-b", "peer")
 links = {"up": up, "down": down}
 netns.setup("peer", "veth-a", "veth-b")
 profile = {"delay": "0ms", "rate": {"bits_per_second": 4_000_000, "burst": 1500, "queue": "1s"},
-           "cross_traffic": {"start": "0s", "stop": "10s"}}
+           "cross_traffic": {"start": "0s", "stop": "20s"}}
 netns.impair(up, profile, 1)
 netns.impair(down, {}, 1)
 up.count_egress(cross_traffic=True)
 down.count_egress(cross_traffic=True)
 traffic = cross_traffic.CrossTraffic("peer", "up", profile, links)
-start, stop = netns.now() + 100, netns.now() + 10100
+start, stop = netns.now() + 100, netns.now() + 20100
 traffic.start(start, stop)
 queue = cross_traffic.cross_traffic_queue_bytes(profile)
-ramp_ms, trough = None, queue
+tracker = TroughTracker(queue, 1000, stop)
 while netns.now() < stop:
+    if traffic.sender is not None and traffic.sender.poll() is not None:
+        raise RuntimeError("cross-traffic sender exited during trough capture")
     reading = {"up": up.counters(), "down": down.counters()}
     traffic.sample(reading)
     backlog = cross_traffic.bottleneck_qdisc(reading["up"]["qdiscs"])["backlog"]
-    if ramp_ms is None and backlog >= .4 * queue:
-        ramp_ms = netns.now() - traffic.scheduled_start_ms
-    if ramp_ms is not None:
-        trough = min(trough, backlog)
+    sampled_at = netns.now()
+    tracker.observe(backlog, cross_traffic.bottleneck_qdisc(reading["up"]["qdiscs"]).get("drops", 0), sampled_at)
     select.select([], [], [], .05)
 # Keep the observer live across the sender stop edge.  The sink's RST handling
 # must not turn a normal stop into a rejected-peer failure.
@@ -110,12 +227,12 @@ snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)
 offered = netns.cross_traffic_counter(snapshot["up"]["egress_filters"])["bytes"]
 delivered = netns.cross_traffic_counter(snapshot["down"]["ingress_filters"])["bytes"]
 traffic.evidence(offered, delivered)
-print(traffic.peak_backlog_bytes, int(ramp_ms or -1), trough, offered, delivered)
+print(traffic.peak_backlog_bytes, int(tracker.armed_at_ms - traffic.scheduled_start_ms), tracker.result(), offered, delivered)
 '''
-        peak, ramp_ms, trough, offered, delivered = map(int, in_netns("-c", script).strip().split())
+        peak, fill_ms, trough, offered, delivered = map(int, in_netns("-c", script).strip().split())
         self.assertGreaterEqual(peak, 400_000)
-        self.assertGreaterEqual(ramp_ms, 0)
-        self.assertLess(ramp_ms, 10_000)
+        self.assertGreaterEqual(fill_ms, 0)
+        self.assertLess(fill_ms, 10_000)
         self.assertGreaterEqual(trough, 200_000)
         self.assertGreater(offered, 0)
         self.assertGreater(delivered, 0)
@@ -124,34 +241,45 @@ print(traffic.peak_backlog_bytes, int(ramp_ms or -1), trough, offered, delivered
         script = r'''
 import select
 from runner import netns, cross_traffic
+from runner.test_cross_traffic_helpers import TroughTracker
 netns.check_support()
 up, down = netns.Link("veth-a"), netns.Link("veth-b", "peer")
 links = {"up": up, "down": down}
 netns.setup("peer", "veth-a", "veth-b")
 profile = {"delay": "0ms", "rate": {"bits_per_second": 1_000_000, "burst": 1500, "queue": "1.5s"},
-           "cross_traffic": {"start": "0s", "stop": "10s", "pre_fill": True, "min_start_backlog_ratio": 0.4}}
+           "cross_traffic": {"start": "0s", "stop": "20s", "pre_fill": True, "min_start_backlog_ratio": 0.4}}
 netns.impair(up, {}, 1)
 netns.impair(down, profile, 1)
 up.count_egress(cross_traffic=True)
 down.count_egress(cross_traffic=True)
 traffic = cross_traffic.CrossTraffic("peer", "down", profile, links)
 traffic.prefill()
-anchor = netns.now() + 5000
 queue = cross_traffic.cross_traffic_queue_bytes(profile)
-ramp_ms, trough = None, queue
-while netns.now() < anchor:
+prefill_started = traffic.scheduled_start_ms
+while True:
+    if netns.now() - prefill_started >= 10_000:
+        raise RuntimeError("cross-traffic pre-fill exceeded the measured fill bound")
+    if traffic.sender is not None and traffic.sender.poll() is not None:
+        raise RuntimeError("cross-traffic sender exited during pre-fill")
     reading = {"up": up.counters(), "down": down.counters()}
     traffic.sample(reading)
-    backlog = cross_traffic.bottleneck_qdisc(reading["down"]["qdiscs"])["backlog"]
-    if ramp_ms is None and backlog >= .4 * queue:
-        ramp_ms = netns.now() - traffic.scheduled_start_ms
+    qdisc = cross_traffic.bottleneck_qdisc(reading["down"]["qdiscs"])
+    if qdisc["backlog"] >= .8 * queue:
+        anchor = netns.now()
+        anchor_reading = reading
+        break
     select.select([], [], [], .05)
-traffic.mark_anchor({"up": up.counters(), "down": down.counters()}, anchor)
+traffic.mark_anchor(anchor_reading, anchor)
+tracker = TroughTracker(queue, 1500, traffic.scheduled_stop_ms)
+anchor_qdisc = cross_traffic.bottleneck_qdisc(anchor_reading["down"]["qdiscs"])
+tracker.observe(anchor_qdisc["backlog"], anchor_qdisc.get("drops", 0), anchor)
 while netns.now() < traffic.scheduled_stop_ms:
+    if traffic.sender is not None and traffic.sender.poll() is not None:
+        raise RuntimeError("cross-traffic sender exited during trough capture")
     reading = {"up": up.counters(), "down": down.counters()}
     traffic.sample(reading)
-    if netns.now() >= anchor:
-        trough = min(trough, cross_traffic.bottleneck_qdisc(reading["down"]["qdiscs"])["backlog"])
+    qdisc = cross_traffic.bottleneck_qdisc(reading["down"]["qdiscs"])
+    tracker.observe(qdisc["backlog"], qdisc.get("drops", 0), netns.now())
     select.select([], [], [], .05)
 traffic.stop()
 snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
@@ -159,14 +287,15 @@ offered = traffic._sender_report["offered_bytes"]
 sent = netns.cross_traffic_counter(snapshot["down"]["egress_filters"])["bytes"]
 delivered = netns.cross_traffic_counter(snapshot["up"]["ingress_filters"])["bytes"]
 traffic.evidence(sent, delivered)
-print(traffic.peak_backlog_bytes, traffic.start_backlog_bytes, trough, int(ramp_ms or -1), offered, sent, delivered)
+print(traffic.peak_backlog_bytes, traffic.start_backlog_bytes,
+      int(tracker.armed_at_ms - traffic.scheduled_start_ms), tracker.result(), offered, sent, delivered)
 '''
-        peak, start_backlog, trough, ramp_ms, offered, sent, delivered = map(int, in_netns("-c", script).strip().split())
+        peak, start_backlog, fill_ms, trough, offered, sent, delivered = map(int, in_netns("-c", script).strip().split())
         self.assertGreaterEqual(peak, 150_000)
         self.assertGreaterEqual(start_backlog, 75_000)
+        self.assertGreaterEqual(fill_ms, 0)
+        self.assertLess(fill_ms, 10_000)
         self.assertGreaterEqual(trough, 75_000)
-        self.assertGreaterEqual(ramp_ms, 0)
-        self.assertLess(ramp_ms, 10_000)
         self.assertGreater(offered, 0)
         self.assertGreater(sent, 0)
         self.assertGreater(delivered, 0)

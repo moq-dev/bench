@@ -36,11 +36,11 @@ Implementation steps:
     `live-2s` cells) on the shared `Video delay vs. frozen picture` and
     `Delivered bitrate vs. VMAF` plots.
   - Connect each adapter's medoid points across budgets with a thin
-    protocol-colored polyline ordered by latency budget, keeping all individual
-    seed dots visible, labeling budgets concisely via `budgetFacts()` in
-    tooltips, and retaining lowest-coverage labels and paired freeze/offered
-    bitrate context (`AGENTS.md` Rules 6–7; zero subjective winner colors or
-    composite rankings).
+    protocol-colored polyline ordered by latency budget, adding concise
+    collision-avoiding stack/budget labels alongside subtle individual seed
+    dots, summarizing budgets via `budgetFacts()` in tooltips, and retaining
+    lowest-coverage annotations and paired freeze/offered bitrate context
+    (`AGENTS.md` Rules 6–7; zero opaque composite rankings).
   - Ensure stock single-point rows (`hls-ll`, `hls-classic`, and WebRTC on
     un-swept budgets) render cleanly on the same axes without cluttering labels.
 - **Scenario detail tables & budget switcher**:
@@ -62,3 +62,4 @@ Implementation steps:
 ## Related
 
 - [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - end-to-end Epoch 2 site build and cutover
+- [Redesign A/V scenario, cell, and comparator pages to match the new overview](/quest/m5/redesign-av-scenario-and-compare.md) - subsequent `m5` site redesign preserves these Epoch 2 frontier polylines and stack labels

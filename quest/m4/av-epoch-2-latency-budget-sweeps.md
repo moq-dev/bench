@@ -96,6 +96,10 @@ Implementation steps:
     checks pass.
   - Run `just check` and `just ci`.
 
+## Waiting
+
+- moq-dev/moq: wait until [moq-dev/moq#15051](https://github.com/moq-dev/moq/issues/15051) (report applied playout delay mode and min/max bounds in `moq play --metrics` so `adapters/moq-native/adapter.py` can populate `adapter.json` `latency_budget` from live runtime inspection per `AGENTS.md` Rule 3) lands on `moq-dev/moq` `main`. Check: [moq-dev/moq#15051](https://github.com/moq-dev/moq/issues/15051) is closed on upstream `main` and `moq play --output-video ... --metrics ...` summary emits applied delay bounds (bumping `flake.lock` is the first resume step on PR `#335`).
+
 ## Hosts
 
 - linux - live two-netns netem captures and adapter latency-budget verification run on Linux

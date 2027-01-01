@@ -1,5 +1,5 @@
 import { type Comparison, intervals, select } from "@/lib/compare";
-import { finish, holds, parse, sizes } from "@/lib/timeline";
+import { finish, holds, isolated, parse, sizes } from "@/lib/timeline";
 import { get, why } from "./load";
 import { drawing, ms, node, size } from "./svg";
 
@@ -9,14 +9,14 @@ async function evidence({ pair, mode }: Selection, { warmup, duration }: Compari
 	return Promise.all(
 		pair.map(async ({ label, folder }) => {
 			const wire = async () => {
-				const response = await fetch(folder + "wire_series.jsonl");
+				const response = await fetch(`${folder}wire_series.jsonl`);
 				if (response.status === 404) return [];
-				if (!response.ok) throw new Error("HTTP " + response.status);
+				if (!response.ok) throw new Error(`HTTP ${response.status}`);
 				return intervals(await response.text(), mode, warmup);
 			};
 			let warning = "";
 			const [frames, link] = await Promise.all([
-				get(folder + "timeline.jsonl")
+				get(`${folder}timeline.jsonl`)
 					.then((response) => response.text())
 					.then((text) => parse(text, warmup)),
 				wire().catch((error) => {
@@ -33,7 +33,7 @@ async function evidence({ pair, mode }: Selection, { warmup, duration }: Compari
 
 type Tracks = Awaited<ReturnType<typeof evidence>>;
 
-function draw(tracks: Tracks, width: number, start: number) {
+export function draw(tracks: Tracks, width: number, start: number) {
 	const svg = drawing();
 	const end = Math.max(...tracks.map((track) => track.end));
 	const x = (t: number) => 120 + ((width - 140) * (t - start)) / (end - start);
@@ -59,26 +59,38 @@ function draw(tracks: Tracks, width: number, start: number) {
 		label(top + 18, title);
 		label(top + 39, values.length ? `${+lo.toFixed(2)} to ${+hi.toFixed(2)}` : "No samples");
 		node(svg, "path", { class: "axis", d: `M120 ${y(0)}H${x(end)}` });
-		for (const [i, points] of series.entries()) {
+		for (const [trackIndex, points] of series.entries()) {
 			let d = "";
 			let previous: number | undefined;
-			for (const { at, value, to } of points) {
+			for (const [pointIndex, { at, value, to }] of points.entries()) {
 				if (at < start || at > end || value === null) {
 					previous = undefined;
 					continue;
 				}
 				// Match the cell chart's fresh-frame gap rule. Wire rates cover complete intervals.
+				const next = points[pointIndex + 1];
+				const nextAt = next && next.at <= end && next.value !== null ? next.at : undefined;
+				const point = to == null && isolated(previous, at, nextAt);
 				const move = to != null || previous === undefined || at - previous >= 0.25;
 				d += `${move ? "M" : "L"}${x(at)} ${y(value)}`;
+				if (point)
+					node(svg, "circle", {
+						class: `dot series-${trackIndex}`,
+						fill: "currentColor",
+						cx: x(at),
+						cy: y(value),
+						r: 2.5,
+					});
 				previous = at;
 				if (to != null) d += `H${x(Math.min(to, end))}`;
 			}
 			node(svg, "path", {
+				class: `series series-${trackIndex}`,
 				d,
 				fill: "none",
 				stroke: "currentColor",
 				"stroke-width": 1.6,
-				"stroke-dasharray": i ? "6 4" : "none",
+				"stroke-dasharray": trackIndex ? "6 4" : "none",
 			});
 		}
 	}
@@ -96,7 +108,7 @@ function draw(tracks: Tracks, width: number, start: number) {
 	for (const [i, { still, bands, link, end: stop }] of tracks.entries()) {
 		const side = i ? "B" : "A";
 		const lane = (y: number, title: string) => {
-			label(y + 12, title + " " + side);
+			label(y + 12, `${title} ${side}`);
 			node(svg, "path", { class: "axis", d: `M120 ${y + 16}H${x(stop)}` });
 		};
 		const freeze = 150 + i * 26,
@@ -145,8 +157,8 @@ function describe(track: Tracks[number], time: number) {
 			: [
 					frozen ? "Frozen" : "",
 					frame?.size,
-					"Delay " + ms(frame?.video ?? null),
-					"Lip sync " + ms(frame?.sync ?? null),
+					`Delay ${ms(frame?.video ?? null)}`,
+					`Lip sync ${ms(frame?.sync ?? null)}`,
 				]
 					.filter(Boolean)
 					.join(" · ");
@@ -155,10 +167,11 @@ function describe(track: Tracks[number], time: number) {
 		.join(" · ");
 }
 
-for (const root of document.querySelectorAll<HTMLElement>("[data-comparator]")) {
+const roots = typeof document === "undefined" ? [] : document.querySelectorAll<HTMLElement>("[data-comparator]");
+for (const root of roots) {
 	function find<T extends HTMLElement>(selector: string) {
 		const el = root.querySelector<T>(selector);
-		if (!el) throw new Error("Missing " + selector);
+		if (!el) throw new Error(`Missing ${selector}`);
 		return el;
 	}
 	const config: Comparison = JSON.parse(find("script").textContent ?? "");
@@ -179,7 +192,7 @@ for (const root of document.querySelectorAll<HTMLElement>("[data-comparator]")) 
 		playing = false;
 	function point() {
 		const time = clock.currentTime - config.warmup;
-		output.textContent = time.toFixed(2) + " s";
+		output.textContent = `${time.toFixed(2)} s`;
 		seek.value = String(clock.currentTime);
 		graph?.point(time);
 		if (tracks)
@@ -306,7 +319,7 @@ for (const root of document.querySelectorAll<HTMLElement>("[data-comparator]")) 
 			const alternate = document.createElement("a");
 			const available = config.modes[0].mode;
 			query.set("mode", available);
-			alternate.href = "?" + query;
+			alternate.href = `?${query}`;
 			alternate.textContent = `Compare in ${available} mode`;
 			root.replaceChildren(notice, alternate);
 			return;
@@ -315,7 +328,7 @@ for (const root of document.querySelectorAll<HTMLElement>("[data-comparator]")) 
 		pause();
 		play.disabled = seek.disabled = true;
 		seek.value = "0";
-		output.textContent = -config.warmup + " s";
+		output.textContent = `${-config.warmup} s`;
 		alert.textContent = "";
 		status.textContent = "Loading timelines…";
 		plot.replaceChildren();
@@ -330,13 +343,13 @@ for (const root of document.querySelectorAll<HTMLElement>("[data-comparator]")) 
 			const clip = clips[i];
 			clip.setAttribute("aria-label", stack.label);
 			clip.defaultPlaybackRate = Number(speed.value);
-			clip.src = stack.folder + "comparison.mp4";
+			clip.src = `${stack.folder}comparison.mp4`;
 			clip.load();
 		}
 		history.replaceState(
 			null,
 			"",
-			"?" + new URLSearchParams({ a: a.value, b: b.value, mode: mode.value, seed: seed.value }),
+			`?${new URLSearchParams({ a: a.value, b: b.value, mode: mode.value, seed: seed.value })}`,
 		);
 		try {
 			const data = await evidence(selected, config);
@@ -344,11 +357,11 @@ for (const root of document.querySelectorAll<HTMLElement>("[data-comparator]")) 
 			tracks = data;
 			status.textContent = data
 				.filter((t) => !t.link.length)
-				.map((t) => `${t.label} · Link samples unavailable${t.warning ? " (" + t.warning + ")" : ""}.`)
+				.map((t) => `${t.label} · Link samples unavailable${t.warning ? ` (${t.warning})` : ""}.`)
 				.join(" ");
 			render();
 		} catch (error) {
-			if (version === revision) status.textContent = "Timeline unavailable (" + why(error) + ").";
+			if (version === revision) status.textContent = `Timeline unavailable (${why(error)}).`;
 		}
 	}
 	for (const picker of [a, b, seed, mode])

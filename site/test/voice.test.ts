@@ -2,18 +2,21 @@
 
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { alone, middle, where } from "@/lib/evidence";
 import { cards } from "@/lib/method";
 import { beside, between, GAPS, readout } from "@/lib/readout";
+import { severity, shortfalls } from "@/lib/severity";
 import { history, lanes } from "@/lib/trend";
+import { columns, spoken, takes } from "@/lib/voice/chart";
 import { type Band, made, parse, parts, spans } from "@/lib/voice/delay";
 import {
 	addressChange,
 	canceller,
 	cell as cellOf,
 	conditions,
-	middle,
 	notes,
 	page,
+	price,
 	settings,
 	shown,
 	tests,
@@ -23,7 +26,7 @@ import { acceptVoice, rawVoice, read, voice as run, site, texts, voices } from "
 
 const dist = join(site, "dist");
 const html = await read(dist);
-const epoch4 = "tts-blackout-1500-mid" in run.scenarios;
+const callerLimits = [100, 1000, 5000];
 const at = (path: string) => html.get(path) ?? "";
 const cells = Object.entries(run.cells).map(([path, cell]) => {
 	const [adapter, scenario] = path.split("/");
@@ -31,6 +34,7 @@ const cells = Object.entries(run.cells).map(([path, cell]) => {
 });
 const measured = cells.flatMap(({ cell, ...rest }) => (cell.status === "ok" ? [{ ...rest, cell }] : []));
 const gaps = cells.flatMap(({ cell, ...rest }) => (cell.status === "ok" ? [] : [{ ...rest, cell }]));
+const home = at("/voice/");
 const [LATE, ARRIVED, WRONG, HEARD] = [
 	"uplink.end_of_turn_ms",
 	"uplink.speech_arrived_ms",
@@ -39,8 +43,15 @@ const [LATE, ARRIVED, WRONG, HEARD] = [
 ];
 
 test("the Voice matrix drops cellular scenarios and blackouts cover both directions", () => {
-	expect(Object.keys(run.scenarios)).toHaveLength(epoch4 ? 32 : 30);
-	expect(cells).toHaveLength(epoch4 ? 207 : 187);
+	expect(run.epoch).toBe(4);
+	expect(Object.keys(run.scenarios)).toHaveLength(32);
+	expect(cells).toHaveLength(207);
+	expect(run.groups.reply.scenarios).toEqual([
+		"tts-blackout-500-start",
+		"tts-blackout-500-mid",
+		"tts-blackout-1500-start",
+		"tts-blackout-1500-mid",
+	]);
 	expect(run.groups.cellular).toBeUndefined();
 	for (const [name, scenario] of Object.entries(run.scenarios)) {
 		if (!scenario.blackout_ms) continue;
@@ -137,27 +148,26 @@ test("every chart and table shows the time and the words together", () => {
 			(key) => readout(run, cell, key),
 		);
 		const has = (text: string, parts: string[]) => parts.every((part) => text.includes(part));
-		const where = [scenario, adapter];
+		const call = [scenario, adapter];
 		const own = texts(at(page(scenario)), ".numbers td");
-		if (run.scenarios[scenario].direction === "up")
-			for (const source of [at(page(scenario)), at("/voice/")]) {
-				if (scenario === "aec" && source === at("/voice/")) continue;
-				const [bar, ...more] = bars(source).filter((bar) => bar.scenario === scenario && bar.adapter === adapter);
-				expect([...where, more.length]).toEqual([...where, 0]);
-				expect(bar.title).toStartWith(label);
-				const times = cell.summary[LATE] ? [late.text, `${arrived.label}: ${arrived.text}`] : ["lost"];
-				expect([...where, bar.text, has(bar.text, [...times, wrong.text, beside(heard), beside(trailing)])]).toEqual([
-					...where,
-					bar.text,
-					true,
-				]);
-			}
+		if (run.scenarios[scenario].direction === "up" && scenario !== "aec") {
+			const all = bars(at(page(scenario)));
+			const [bar, ...more] = all.filter((bar) => bar.scenario === scenario && bar.adapter === adapter);
+			expect([...call, more.length]).toEqual([...call, 0]);
+			expect(bar.title).toStartWith(label);
+			const times = cell.summary[LATE] ? [late.text, `${arrived.label}: ${arrived.text}`] : ["lost"];
+			expect([...call, bar.text, has(bar.text, [...times, wrong.text, beside(heard), beside(trailing)])]).toEqual([
+				...call,
+				bar.text,
+				true,
+			]);
+		}
 		for (const [value, others] of [
 			[late, [wrong, heard]],
 			[wrong, [heard, late]],
 		] as const)
 			expect([
-				...where,
+				...call,
 				own.some(
 					(text) =>
 						text.startsWith(value.text) &&
@@ -166,7 +176,7 @@ test("every chart and table shows the time and the words together", () => {
 							others.map((other) => beside(other)),
 						),
 				),
-			]).toEqual([...where, true]);
+			]).toEqual([...call, true]);
 		const seeds =
 			texts(at(page(scenario, adapter)), ".seeds tbody tr").find((text) => text.startsWith(wrong.label)) ?? "";
 		wrong.seeds.forEach((_, i) => {
@@ -177,11 +187,11 @@ test("every chart and table shows the time and the words together", () => {
 
 test("a bar is as long as the turn is late, and its solid part as the speech was", () => {
 	let waits = 0;
-	const lanes = [
-		...at("/voice/").matchAll(
+	const lanes = columns(run).flatMap(({ name }) => [
+		...at(page(name)).matchAll(
 			/<a class="run" href="\/voice\/([^/]+)\/([^/]+)\/".*?<span class="late track".*?<\/span>/gs,
 		),
-	];
+	]);
 	for (const [source, scenario, adapter] of lanes) {
 		const cell = run.cells[cellOf(adapter, scenario)];
 		if (run.scenarios[scenario].direction !== "up" || cell.status !== "ok") continue;
@@ -210,20 +220,14 @@ test("every caller test runs at the same max latencies, and a stack without one 
 			id,
 			[...scenarios].sort(),
 		]);
-		const shown = bars(at("/voice/")).filter(({ scenario }) => scenarios.includes(scenario));
 		for (const test of own) {
+			const shown = bars(at(page(test.name)));
 			const up = run.scenarios[test.name].direction === "up";
-			expect([test.name, test.limits.map(({ ms }) => ms)]).toEqual([
-				test.name,
-				up ? (epoch4 ? [100, 1000, 5000] : [150, 750, 3000]) : [epoch4 ? 1000 : 750],
-			]);
+			expect([test.name, test.limits.map(({ ms }) => ms)]).toEqual([test.name, up ? callerLimits : [1000]]);
 			for (const [adapter, { label, budgeted }] of Object.entries(run.adapters)) {
 				seen.add(budgeted);
 				const names = settings(run, adapter, test);
-				expect([adapter, names.map(({ ms }) => ms)]).toEqual([
-					adapter,
-					up && budgeted ? (epoch4 ? [100, 1000, 5000] : [150, 750, 3000]) : [undefined],
-				]);
+				expect([adapter, names.map(({ ms }) => ms)]).toEqual([adapter, up && budgeted ? callerLimits : [undefined]]);
 				const wanted = names.map(({ name, ms }) => [name, `${label}${ms ? `, ${time(ms)} max latency` : ""}`]);
 				const found = shown.filter((bar) => bar.adapter === adapter && names.some(({ name }) => name === bar.scenario));
 				expect(found.map(({ scenario, title }) => [scenario, title])).toEqual(wanted);
@@ -246,36 +250,116 @@ test("every caller test runs at the same max latencies, and a stack without one 
 });
 
 test("a max latency marks the bars it applies to, unless it is off the scale", () => {
-	const marks = [...at("/voice/").matchAll(/<u style="right:([\d.]+)%"/g)].map(([, right]) => Number(right));
+	const marks = Object.keys(run.scenarios)
+		.flatMap((name) => [...at(page(name)).matchAll(/<u style="right:([\d.]+)%"/g)])
+		.map(([, right]) => Number(right));
 	expect(marks.length).toBeGreaterThan(0);
 	for (const right of marks) expect(right).toBeLessThanOrEqual(100);
 	// Replies have no limit, so their charts have no mark and no column for it.
-	const reply = at("/voice/").split('aria-labelledby="reply"')[1].split("</section>")[0];
-	expect(reply).not.toContain("<u ");
-	expect(reply).not.toContain("Max latency");
+	for (const name of run.groups.reply.scenarios) {
+		const chart = at(page(name)).split('aria-labelledby="price"')[1].split("</section>")[0];
+		expect(chart).toContain("Reply lost");
+		expect(chart).not.toContain("<u ");
+		expect(chart).not.toContain("Max latency");
+	}
 });
 
-test("the opening example is one capture per setting, with its own words, count and delay", () => {
-	const takes = texts(at("/voice/"), "figure.heard .take");
-	const dropouts = tests(run, run.groups.dropout.scenarios);
-	const lead = dropouts[Math.floor(dropouts.length / 2)];
-	const wanted = ["webrtc-chrome-default", "moq-js-direct", "ws-opus"].flatMap((id) =>
-		settings(run, id, lead).map(({ name }) => run.cells[cellOf(id, name)]),
-	);
-	expect(takes).toHaveLength(wanted.length);
-	for (const [i, cell] of wanted.entries()) {
-		if (cell.status !== "ok") {
-			expect(takes[i]).toContain(GAPS[cell.status]);
-			continue;
+test("the chart has every caller test, with one call per protocol and max latency", () => {
+	const shown = spoken(run);
+	expect(shown.map(({ group }) => group)).not.toContain("echo");
+	for (const test of shown) {
+		const source = home
+			.split(`<div class="test test-${test.id}"`)[1]
+			.split('<div class="test ')[0]
+			.split("<section")[0];
+		const wanted = takes(run, test);
+		const rows = texts(source, ".row[data-protocol]:not(.said)");
+		expect([test.name, rows.length]).toEqual([test.name, wanted.length]);
+		const clips = [...source.matchAll(/data-clip="\/?([^"]*)"/g)].map(([, clip]) => clip);
+		expect(clips).toEqual(wanted.map((take) => where(run, take)));
+		for (const [i, take] of wanted.entries()) {
+			const cell = run.cells[take.cell];
+			if (cell.status !== "ok") throw new Error("drew a gap");
+			const errors = cell.seeds[take.seed].metrics[WRONG];
+			// The call that is heard got as many words wrong as the number beside it says.
+			expect(cell.summary[WRONG]?.median).toBe(errors ?? undefined);
+			const count = Math.round((errors ?? 0) * run.caller.words.length);
+			expect(rows[i]).toContain(count ? `${count} word` : "every word");
+			// So is everything else beside it, however late the other calls were.
+			const one = alone(cell, take.seed);
+			expect(rows[i]).toContain(readout(run, one, LATE).text);
+			for (const { text } of shortfalls(run, one, WRONG)) expect(rows[i]).toContain(text);
+			if (take.ms) expect(rows[i]).toContain(`${time(take.ms)} max`);
 		}
-		const late = readout(run, cell, LATE);
-		const matches = Object.values(cell.seeds).filter(
-			(seed, at) =>
-				takes[i].includes(`${seed.errors.length} of ${run.caller.words.length}`) &&
-				takes[i].includes(seed.metrics[LATE] === null ? "never" : late.seeds[at]),
-		);
-		expect([takes[i], matches.length > 0]).toEqual([takes[i], true]);
 	}
+	// A stack with a max latency never shows at only one of them.
+	const own = takes(run, tests(run, run.groups.dropout.scenarios)[0]).filter(
+		({ adapter }) => run.adapters[adapter].budgeted,
+	);
+	expect(own.map(({ ms }) => ms)).toEqual(callerLimits);
+});
+
+test("every stack has an answer for every test at every max latency, and a face only for what was heard", () => {
+	const all = columns(run);
+	expect(texts(home, ".faces thead a")).toHaveLength(all.length);
+	for (const { name } of all) expect(home).toContain(`<a href="${page(name)}"`);
+	expect(all.flatMap(({ limits }) => limits.map(({ name }) => name)).sort()).toEqual(Object.keys(run.scenarios).sort());
+	let marks = 0;
+	for (const { adapter, scenario, cell, href } of measured) {
+		const at = (rest: string) => texts(home, `.faces a[href="${href}"] ${rest}`);
+		const echo = scenario === "aec";
+		const up = run.scenarios[scenario].direction === "up";
+		const own = `${echo ? "aec" : up ? "uplink" : "downlink"}.speech_coverage_pct`;
+		const heard = severity(run, cell, own);
+		// An echo that gets through is heard too, so hearing everything there earns no smile.
+		const faces = [0, 1, 2, 3].filter((tone) => at(`.v-heard .face.f${tone}`).length);
+		expect([adapter, scenario, faces]).toEqual([adapter, scenario, echo && heard === 0 ? [] : [heard as number]]);
+		expect(at(".v-heard")[0]).toContain(readout(run, cell, own).text);
+
+		// Wrong words and delay are drawn, not judged, and always say what never came.
+		const wrong = echo ? "aec.double_talk_wer" : up ? WRONG : undefined;
+		const late = echo ? undefined : up ? LATE : price(run, run.scenarios[scenario]).late;
+		for (const [view, key] of [
+			["words", wrong],
+			["delay", late],
+		] as const) {
+			const answer = `.v-${view}`;
+			if (!key) {
+				expect([adapter, scenario, at(answer)[0]]).toEqual([adapter, scenario, "n/a"]);
+				continue;
+			}
+			expect([adapter, scenario, view, at(`${answer} .face`).length > 0]).toEqual([
+				adapter,
+				scenario,
+				view,
+				!cell.summary[key],
+			]);
+			const short = shortfalls(run, cell, key);
+			const said = at(`${answer} small`);
+			if (up) expect(said).toEqual(expect.arrayContaining(short.map(({ text }) => text)));
+			const worst = Math.max(0, ...short.map(({ tone }) => tone ?? 0));
+			if (worst)
+				expect([adapter, scenario, at(`${answer} small.f${worst}`).length > 0]).toEqual([adapter, scenario, true]);
+		}
+		if (echo && run.adapters[adapter].budgeted) {
+			// The echo test ran at one limit, and says so wherever another one is chosen.
+			const all = at(".v-heard");
+			const ran = `at ${time(run.scenarios[scenario].budget_ms)}`;
+			expect([adapter, all.length, all.filter((text) => text.includes(ran)).length]).toEqual([adapter, 3, 2]);
+		}
+		if (wrong !== WRONG) continue;
+		const count = Math.round((cell.summary[WRONG]?.median ?? 0) * run.caller.words.length);
+		const link = home.split(`<a href="${href}" data-tip`).at(-1) ?? "";
+		const tallied =
+			link
+				.split("v-words")[1]
+				.split("</svg>")[0]
+				.match(/M[\d-]/g)?.length ?? 0;
+		expect([adapter, scenario, tallied]).toEqual([adapter, scenario, Math.min(20, count)]);
+		marks += tallied;
+	}
+	expect(marks).toBeGreaterThan(0);
+	for (const { href, cell } of gaps) expect(texts(home, `.faces a[href="${href}"]`)).toContain(GAPS[cell.status]);
 });
 
 test("echo rows say what removes the echo and where the reply was captured", () => {
@@ -290,22 +374,12 @@ test("echo rows say what removes the echo and where the reply was captured", () 
 	for (const [mode, name] of Object.entries(names)) expect(canceller(mode)).toBe(name);
 	const echo = measured.filter(({ scenario }) => scenario === "aec");
 	expect(echo.length).toBeGreaterThan(0);
-	const stacks = texts(at("/voice/"), "main .echo tbody tr");
+	const stacks = texts(at(page("aec")), "main .echo tbody tr");
 	for (const { adapter, label, href } of echo) {
 		const said = `${label} ${adapter.startsWith("moq-") ? "no canceller" : "Chromium AEC3"} `;
 		expect([said, stacks.some((text) => text.startsWith(said))]).toEqual([said, true]);
 		expect(texts(at(href), "main dd")).toContain("In the simulated room, where the microphone hears it too");
 	}
-});
-
-test("only questions with tests get a section", () => {
-	expect(texts(at("/voice/"), "main h2")).toEqual(Object.values(run.groups).map((group) => group.label));
-	for (const [name, group] of Object.entries(run.groups)) {
-		expect([name, group.scenarios.length > 0]).toEqual([name, true]);
-		expect(group.scenarios.some((scenario) => cells.some((cell) => cell.scenario === scenario))).toBe(true);
-	}
-	// This epoch has no interruptions, so nothing may promise them.
-	expect(at("/voice/")).not.toContain("Interrupting the agent");
 });
 
 test("gaps say what they are, everywhere", () => {
@@ -365,37 +439,32 @@ test("both turns can be heard, and the chart follows the one the test drops", ()
 	expect([...seen].sort()).toEqual(["down", "up"]);
 });
 
-test("every row of the results plays what its listener received on the middle call", () => {
-	const source = at("/voice/");
-	const clips = [...source.matchAll(/data-clip="([^"]*)"/g)].map(([, clip]) => clip);
-	const wanted = new Set<string>();
-	for (const { adapter, scenario, cell } of measured) {
-		const { direction, metrics } = run.scenarios[scenario];
-		const file = direction === "down" ? "reply.wav" : "conversation.wav";
-		const found = clips.filter((clip) => clip.includes(`/${cellOf(adapter, scenario)}/`));
-		expect([adapter, scenario, found.length > 0, new Set(found).size]).toEqual([adapter, scenario, true, 1]);
-		const [seed, name] = found[0].split("/").slice(-2);
-		expect([adapter, scenario, name]).toEqual([adapter, scenario, file]);
-		const key =
-			[WRONG, "aec.double_talk_wer", "downlink.speech_coverage_pct"].find((key) => metrics.includes(key)) ?? "";
-		const scores = Object.values(cell.seeds).map((each) => each.metrics[key] ?? 0);
-		expect([adapter, scenario, cell.seeds[seed].metrics[key]]).toEqual([
-			adapter,
-			scenario,
-			scores.sort((a, b) => a - b)[Math.floor(scores.length / 2)],
-		]);
-		wanted.add(found[0]);
+test("every bar plays what its listener received on the middle call", () => {
+	let played = 0;
+	for (const scenario of Object.keys(run.scenarios).filter((name) => name !== "aec")) {
+		const source = at(page(scenario));
+		// Each bar's button sits right before it and plays that same bar.
+		const pairs = [...source.matchAll(/data-clip="\/?([^"]*)"(?:(?!<button|<a ).)*<a class="run" href="([^"]+)"/gs)];
+		expect(pairs.length).toBe(bars(source).length - texts(source, "a.run.none").length);
+		const down = run.scenarios[scenario].direction === "down";
+		for (const [, clip, href] of pairs) {
+			const [name, adapter] = href.split("/").slice(2);
+			const path = cellOf(adapter, name);
+			const cell = run.cells[path];
+			if (cell.status !== "ok") throw new Error("a gap has nothing to play");
+			const file = down ? "reply.wav" : "conversation.wav";
+			const key = down ? "downlink.speech_coverage_pct" : WRONG;
+			const [seed, ...rest] = clip.split(`/${path}/`)[1].split("/");
+			expect([href, rest]).toEqual([href, [file]]);
+			const scores = Object.values(cell.seeds).map((each) => each.metrics[key] ?? 0);
+			expect([href, cell.seeds[seed].metrics[key]]).toEqual([
+				href,
+				scores.sort((a, b) => a - b)[Math.floor(scores.length / 2)],
+			]);
+			played++;
+		}
 	}
-	// A row without a measurement has nothing to play.
-	expect(new Set(clips)).toEqual(wanted);
-	// Each bar's button sits right before it and plays that same bar.
-	const pairs = [
-		...source.matchAll(
-			/data-clip="[^"]*\/([^/]+)\/([^/]+)\/sender\/[^"]*"(?:(?!<button|<a ).)*<a class="run" href="([^"]+)"/gs,
-		),
-	];
-	expect(pairs.length).toBe(bars(source).length - texts(source, "a.run.none").length);
-	for (const [, adapter, scenario, href] of pairs) expect(href).toBe(page(scenario, adapter));
+	expect(played).toBeGreaterThan(0);
 });
 
 test("the middle call breaks ties by the next metric, and a null sorts last", () => {
@@ -422,7 +491,7 @@ test("what is not equal is said beside the numbers it touches", () => {
 		expect(plain(texts(all, "main .notes li").join(" "))).toContain(plain(note.about));
 		for (const [id, group] of Object.entries(run.groups)) {
 			if (notes(run, id, shown(run, id)).includes(note))
-				expect(plain(texts(at("/voice/"), "main .notes li").join(" "))).toContain(plain(note.about));
+				expect(plain(texts(home, "main .notes li").join(" "))).toContain(plain(note.about));
 			for (const scenario of group.scenarios) {
 				const here = plain(texts(at(page(scenario)), "main .notes li").join(" "));
 				if (notes(run, id, run.scenarios[scenario].metrics).includes(note)) expect(here).toContain(plain(note.about));

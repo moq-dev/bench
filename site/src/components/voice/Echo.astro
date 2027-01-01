@@ -1,8 +1,9 @@
 ---
 // What each stack with a microphone and a loudspeaker sends back while both sides talk.
+import { middle } from "@/lib/evidence";
 import { beside, GAPS, readout } from "@/lib/readout";
 import { rows } from "@/lib/views";
-import { canceller, cell, ECHO, middle, page, type VoiceRun } from "@/lib/voice/run";
+import { canceller, cell, ECHO, page, type VoiceRun } from "@/lib/voice/run";
 import Play from "./Play.astro";
 
 interface Props {
@@ -53,7 +54,6 @@ const groups = rows(run)
 		))}
 	</table>
 </div>
-<p class="more"><a href={page(name)}>Hear every call, and see every number</a></p>
 
 <style>
 	.echo {

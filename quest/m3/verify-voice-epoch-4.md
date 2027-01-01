@@ -24,21 +24,21 @@ compatibility branches through the cutover commit so rollback remains atomic.
 - The site, report, grader, runner, quick diagnostics, tests, fixtures, and
   documentation now agree on active Epoch 4 with no staged epoch. Published
   Epochs 1 and 3 remain immutable, and Epoch 3 compatibility branches remain
-  until the post-merge default rehearsal is green.
-- After the Jan 2 08:00 UTC Voice cron finishes publishing, the maintainer
-  merges this PR. On that same `main` commit, dispatch the default Voice and
-  A/V `rehearse` jobs. Revert this whole cutover commit if either fails. Once
-  both are green, fast-forward `release/bench` to that commit before the next
-  cron, then remove the Epoch 3 compatibility branches in a follow-up.
+  until the post-merge rehearsals and promotion are complete.
+- A/V runs weekly on Friday and Voice on Saturday, both scheduled for
+  08:00 UTC. GitHub can start either run hours late. After the maintainer
+  merges, dispatch default Voice and A/V rehearsals on that same `main`
+  commit. Revert the whole cutover if either fails. Once both rehearsals
+  and `just ci` pass on that commit, fast-forward `release/bench` to it
+  before the Friday Jan 8 08:00 UTC A/V run. Remove the Epoch 3 compatibility
+  branches in a follow-up after promotion.
 
 ## Waiting
 
-- Maintainer (action): Hold this PR without merging or queueing it until the
-  Jan 2 08:00 UTC Voice cron has finished publishing. Then merge it, dispatch
-  the default Voice and A/V rehearsals on that same `main` commit, and revert
-  the whole cutover if either fails. After both pass, fast-forward
-  `release/bench` before the next cron, then remove the Epoch 3 compatibility
-  branches in a follow-up.
+- Maintainer (action): Keep this PR held and unqueued until the Voice run
+  scheduled for Saturday Jan 2 at 08:00 UTC has finished publishing, even
+  if it starts hours late. Then merge and follow the rehearsal, rollback
+  and promotion steps above.
 
 ## Hosts
 

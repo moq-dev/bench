@@ -3,30 +3,25 @@
 // a stack with a max latency gets one thin bar per limit. The solid part of the time ends when the last speech arrived,
 // and the light part is what an agent that listens at normal speed still has to hear. Color says the protocol, never which price is better.
 import type { Spread } from "@/lib/data";
+import { middle } from "@/lib/evidence";
 import { beside, between, format, GAPS, readout } from "@/lib/readout";
 import { PROTOCOLS, rows, short } from "@/lib/views";
-import { cell, choice, middle, page, price, settings, tests, tick, tidy, time, type VoiceRun } from "@/lib/voice/run";
-import Picker from "./Picker.astro";
+import { cell, groupOf, page, price, settings, type Test, tick, tidy, time, type VoiceRun } from "@/lib/voice/run";
 import Play from "./Play.astro";
 
 interface Props {
 	run: VoiceRun;
-	/** Unique in the page. */
-	id: string;
-	/** The scenarios of the tests to choose from. */
-	scenarios: string[];
-	/** Link to the test's own page. */
-	more?: boolean;
+	test: Test;
 }
 
-const { run, id, scenarios, more = true } = Astro.props;
-const { direction } = run.scenarios[scenarios[0]];
+const { run, test } = Astro.props;
+const { direction } = run.scenarios[test.name];
+/** Every test of its kind, which all share their scales so that one page compares to the next. */
+const { scenarios } = run.groups[groupOf(run, test.name)];
 const up = direction === "up";
-const prices = scenarios.map((name) => price(run, run.scenarios[name]));
-/** Every test loses the same thing, but a reply's delay depends on where it drops. */
-const [{ lost }] = prices;
+const { late, title: heading, second, lost, also } = price(run, run.scenarios[test.name]);
 /** Only the caller's bars split at the last speech to arrive. A reply has a person at the end of it. */
-const arrived = up && prices.some(({ second }) => second);
+const arrived = up && second;
 /** What the time column says when the last of the speech never came. */
 const never = up ? "end lost" : "never";
 const missing = up ? "Words wrong" : "Reply lost";
@@ -44,7 +39,6 @@ const ABOUT = up
 			websocket: "Sends the reply ahead too. TCP must resend what was lost before anything newer plays.",
 		};
 
-/** One scale per side for every choice, so switching between them compares too. */
 const top = (keys: string[], of: (value: number) => number, least: number) =>
 	tidy(
 		Math.max(
@@ -58,6 +52,8 @@ const top = (keys: string[], of: (value: number) => number, least: number) =>
 			),
 		),
 	);
+/** Every test loses the same thing, but a reply's delay depends on where it drops. */
+const prices = scenarios.map((name) => price(run, run.scenarios[name]));
 const ends = {
 	late: top(
 		prices.map(({ late }) => late),
@@ -77,25 +73,18 @@ function range(spread: Spread, same: string) {
 	return format(min, loss) === format(max, loss) ? same : between(min, max, loss);
 }
 
-const panels = tests(run, scenarios).map((test) => ({
-	name: test.name,
-	...price(run, run.scenarios[test.name]),
-	choice: choice(run.scenarios[test.name]),
-	groups: rows(run)
-		.map((group) => ({
-			...group,
-			stacks: group.adapters
-				.map((adapter) => ({ adapter, bars: settings(run, adapter.id, test).filter(({ name }) => run.cells[cell(adapter.id, name)]) }))
-				.filter(({ bars }) => bars.length),
-		}))
-		.filter((group) => group.stacks.length),
-}));
-const start = Math.floor(panels.length / 2);
-const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.some(({ bars }) => bars.some(({ ms }) => ms && ms <= ends.late))));
+const groups = rows(run)
+	.map((group) => ({
+		...group,
+		stacks: group.adapters
+			.map((adapter) => ({ adapter, bars: settings(run, adapter.id, test).filter(({ name }) => run.cells[cell(adapter.id, name)]) }))
+			.filter(({ bars }) => bars.length),
+	}))
+	.filter((group) => group.stacks.length);
+const capped = groups.some(({ stacks }) => stacks.some(({ bars }) => bars.some(({ ms }) => ms && ms <= ends.late)));
 ---
 
-<div class="tradeoff" id={id}>
-	{panels.length > 1 && <Picker id={id} options={panels.map((panel) => panel.choice)} start={start} />}
+<div class="tradeoff">
 	{(arrived || capped) && (
 		<ul class="key">
 			{arrived && <li><i class="swatch" aria-hidden="true" />The last speech arrives</li>}
@@ -103,88 +92,82 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 			{capped && <li><i class="mark" aria-hidden="true" />The max latency we set. Normal network delay comes on top.</li>}
 		</ul>
 	)}
-	{panels.map(({ name, groups, late, title: heading, second, also }, panel) => (
-		<div class={`panel ${id}-${panel}`}>
-			<div class:list={["lanes", "card", { both: second, reply: !up }]} role="group" aria-label={run.scenarios[name].label}>
-				<div class="lane heads" aria-hidden="true">
-					{up && <span class="limit">Max latency</span>}
-					{second && <span class="value"><span class="second">{up ? "Arrives" : "Added"}</span> <span>{up ? "Ends" : "Starts"}</span></span>}
-					<span class="late"><small>{tick(ends.late, run.metrics[late])}</small><b>{heading}</b></span>
-					<span class="lost"><b>{missing}</b><small>{tick(ends.lost, loss)}</small></span>
-				</div>
-				{Object.entries(PROTOCOLS).map(([id, label]) => {
-					const own = groups.filter((group) => group.protocol === id);
-					return own.length > 0 && (
-						<div class="proto" data-protocol={id}>
-							<h3>{label} <small>{ABOUT[id as keyof typeof ABOUT]}</small></h3>
-							{own.map(({ served, stacks }) => stacks.map(({ adapter, bars }, at) => (
-								<div class:list={["lane", { many: bars.length > 1, first: !at }]} style={`--bars:${bars.length}`}>
-									<span class="where">{!at && (served ? "Server" : "Direct")}</span>
-									<span class="who">{short(adapter)}{served && <small> server</small>}</span>
-									{bars.map(({ name: scenario, ms }) => {
-										const found = run.cells[cell(adapter.id, scenario)];
-										const limit = ms ? time(ms) : "";
-										const title = `${adapter.label}${limit && `, ${limit} max latency`}`;
-										const href = page(scenario, adapter.id);
-										if (found.status !== "ok") return (
-											<a class="run none" href={href} title={found.reason}>
-												<span class="hide">{title}: </span><span class="limit">{limit}</span><span class="gap"><b>{GAPS[found.status]}</b></span>
-											</a>
-										);
-										const [delay, words] = [readout(run, found, late), readout(run, found, lost)];
-										if (!words.spread) throw new Error(`${adapter.id} on ${scenario} has no ${lost}, which is measured even when nothing arrives`);
-										const other = second ? readout(run, found, second) : undefined;
-										/** How much of the delay the agent spends on hearing speech that is already there. */
-										const wait = up && other?.spread && delay.spread ? delay.spread.median - Math.max(0, other.spread.median) : 0;
-										const amount = flip(words.spread.median);
-										const said = format(amount, loss);
-										const others = also.map((key) => readout(run, found, key));
-										const lines = [
-											`${heading}: ${delay.text}`,
-											delay.range && `${delay.range}, IQR ${delay.iqr}`,
-											!delay.spread && delay.seeds.join(", "),
-											other && (other.spread || !up) && `${other.label}: ${other.text}`,
-											`${missing}: ${said}`,
-											`${range(words.spread, words.range)}, IQR ${words.iqr}`,
-											...others.map((each) => `${each.label}: ${each.text}`),
-										].filter(Boolean);
-										const missed = delay.seeds.filter((_, i) => Object.values(found.seeds)[i].metrics[late] === null).length;
-										return (
-											<Fragment>
-											<Play run={run} adapter={adapter.id} scenario={scenario} seed={middle(found.seeds, [lost, late])} />
-											<a class="run" href={href} data-tip={title} data-lines={lines.join("|")}>
-												<span class="hide">{title}: </span>
-												<span class="limit">{limit}</span>
-												<span class:list={["late", "value", { some: !delay.spread }]}>
-													{other?.spread && <span class="second"><span class="hide">{other.label}: </span>{other.text}</span>}
-													<span><span class="hide">{heading}: </span>{delay.spread ? delay.text : missed === run.seeds.length ? never : `${missed} of ${run.seeds.length} lost`}</span>
-												</span>
-												<span class="late track" aria-hidden="true">
-													{wait > 0 && <i class="wait" style={`width:${share(wait, ends.late)}`} />}
-													<i class:list={{ never: !delay.spread }} style={`width:${delay.spread ? share(delay.spread.median - wait, ends.late) : "100%"}`} />
-													{ms && ms <= ends.late && <u style={`right:${share(ms, ends.late)}`} />}
-												</span>
-												<span class="lost track" aria-hidden="true"><i style={`width:${share(amount, ends.lost)}`} /></span>
-												<span class="lost value"><span class="hide">{missing}: </span>{said}</span>
-												<span class="hide">{others.map((each) => `, ${beside(each)}`).join("")}</span>
-											</a>
-											</Fragment>
-										);
-									})}
-								</div>
-							)))}
-						</div>
-					);
-				})}
-			</div>
-			{more && <p class="more"><a href={page(name)}>{up ? "Hear every call, and see every number" : "Hear every reply, and see every number"}</a></p>}
+	<div class:list={["lanes", "card", { both: second, reply: !up }]} role="group" aria-label={run.scenarios[test.name].label}>
+		<div class="lane heads" aria-hidden="true">
+			{up && <span class="limit">Max latency</span>}
+			{second && <span class="value"><span class="second">{up ? "Arrives" : "Added"}</span> <span>{up ? "Ends" : "Starts"}</span></span>}
+			<span class="late"><small>{tick(ends.late, run.metrics[late])}</small><b>{heading}</b></span>
+			<span class="lost"><b>{missing}</b><small>{tick(ends.lost, loss)}</small></span>
 		</div>
-	))}
+		{Object.entries(PROTOCOLS).map(([id, label]) => {
+			const own = groups.filter((group) => group.protocol === id);
+			return own.length > 0 && (
+				<div class="proto" data-protocol={id}>
+					<h3>{label} <small>{ABOUT[id as keyof typeof ABOUT]}</small></h3>
+					{own.map(({ served, stacks }) => stacks.map(({ adapter, bars }, at) => (
+						<div class:list={["lane", { many: bars.length > 1, first: !at }]} style={`--bars:${bars.length}`}>
+							<span class="where">{!at && (served ? "Server" : "Direct")}</span>
+							<span class="who">{short(adapter)}{served && <small> server</small>}</span>
+							{bars.map(({ name: scenario, ms }) => {
+								const found = run.cells[cell(adapter.id, scenario)];
+								const limit = ms ? time(ms) : "";
+								const title = `${adapter.label}${limit && `, ${limit} max latency`}`;
+								const href = page(scenario, adapter.id);
+								if (found.status !== "ok") return (
+									<a class="run none" href={href} title={found.reason}>
+										<span class="hide">{title}: </span><span class="limit">{limit}</span><span class="gap"><b>{GAPS[found.status]}</b></span>
+									</a>
+								);
+								const [delay, words] = [readout(run, found, late), readout(run, found, lost)];
+								if (!words.spread) throw new Error(`${adapter.id} on ${scenario} has no ${lost}, which is measured even when nothing arrives`);
+								const other = second ? readout(run, found, second) : undefined;
+								/** How much of the delay the agent spends on hearing speech that is already there. */
+								const wait = up && other?.spread && delay.spread ? delay.spread.median - Math.max(0, other.spread.median) : 0;
+								const amount = flip(words.spread.median);
+								const said = format(amount, loss);
+								const others = also.map((key) => readout(run, found, key));
+								const lines = [
+									`${heading}: ${delay.text}`,
+									delay.range && `${delay.range}, IQR ${delay.iqr}`,
+									!delay.spread && delay.seeds.join(", "),
+									other && (other.spread || !up) && `${other.label}: ${other.text}`,
+									`${missing}: ${said}`,
+									`${range(words.spread, words.range)}, IQR ${words.iqr}`,
+									...others.map((each) => `${each.label}: ${each.text}`),
+								].filter(Boolean);
+								const missed = delay.seeds.filter((_, i) => Object.values(found.seeds)[i].metrics[late] === null).length;
+								return (
+									<Fragment>
+									<Play run={run} adapter={adapter.id} scenario={scenario} seed={middle(found.seeds, [lost, late])} />
+									<a class="run" href={href} data-tip={title} data-lines={lines.join("|")}>
+										<span class="hide">{title}: </span>
+										<span class="limit">{limit}</span>
+										<span class:list={["late", "value", { some: !delay.spread }]}>
+											{other?.spread && <span class="second"><span class="hide">{other.label}: </span>{other.text}</span>}
+											<span><span class="hide">{heading}: </span>{delay.spread ? delay.text : missed === run.seeds.length ? never : `${missed} of ${run.seeds.length} lost`}</span>
+										</span>
+										<span class="late track" aria-hidden="true">
+											{wait > 0 && <i class="wait" style={`width:${share(wait, ends.late)}`} />}
+											<i class:list={{ never: !delay.spread }} style={`width:${delay.spread ? share(delay.spread.median - wait, ends.late) : "100%"}`} />
+											{ms && ms <= ends.late && <u style={`right:${share(ms, ends.late)}`} />}
+										</span>
+										<span class="lost track" aria-hidden="true"><i style={`width:${share(amount, ends.lost)}`} /></span>
+										<span class="lost value"><span class="hide">{missing}: </span>{said}</span>
+										<span class="hide">{others.map((each) => `, ${beside(each)}`).join("")}</span>
+									</a>
+									</Fragment>
+								);
+							})}
+						</div>
+					)))}
+				</div>
+			);
+		})}
+	</div>
 </div>
 
 <style is:global>
-	.tradeoff,
-	.tradeoff .panel {
+	.tradeoff {
 		display: grid;
 		gap: 0.9rem;
 		min-width: 0;

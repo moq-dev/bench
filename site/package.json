@@ -5,12 +5,13 @@
   "private": true,
   "scripts": {
     "build": "astro build",
+    "evidence": "bun scripts/evidence.ts",
     "check": "biome ci && tsc --noEmit --runExternalCode && tsc --noEmit -p worker",
     "fix": "biome check --write"
   },
   "dependencies": {
-    "@fontsource-variable/bricolage-grotesque": "^6.0.2",
     "@fontsource-variable/dm-sans": "^6.0.1",
+    "@fontsource-variable/public-sans": "^6.0.2",
     "astro": "^7.5.3",
     "smol-toml": "^1.9.1"
   },

@@ -133,8 +133,9 @@ The cell pages show it as the stack's own count, and never rank by it.
 
 ## The workflow
 
-[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. Each month it
-also runs A/V on the 1st and Voice on the 2nd, both at 08:00 UTC. With `publish` it
+[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. Each week it
+also runs A/V on Friday and Voice on Saturday, both due at 08:00 UTC. GitHub often starts a schedule hours late, so
+check that both have finished before a [cutover](#promoting-a-release). With `publish` it
 starts from a run that is [already measured](#when-publishing-fails). With `rehearse` it measures, checks and seals a full
 run, and nothing can publish it, `publish` included. With `deploy` it only rebuilds the site from the runs
 already published, or says that there are none yet. Runs of both suites wait for each other,
@@ -145,7 +146,7 @@ shares nothing with the ones that hold a token:
 | --- | --- | --- | --- |
 | `measure` | Ours, the same for every run, wiped after each job | Every contender, with its npm, Go and Cargo dependencies | None |
 | `upload` | GitHub's, new for each job | This publisher | The R2 token and the key that opens a sealed run |
-| `build` | GitHub's, new for each job | The site's npm packages | None |
+| `build` | GitHub's, new for each job | The site's npm packages, over `pull`'s data and the [recordings that the pages draw](../site/README.md#design-invariants), which it fetches from the public site | None |
 | `deploy` | GitHub's, new for each job | `wrangler` | The Cloudflare token |
 
 - `run` and the schedule measure and upload the commit at [`release/bench`](#promoting-a-release), never `main` itself.
@@ -199,15 +200,15 @@ Never force the push. If GitHub refuses it, `release/bench` has left `main`, and
 **Some changes on `main` are a cutover.** These are any change to the `moq` pin in `flake.lock`, an active epoch, an active
 `SCHEMA_VERSION` or an active matrix, to a stage or input of `ci/measure` or `ci/upload`, or to the files that `pull`
 hands to the site. Publish or close out any [kept run](#when-publishing-fails) before landing one, since `main` can't
-publish it afterwards. Then rehearse every suite with a cron and promote **before the next cron**. Otherwise the cron
-seals a run that `main` can't publish.
+publish it afterwards. Then rehearse both suites and promote **before the next scheduled run** (Friday for A/V or
+Saturday for Voice, both at 08:00 UTC). Otherwise that run seals results that `main` can't publish.
 
 Any other change can wait on `main`. A retained epoch that leaves all of those alone needs no compatibility branch in an
 adapter just to keep the cron safe, once `release/bench` is at a clean commit.
 
 ## One-time setup
 
-The workflow needs these, and all but the runner in step 7 and the branch in step 8 have existed since 2026-12-24. All names are exact.
+The workflow needs these, and all of them exist. All names are exact.
 Cloudflare items go in the account that owns `moq.dev`.
 
 1. R2 bucket `bench-moq-dev`, with public access off, since the Worker serves it. Lock the prefix `runs/` indefinitely
@@ -252,8 +253,8 @@ Cloudflare items go in the account that owns `moq.dev`.
    JSON
    ```
 
-   Then [promote](#promoting-a-release) a first commit that has `publish/ci/`, which creates it. Until it exists, `run` and the
-   schedule fail at their checkout, before measuring anything.
+   Then [promote](#promoting-a-release) a first commit that has `publish/ci/`, which creates it. Without the branch, `run`
+   and the schedule fail at their checkout, before measuring anything.
 
 ## When publishing fails
 
@@ -270,7 +271,8 @@ for 30 days, and nothing has to be measured again:
   gh workflow run bench.yml -R moq-dev/bench -f action=publish -f suite=av -f measured=<sealed artifact ID>
   ```
 
-Nobody picks between finished runs. Publish a kept run before its suite is measured again. If it can't be published, first
+Nobody picks between finished runs. Publish a kept run before its suite is measured again, which the
+schedule does within a week. If it can't be published, first
 record its workflow run ID and the reason in an issue, never its scores. Re-running a workflow run never measures again, so a
 new measurement takes a new dispatch.
 

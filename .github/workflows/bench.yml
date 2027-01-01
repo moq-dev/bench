@@ -1,11 +1,11 @@
 name: bench
-run-name: ${{ inputs.action || 'run' }} ${{ inputs.action != 'deploy' && (inputs.suite || github.event.schedule == '0 8 1 * *' && 'av' || github.event.schedule == '0 8 2 * *' && 'voice') || '' }}${{ inputs.action == 'rehearse' && inputs.suite == 'voice' && inputs.epoch && format(' epoch {0}', inputs.epoch) || '' }}
+run-name: ${{ inputs.action || 'run' }} ${{ inputs.action != 'deploy' && (inputs.suite || github.event.schedule == '0 8 * * 5' && 'av' || github.event.schedule == '0 8 * * 6' && 'voice') || '' }}${{ inputs.action == 'rehearse' && inputs.suite == 'voice' && inputs.epoch && format(' epoch {0}', inputs.epoch) || '' }}
 
 # A schedule has no inputs, so it measures and publishes a `run`, and SUITE and run-name tell the suite from its cron.
 on:
   schedule:
-    - cron: "0 8 1 * *"
-    - cron: "0 8 2 * *"
+    - cron: "0 8 * * 5"
+    - cron: "0 8 * * 6"
   workflow_dispatch:
     inputs:
       suite:
@@ -35,7 +35,7 @@ concurrency:
   queue: max
 
 env:
-  SUITE: ${{ inputs.suite || github.event.schedule == '0 8 1 * *' && 'av' || github.event.schedule == '0 8 2 * *' && 'voice' }}
+  SUITE: ${{ inputs.suite || github.event.schedule == '0 8 * * 5' && 'av' || github.event.schedule == '0 8 * * 6' && 'voice' }}
 
 defaults:
   run:
@@ -261,6 +261,8 @@ jobs:
         run: |
           source "$RUNNER_TEMP/bench-env"
           bun install --cwd site --frozen-lockfile
+          # The few public recordings that the pages are drawn from.
+          BENCH_DATA="$RUNNER_TEMP/data" bun run --cwd site evidence
           BENCH_DATA="$RUNNER_TEMP/data" site/scripts/bundle
           BENCH_DATA="$RUNNER_TEMP/data" bun run --cwd site build
           cp "$RUNNER_TEMP/data/bundle-sizes.json" site/dist/bundle-sizes.json

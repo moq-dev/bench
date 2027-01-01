@@ -1,9 +1,14 @@
 // Checks the built pages in dist/ against the run they were built from.
 
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ref } from "@/lib/data";
+import { alone } from "@/lib/evidence";
 import { beside, format, GAPS, readout } from "@/lib/readout";
+import { severity, shortfalls } from "@/lib/severity";
+import { call, measured as where } from "@/lib/video";
 import { copies, ONCE } from "@/lib/views";
 import { build, data, dead, folder, rawVoice, read, run, runs, site, texts, voice, voices } from "./fixture";
 
@@ -25,7 +30,7 @@ const measured = Object.entries(run.cells).flatMap(([path, cell]) =>
 const gaps = Object.entries(run.cells).flatMap(([path, cell]) =>
 	cell.status === "ok" ? [] : [{ at: ref(path), cell }],
 );
-const suite = (name: string) => page(name === Object.keys(run.suites)[0] ? "/" : `/${name}/`);
+const home = page("/video/");
 
 test("both suites show neutral resource tables and the selected seed's role costs", () => {
 	for (const data of [run, voices[0]]) {
@@ -33,7 +38,8 @@ test("both suites show neutral resource tables and the selected seed's role cost
 			const [path, cell] =
 				Object.entries(data.cells).find(
 					([name, cell]) =>
-						cell.status === "ok" && ["relay", "sfu"].includes(data.adapters[name.split("/")[0]].topology) === served,
+						cell.status === "ok" &&
+						["relay", "sfu", "playback-relay"].includes(data.adapters[name.split("/")[0]].topology) === served,
 				) ?? [];
 			if (!path || cell?.status !== "ok") throw new Error("missing resource fixture");
 			const [adapter, scenario] = path.split("/");
@@ -58,25 +64,109 @@ test("both suites show neutral resource tables and the selected seed's role cost
 	}
 });
 
-test("the matrix shows VMAF and ViSQOL only beside coverage, freezes or silence, and VMAF beside its bitrate", () => {
+test("every answer on the Video page says its number, what that leaves out, and everything else in its tooltip", () => {
+	const views = {
+		freeze: "video.freeze_pct",
+		delay: "video.latency_ms.p95",
+		picture: "video.vmaf.mean",
+		sound: "audio.audio_coverage_pct",
+	};
+	const tips = new Map(
+		[...home.matchAll(/<a href="([^"]+)" data-tip="[^"]*" data-lines="([^"]*)"/g)].map(([, href, lines]) => [
+			href,
+			texts(`<p>${lines}</p>`, "p")[0],
+		]),
+	);
 	for (const { at, cell } of measured) {
-		for (const [view, key] of [
-			["picture", "video.vmaf.mean"],
-			["voice", "audio.visqol_mos"],
-		]) {
-			const [text] = texts(suite(at.suite), `a[href="${at.href}"] .v-${view}`);
-			const found = readout(run, cell, key);
-			expect(text).toStartWith(found.text);
-			for (const pair of found.paired) expect(text).toContain(beside(pair));
-			if (view === "picture") for (const part of copies(cell, at.mode)) expect(text).toContain(part);
+		for (const [view, key] of Object.entries(views)) {
+			const link = `.faces a[href="${at.href}"] .v-${view}`;
+			const [text] = texts(home, link);
+			expect(text).toStartWith(readout(run, cell, key).text);
+			for (const { text: short, tone } of shortfalls(run, cell, key))
+				expect(texts(home, `${link} small.f${tone}`)).toContain(short);
+			// Delay and sharpness are drawn, not judged.
+			const tone = severity(run, cell, key);
+			expect([
+				at.path,
+				view,
+				texts(home, `${link} ${tone === undefined ? ".mark" : `.face.f${tone}`}`).length > 0,
+			]).toEqual([at.path, view, true]);
+			expect([at.path, view, texts(home, `${link} .face`).length > 0]).toEqual([at.path, view, tone !== undefined]);
+			for (const value of [readout(run, cell, key), ...readout(run, cell, key).paired])
+				expect([at.path, tips.get(at.href)]).toEqual([
+					at.path,
+					expect.stringContaining(texts(`<p>${value.label}: ${value.text}</p>`, "p")[0]),
+				]);
+		}
+		for (const part of copies(cell, at.mode)) expect(tips.get(at.href)).toContain(part);
+	}
+	// Every stack is on every network, whichever link is bad, and none is called the best.
+	const networks = Object.keys(run.scenarios);
+	for (const way of ["sender", "receiver"]) {
+		const all = texts(home, ".faces tbody tr").length;
+		const other = texts(home, `.faces tbody tr.way-${way === "sender" ? "receiver" : "sender"}`).length;
+		expect([way, all - other]).toEqual([way, Object.keys(run.adapters).length]);
+	}
+	expect(texts(home, ".faces thead a")).toEqual(networks.map((name) => run.scenarios[name].label));
+	expect(home).not.toMatch(/winner|best stack/i);
+});
+
+test("the chart on the Video page has every stack on every network, each with its numbers", () => {
+	for (const name of Object.keys(run.scenarios)) {
+		for (const way of ["sender", "receiver"]) {
+			const rows = texts(home, `.net-${name.replace("/", "-")} .way-${way} .row`);
+			expect([name, way, rows.length]).toEqual([name, way, Object.keys(run.adapters).length]);
+			for (const { at, cell } of measured.filter(
+				({ at }) => `${at.suite}/${at.scenario}` === name && at.mode === way,
+			)) {
+				// The numbers belong to the call that is drawn.
+				const one = alone(cell, call(at.path, cell).seed);
+				const said = ["video.freeze_pct", "video.latency_ms.p95", "video.frames_received_pct"].map(
+					(key) => readout(run, one, key).text,
+				);
+				expect([at.path, rows.some((row) => said.every((text) => row.includes(text)))]).toEqual([at.path, true]);
+			}
 		}
 	}
+});
+
+test("each line plays the very call that it draws, and no picture shows before that", () => {
+	for (const name of Object.keys(run.scenarios))
+		for (const way of ["sender", "receiver"] as const) {
+			const part = home
+				.split(`<div class="net net-${name.replace("/", "-")}"`)[1]
+				.split('<div class="net ')[0]
+				.split(`<div class="way-${way}"`)[1]
+				.split('<div class="way-')[0]
+				.split('<div class="player"')[0];
+			const drawn = Object.keys(run.adapters).flatMap((adapter) => {
+				const at = where(run, adapter, name, way);
+				const cell = at && run.cells[at.path];
+				return at && cell?.status === "ok" ? [`${run.base}${at.path}/${call(at.path, cell).seed}/comparison.mp4`] : [];
+			});
+			const plays = [...part.matchAll(/data-video="([^"]*)"/g)].map(([, video]) => video);
+			expect([name, way, plays.sort()]).toEqual([name, way, drawn.sort()]);
+		}
+	const videos = [...home.matchAll(/<video[^>]*>/g)].map(([tag]) => tag);
+	expect(videos).toHaveLength(1);
+	expect(videos[0]).toContain('preload="none"');
+	expect(videos[0]).not.toMatch(/src=|poster=/);
+	// Its picture needs its credit, which the synthetic one does not have.
+	expect(texts(home, ".player")).toHaveLength(1);
+});
+
+test("the front page leads to both kinds of call, and nowhere else", () => {
+	const links = [...page("/").matchAll(/<a [^>]*href="([^"]*)"/g)].map(([, href]) => href);
+	expect(links.filter((href) => !href.startsWith("https:")).sort()).toEqual(["#main", "/", "/video/", "/voice/"]);
+	expect(texts(page("/"), "h1")).toEqual(["MoQ Benchmarks"]);
 });
 
 test("only dynamic media links show recovery on the cell and scenario pages", () => {
 	for (const { at, cell } of measured) {
 		const path = `${at.suite}/${at.scenario}`;
-		const dynamic = run.scenarios[path].links.sender.up.steps.length > 0;
+		const dynamic = Object.values(run.scenarios[path].links.sender).some(
+			({ steps, cross_traffic }) => steps.length > 0 || cross_traffic !== null,
+		);
 		for (const key of ["video.recovery.time_to_720p_ms", "video.recovery.time_to_latency_ms"]) {
 			expect(key in cell.summary).toBe(dynamic);
 			for (const source of [page(at.href), page(`/${path}/`)]) {
@@ -88,6 +178,30 @@ test("only dynamic media links show recovery on the cell and scenario pages", ()
 		expect(page(at.href)).toContain("wire_series.jsonl");
 	}
 });
+
+test("staged Epoch 2 keeps playback arms receiver-only and renders tcp-bloat", async () => {
+	const root = mkdtempSync(join(tmpdir(), "bench-site-epoch-2-"));
+	try {
+		const generated = Bun.spawnSync(["python3", "-m", "publish", "synthetic", root], {
+			cwd: join(site, ".."),
+			env: { ...process.env, BENCH_AV_EPOCH: "2" },
+		});
+		expect(generated.exitCode).toBe(0);
+		const built = await build({ BENCH_DATA: root, BENCH_AV_EPOCH: "2" });
+		expect([built.code, built.text, built.broken]).toEqual([0, "", []]);
+		const matrix = built.html.get("/video/") ?? "";
+		expect(matrix).toContain("MoQ JS QMux WebSocket");
+		expect(matrix).toContain('href="/bufferbloat/tcp-bloat/receiver/moq-js-ws/"');
+		// A stack that only plays has no upload to go bad, so its other row stays empty.
+		const only = (way: string) => texts(matrix, `.faces tr.way-${way} [title="This stack only plays"]`).length;
+		expect(only("receiver")).toBe(0);
+		expect(only("sender")).toBeGreaterThan(0);
+		expect(built.html.get("/bufferbloat/tcp-bloat/receiver/moq-js-ws/") ?? "").not.toContain(ONCE);
+		expect(built.html.get("/bufferbloat/tcp-bloat/") ?? "").toContain("TCP bloat");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+}, 60_000);
 
 test("every other table does the same, for each seed", () => {
 	const captions = (key: string) => (run.metrics[key].with ?? []).map((other) => run.metrics[other].short ?? "");
@@ -125,8 +239,8 @@ test("a stack that runs one way says why, wherever its other direction would be"
 	for (const { suite: group, scenario, href } of once.filter((at) => at.scenario !== "clean")) {
 		expect(texts(page(href), ".lede p").join()).toContain(ONCE);
 		expect(texts(page(`/${group}/${scenario}/`), "section p").join()).toContain(ONCE);
-		expect(texts(suite(group), "p.once").join()).toContain(ONCE);
 	}
+	expect(texts(home, ".notes").join()).toContain(ONCE);
 	expect(new Set(once.map(({ adapter }) => run.adapters[adapter].topology))).toEqual(
 		new Set(["direct", "p2p", "relay", "sfu"]),
 	);
@@ -137,7 +251,8 @@ test("a stack that runs one way says why, wherever its other direction would be"
 test("every page with a picture score says once that each stack picks its own bitrate", () => {
 	const said = "Each stack keeps the bitrates it ships";
 	for (const [path, source] of html) {
-		const scored = texts(source, ".v-picture, .numbers thead, .seeds tbody").some((text) => text.includes("VMAF"));
+		const scored =
+			path === "/video/" || texts(source, ".numbers thead, .seeds tbody").some((text) => text.includes("VMAF"));
 		// The data page has it among the rules for quoting a score.
 		expect([path, source.split(said).length - 1]).toEqual([path, scored || path === "/data/" ? 1 : 0]);
 	}
@@ -159,7 +274,7 @@ test("WebRTC evidence reports the observed CPU-limited percentage", () => {
 test("gaps say what they are, everywhere", () => {
 	expect(gaps.map(({ cell }) => cell.status).sort()).toEqual(["failed", "missing", "void"]);
 	for (const { at, cell } of gaps) {
-		expect(texts(suite(at.suite), `a[href="${at.href}"]`)).toEqual([GAPS[cell.status]]);
+		expect(texts(home, `.faces a[href="${at.href}"]`)).toContain(GAPS[cell.status]);
 		expect(
 			texts(page(`/${at.suite}/${at.scenario}/`), "td.gap").some(
 				(text) => text.includes(GAPS[cell.status]) && text.includes(cell.reason),
@@ -194,16 +309,7 @@ test("every cell has a page and every link leads somewhere", () => {
 	expect(dead(html, dist, data).slice(0, 20)).toEqual([]);
 });
 
-test("objective completeness views are shaded, subjective views are neutral, and trade-offs + notes render", () => {
-	for (const group of Object.keys(run.suites)) {
-		const source = suite(group);
-		expect(source).toContain('class="v v-frames h');
-		expect(source).toContain('class="v v-sound h');
-		for (const view of ["freeze", "video-delay", "picture", "voice", "audio-delay", "sync", "startup"]) {
-			expect(source).toContain(`class="v v-${view} neutral"`);
-			expect(source).not.toContain(`class="v v-${view} h`);
-		}
-	}
+test("trade-offs and notes render", () => {
 	for (const scenario of Object.keys(run.scenarios)) {
 		const source = page(`/${scenario}/`);
 		expect(source).toContain('class="av-tradeoff"');
@@ -219,8 +325,7 @@ test("objective completeness views are shaded, subjective views are neutral, and
 
 test("a suite with more than one run links to its trends", () => {
 	expect(Math.min(runs.length, voices.length)).toBeGreaterThan(1);
-	expect(texts(page("/"), ".tabs a")).toContain("Trends");
-	expect(page("/")).toContain('href="/trends/"');
+	expect(home).toContain('href="/trends/"');
 	expect(page("/voice/")).toContain('href="/voice/trends/"');
 });
 
@@ -349,12 +454,13 @@ test("an ending that one seed lost is not drawn as a delay", async () => {
 	cell.seeds[1].metrics[late] = null;
 	cell.seeds[1].metrics["uplink.trailing_lost_ms"] = 321;
 	const wrong = readout(value, cell, "uplink.wer");
-	const { code, text, home } = await build({ BENCH_DATA: folder({ voice: value }) });
+	const { code, text, html } = await build({ BENCH_DATA: folder({ voice: value }) });
 	expect([code, text]).toEqual([0, ""]);
 	const bar = `a.run[href="/voice/${name}/moq-native-direct/"]`;
-	const [said, ...more] = texts(home, bar);
+	const source = html.get(`/voice/${name}/`) ?? "";
+	const [said, ...more] = texts(source, bar);
 	expect(more).toEqual([]);
 	expect(said).toContain("1 of 3 lost");
 	expect(said).toContain(wrong.text);
-	expect(texts(home, `${bar} .late i.never`)).toHaveLength(1);
+	expect(texts(source, `${bar} .late i.never`)).toHaveLength(1);
 }, 30_000);

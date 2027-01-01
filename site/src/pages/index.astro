@@ -1,0 +1,180 @@
+---
+// The way in: one drawing for each benchmark that has a run.
+import Empty from "@/components/Empty.astro";
+import Kraken from "@/components/Kraken.astro";
+import ai from "@/drawn/ai.svg?url";
+import bunny from "@/drawn/bunny.svg?url";
+import huh from "@/drawn/huh.svg?url";
+import you from "@/drawn/you.svg?url";
+import Page from "@/layouts/Page.astro";
+import { latest } from "@/lib/data";
+import { line, noise, type Point, voice } from "@/lib/pen";
+
+const [calls, talks] = [latest(), latest("voice")];
+const [WIDTH, HEIGHT, SIDE] = [690, 216, 170];
+const RIGHT = WIDTH - SIDE - 10;
+
+/** A screen with round corners, drawn in one go, whose end runs over its start. */
+const screen = (x: number, seed: number) => {
+	const [y, r] = [20, 14];
+	const points: Point[] = [[x + r, y], [x + SIDE - r, y - 2], [x + SIDE, y + r], [x + SIDE + 2, y + SIDE - r], [x + SIDE - r, y + SIDE], [x + r, y + SIDE + 2], [x, y + SIDE - r], [x - 1, y + r], [x + r, y], [x + 2 * r, y - 1]];
+	return line(points, seed, { wobble: 1.8, step: 14 });
+};
+const cable = (from: number, to: number, seed: number) =>
+	line([[from, 110], [from + (to - from) * 0.3, 117], [from + (to - from) * 0.7, 105], [to, 112]], seed, { wobble: 3, step: 16 });
+/** How the picture arrives: torn into strips that slipped. */
+const strips = [[0, 0.2, 0], [0.2, 0.34, 13], [0.34, 0.47, -9], [0.47, 0.6, 22], [0.6, 0.74, -15], [0.74, 1, 5]];
+const picture = SIDE - 28;
+const talk = (count: number, loud: number, seed: number) => {
+	const wander = noise(seed, count, 1);
+	return Array.from({ length: count }, (_, i) => loud * (0.35 + 0.65 * Math.abs(Math.sin(i * 0.34))) * (0.8 + 0.2 * wander[i]));
+};
+const quiet = (count: number) => Array.from({ length: count }, () => 0.02);
+const said = voice(talk(20, 1, 4), 114, 74, 3);
+const heard = voice([...quiet(6), ...talk(5, 0.5, 5), ...quiet(5), ...talk(4, 0.35, 6)], 114, 74, 9);
+---
+
+{calls || talks ? (
+	<Page run={calls ?? talks} bare description={`${[calls && "Video", talks && "Voice AI"].filter(Boolean).join(" and ")} calls over bad networks: MoQ next to what it replaces.`}>
+		<h1><span class="scribble">MoQ Benchmarks</span></h1>
+		<div class="ways">
+			{calls && (
+				<a href="/video/">
+					<h2>Video <span>→</span></h2>
+					<div class="art">
+						<svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} aria-hidden="true">
+							<g class="boil">
+								<path class="screen" d={screen(8, 3)} />
+								<image href={bunny} x="22" y="34" width={picture} height={picture} />
+							</g>
+							<path class="cable" d={cable(SIDE + 20, 290, 5)} />
+							<path class="cable" d={cable(400, RIGHT - 12, 8)} />
+							<g class="boil">
+								<path class="screen" d={screen(RIGHT, 21)} />
+								{strips.map(([from, to, slip]) => (
+									<svg aria-hidden="true" x={RIGHT + 14 + slip} y={34 + picture * from} width={picture} height={picture * (to - from)} viewBox={`0 ${picture * from} ${picture} ${picture * (to - from)}`}>
+										<image href={bunny} width={picture} height={picture} />
+									</svg>
+								))}
+							</g>
+						</svg>
+						<Kraken />
+					</div>
+				</a>
+			)}
+			{talks && (
+				<a href="/voice/">
+					<h2>Voice AI <span>→</span></h2>
+					<div class="art">
+						<svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} aria-hidden="true">
+							<image class="boil" href={you} x="16" y="34" width="136" height="150" />
+							<path class="said" d={said} transform="translate(176 72)" />
+							<path class="said heard" d={heard} transform="translate(404 72)" />
+							<image class="boil" href={ai} x={WIDTH - 166} y="44" width="140" height="150" />
+							<image href={huh} x={WIDTH - 262} y="0" width="112" height="50" transform={`rotate(-6 ${WIDTH - 200} 25)`} />
+						</svg>
+						<Kraken />
+					</div>
+				</a>
+			)}
+		</div>
+	</Page>
+) : <Empty />}
+
+<style>
+	h1 {
+		margin-block: clamp(0.5rem, 3vw, 2rem) 0;
+		font-size: clamp(2.3rem, 1rem + 6vw, 4.4rem);
+	}
+
+	.ways a {
+		display: grid;
+		grid-template-columns: 1fr minmax(0, 43rem);
+		align-items: center;
+		gap: 1rem;
+		padding-block: 1.5rem;
+		border-top: 1px solid var(--rule);
+		text-decoration: none;
+	}
+
+	h2 {
+		font-size: clamp(1.9rem, 1.4rem + 2vw, 2.6rem);
+		white-space: nowrap;
+	}
+
+	h2 span {
+		display: inline-block;
+		color: var(--accent);
+		font-family: "DM Sans Variable", sans-serif;
+		font-weight: 500;
+		transition: translate 0.2s;
+	}
+
+	a:hover h2 span {
+		translate: 0.4rem;
+	}
+
+	.art {
+		position: relative;
+	}
+
+	.art > svg {
+		display: block;
+		width: 100%;
+		overflow: visible;
+	}
+
+	path {
+		fill: none;
+		stroke: var(--ink);
+		stroke-width: 4;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	.screen {
+		stroke: #4dc515;
+		stroke-width: 7;
+	}
+
+	.heard {
+		stroke: var(--soft);
+	}
+
+	.art :global(.kraken) {
+		left: 42%;
+		top: 25%;
+		width: 16.3%;
+	}
+
+	.boil {
+		transform-box: fill-box;
+		transform-origin: center;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		a:hover .boil {
+			animation: boil 0.6s steps(1) infinite;
+		}
+	}
+
+	@keyframes boil {
+		0% {
+			transform: rotate(-1.1deg);
+		}
+
+		33% {
+			transform: rotate(0.9deg) scale(1.01);
+		}
+
+		66% {
+			transform: rotate(-0.3deg) translateY(1px);
+		}
+	}
+
+	@media (max-width: 56rem) {
+		.ways a {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+</style>
