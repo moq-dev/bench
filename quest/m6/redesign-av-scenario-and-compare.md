@@ -42,13 +42,15 @@ Implementation steps:
       and a `Protocol leads` / `All stacks` filter.
     - Each card shows `worst.webp` / `strip.webp` stills, the plain-English
       worst-moment badge, click-to-play inline video (`poster.webp` ->
-      `comparison.mp4`), 4 severity-shaded headline numbers, and a direct
-      `"Compare"` link into `/${suite}/${name}/compare/?a=${adapter}&mode=${mode}`.
+      `comparison.mp4`), 4 headline numbers (shading only objective
+      completeness/interruption), and a direct `"Compare"` link into
+      `/${suite}/${name}/compare/?a=${adapter}&mode=${mode}`.
   - Add a compact **Headline scorecard table** showing 6 human-scannable
     metrics per stack (Video delay p95, Frozen %, Picture quality VMAF, Sound
-    received %, Voice quality ViSQOL, Lip sync p50) using the shared
-    completeness-capped severity tones (with inline shortfall badges on
-    degraded delivery) and paired tooltips.
+    received %, Voice quality ViSQOL, Lip sync p50) shading only objective
+    completeness/interruption (`Frozen %`, `Sound received %`), keeping
+    subjective trade-offs neutral with inline shortfall badges on degraded
+    delivery and paired tooltips (`AGENTS.md` Rules 6–7).
   - Fold the full multi-table 46-metric `Numbers.astro` (dot strips, seed
     ranges, paired companions, resources), `MethodCards.astro`, and
     `Notes.astro` into cleanly labeled `<details>` drawers (`"All metrics &
@@ -59,8 +61,8 @@ Implementation steps:
     medoid point (using short readable names and subtle leader lines) so a
     human can tell stacks apart at a glance without hovering every dot.
   - Keep subtle individual seed dots, lowest-coverage annotations on VMAF,
-    outage lane, and full paired hover tooltips; structure the point/label
-    layout cleanly so Epoch 2 swept budget polylines plug right in.
+    outage lane, full paired hover tooltips, and any Epoch 2 swept latency-budget
+    polylines from [Render A/V latency-budget frontiers on bench.moq.dev](/quest/m4/av-latency-frontier-site.md).
 - **Full-size Received-vs-Received comparator
   (`site/src/pages/[suite]/[scenario]/compare.astro`,
   `site/src/scripts/comparator.ts`)**:
@@ -76,12 +78,15 @@ Implementation steps:
     seed so no video ever shows another seed's still).
   - Render a compact **A vs. B 4-metric headline strip** (Delay, Frozen, VMAF,
     Audio) above/beside the pair that updates dynamically as the user switches
-    Stack A, Stack B, mode, or seed.
+    Stack A, Stack B, mode, or seed, including the same inline degraded-delivery
+    shortfall badges on VMAF/Audio whenever frames received, freezes, audio
+    coverage, or silence cross their degradation floor (`AGENTS.md` Rule 6).
 - **Streamlined A/V cell page
   (`site/src/pages/[suite]/[scenario]/[mode]/[adapter].astro`)**:
-  - Add a compact **4-number Hero Scorecard** with completeness-capped severity
-    cues and the **worst-moment still + 4-frame filmstrip** (explicitly labeled
-    with its seed number, shown for the matching representative seed via
+  - Add a compact **4-number Hero Scorecard** (shading only objective
+    completeness/interruption, neutral latency/VMAF with inline shortfall flags)
+    and the **worst-moment still + 4-frame filmstrip** (explicitly labeled with
+    its seed number, shown for the matching representative seed via
     `avPreview(run, at.path, seed)`).
   - Set `poster={preview.poster}` on a seed's `<video>` **only when
     `avPreview(run, at.path, seed)` exists for that exact seed**; leave other
@@ -104,10 +109,10 @@ Implementation steps:
 
 ## Required
 
-- [Generate media preview stills and audio waveforms for site builds](/quest/m3/generate-site-media-previews.md) - supplies `poster.webp`, `worst.webp`, and `strip.webp` assets
-- [Redesign A/V home page with visual hero, human scorecard, and severity cues](/quest/m3/redesign-av-home-for-humans.md) - supplies `AvClipCard.astro` and the shared `heat.ts` severity scale
+- [Generate media preview stills and audio waveforms for site builds](/quest/m6/generate-site-media-previews.md) - supplies `poster.webp`, `worst.webp`, and `strip.webp` assets
+- [Redesign A/V home page with visual hero, human scorecard, and objective completeness cues](/quest/m6/redesign-av-home-for-humans.md) - supplies `AvClipCard.astro` and the shared `heat.ts` objective completeness scale
 
 ## Related
 
 - [Render A/V latency-budget frontiers on bench.moq.dev](/quest/m4/av-latency-frontier-site.md) - extends the labeled `AvTradeoff.astro` plots and scenario page with Epoch 2 swept latency budgets
-- [Redesign Voice AI pages with audio waveforms, curated overview, and simpler bars](/quest/m3/redesign-voice-pages-for-humans.md) - sibling Voice scenario and cell page redesign
+- [Redesign Voice AI pages with audio waveforms, curated overview, and simpler bars](/quest/m6/redesign-voice-pages-for-humans.md) - sibling Voice scenario and cell page redesign
