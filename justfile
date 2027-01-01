@@ -57,8 +57,15 @@ check *args:
 	quest test --tier pr {{args}}
 
 # Run full gate-tier checks (pre-push / CI).
+[positional-arguments]
 ci *args:
-	quest test --tier gate --all {{args}}
+	#!/usr/bin/env bash
+	set -euo pipefail
+	if [[ "$(uname -s)" != "Linux" ]]; then
+	    echo "error: just ci runs Linux netns/netem gate suites; run just check locally or just ci on Linux." >&2
+	    exit 1
+	fi
+	quest test --tier gate --all "$@"
 
 # Grade the full pinned Voice corpus with the live recognizer.
 voice-verify *args:

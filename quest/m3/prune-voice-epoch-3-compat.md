@@ -73,6 +73,10 @@ Implementation steps:
     staged-epoch selection (selecting `registry.STAGED` when set, otherwise
     running with no override so `unittest.skipIf` skips cleanly) so Voice
     Epoch 5 gets live staged coverage automatically.
+- **Clean up temporary `AGENTS.md` Epoch 3 vs. 4 caveats**:
+  - Remove the temporary Voice Epoch 3 clauses from `AGENTS.md` Rule 2
+    (`Voice Epoch 3 requires ...`) and Rule 4 (`(Voice Epoch 3 gates
+    cell.profile == "clean" only)`).
 - **Preserve published Epoch 1 & 3 immutability** (`AGENTS.md` Rule 6):
   - Do **not** touch `profiles/voice-epoch-1/`, `profiles/voice-epoch-3/`, or
     their SHA-256 locks in `profiles/LOCK.json`.

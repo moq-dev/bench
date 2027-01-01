@@ -4,12 +4,11 @@
 
 Fix verified infrastructure, publisher, Cloudflare Worker, and test-cache bugs:
 restore advertised `aarch64-darwin` local `publish`/`site` execution, enforce
-the `moq-modules.lockMatches` guard in `devShells.publish`, prevent silent
-`@moq/net` worklet omission in `publish/bundle.py`, fix `publish/report.py` /
-`publish/__main__.py` / `runner/quick.py` edge-case crashes, harden R2 upload
-ordering and `site/worker/index.ts` `Range`/`HEAD` handling, and close
-`test_cache.py` / `quest.toml` blind spots that currently drop `grader/`
-wrapper scripts from 11 task cache keys.
+the `moq-modules.lockMatches` guard in `devShells.publish`, fix
+`publish/report.py` / `publish/__main__.py` / `runner/quick.py` edge-case
+crashes, harden R2 upload ordering and `site/worker/index.ts` `Range`/`HEAD`
+handling, and close `test_cache.py` / `quest.toml` blind spots that currently
+drop `grader/` wrapper scripts from 11 task cache keys.
 
 ## Plan
 
@@ -18,7 +17,7 @@ hunt):
 
 - ✅ Group these small, surgical publish/infra/cache fixes into one `[M]` quest
   rather than creating 6 separate `[XS]` quests, keeping each subsystem cleanly
-  covered with unit tests (`publish/test_bundle.py`, `publish/test_publish.py`,
+  covered with unit tests (`publish/test_publish.py`,
   `site/test/worker.test.ts`, `test_cache.py`).
 - ✅ Collapse the 16 hand-enumerated `grader/voice/*.py` path lists in
   `quest.toml` to `grader/voice/**` / `grader/**` once `test_cache.py` traces
@@ -43,17 +42,6 @@ Implementation steps:
     `devShells.publish` (`flake.nix:155`), preventing stale FOD `node_modules`
     from silently feeding `publish/bundle.py` on local `--override-input moq`
     or stale pins.
-- **`publish/bundle.py` `@moq/net` worklets & edge-case proofs**:
-  - In `publish/bundle.py:257`, collect discovered worklets across all
-    `PACKAGES` (including `@moq/net`) so discovered `@moq/net` worklets are
-    never silently dropped from `lazy_assets`, while keeping the
-    `yielded zero worklet assets` fail-closed assertion (`publish/bundle.py:279-281`)
-    strictly on `("@moq/watch", "@moq/publish")` so non-worklet packages like
-    `hls.js`, `livekit-client`, and current `@moq/net` do not fail the build.
-  - Add tests in `publish/test_bundle.py` for `@moq/net` worklet bundling,
-    cross-package worklet stem collision disambiguation, named `{ x }` /
-    `{ x as y }` worklet imports, and path-traversal rejection in
-    `_input_path()` / `discover_worklets()`.
 - **`publish/report.py`, `publish/__main__.py`, and `runner/quick.py` bugs**:
   - In `publish/report.py:303`, replace eager
     `data["groups"].get("budget", data["groups"]["dropout"])` with lazy lookup
@@ -103,6 +91,7 @@ Implementation steps:
 
 ## Related
 
+- [Simplify @moq worklet discovery in publish/bundle.py](/quest/m3/simplify-bundle-worklet-discovery.md) - owns `@moq/net` worklet collection and regex worker-scanner removal in `publish/bundle.py`
 - [Harden capture, resume, and publish verification parity and anti-tamper evidence binding](/quest/m3/harden-runner-publish-verification-parity.md) - sibling publish/runner verification parity work
 
 ## Required
