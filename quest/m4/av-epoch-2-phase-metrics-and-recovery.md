@@ -32,8 +32,12 @@ run `2026-12-29T2219Z-588435b`):
   (matching `video.recovery.*`), rather than declared `at_s` times.
 - ✅ Keep `grader/video.py` strictly black-box over media files: compute
   per-phase media metrics in the grader and compute per-phase
-  `link.bitrate_bps` in `publish/run.py` from the retained `wire_series.jsonl`
-  kernel counters (matching whole-run `link.bitrate_bps`).
+  `link.bitrate_bps` from kernel boundary counter snapshots taken in
+  `runner/transport.py` (using the port-filtered `media_delivered` counters
+  when cross-traffic such as `tcp-bloat` is active, and matching whole-run
+  `scored()` counters otherwise) rather than summing the shared outer queue in
+  `wire_series.jsonl`, so competing TCP Cubic bytes are never miscounted as
+  media and the three phase byte deltas sum to whole-run `scored_bytes`.
 - ✅ Assign phase membership unambiguously (documented in `grader/README.md`):
   source frame ID (`frame_id * FRAME_MS`) partitions `frames_received_pct`,
   `vmaf.mean`, and `resolution_histogram` (so dip frames delayed across the
@@ -62,11 +66,17 @@ Implementation steps:
     delayed dip frames stay charged to `during_drop` coverage (never pushing
     `post_recovery` above 100%), and Epoch 2 phase partitions match injected
     step profiles.
-- **Publisher & Site (`publish/run.py`, `publish/report.py`, `publish/synthetic.py`, `site/`)**:
-  - Compute per-phase kernel-counted `link.bitrate_bps` in `publish/run.py`
-    from `wire_series.jsonl` over the same applied `[drop_ms, recovery_ms)`
-    windows and aggregate all per-phase metrics across seeds into Epoch 2
-    `run.json` (with staged `schema_version` bump).
+- **Runner, Publisher & Site (`runner/transport.py`, `publish/run.py`, `publish/report.py`, `publish/synthetic.py`, `site/`)**:
+  - Snapshot kernel delivered-byte counters in `runner/transport.py` at the
+    applied phase boundaries (`warmup_ms`, `drop_ms`, `recovery_ms`, `end_ms`)
+    using the same media-only (`clsact` `media_delivered`) vs link counter
+    selection as whole-run `scored()`, recording per-phase delivered bytes in
+    `impairment.report.json` so `tcp-bloat` never counts competing TCP Cubic
+    bytes as media; add an invariant test verifying phase delivered bytes sum
+    to whole-run `scored_bytes`.
+  - Compute per-phase `link.bitrate_bps` in `publish/run.py` from those
+    boundary readings and aggregate all per-phase metrics across seeds into
+    Epoch 2 `run.json` (with staged `schema_version` bump).
   - Render compact phase summaries (`Pre → Dip → After`) in `results.md` and
     Epoch 2 scenario/cell drill-downs in `site/`, keeping Epoch 1 rendering
     untouched.
