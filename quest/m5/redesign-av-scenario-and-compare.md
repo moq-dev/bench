@@ -41,4 +41,4 @@ The overview shipped first. It supplies `Row.astro` (one call as a line),
 ## Related
 
 - [Render A/V latency-budget frontiers on bench.moq.dev](/quest/m4/av-latency-frontier-site.md) - adds Epoch 2's swept budgets to the labeled plots
-- [Redesign Voice AI scenario and cell pages to match the new overview](/quest/m6/redesign-voice-pages-for-humans.md) - the same change for Voice
+- [Redesign Voice AI scenario and cell pages to match the new overview](/quest/m5/redesign-voice-pages-for-humans.md) - the same change for Voice

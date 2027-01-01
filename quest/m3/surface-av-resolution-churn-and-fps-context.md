@@ -78,5 +78,6 @@ Implementation steps:
 
 ## Related
 
-- [Redesign A/V scenario and compare pages for scannability and progressive disclosure](/quest/m6/redesign-av-scenario-and-compare.md) - coordinates progressive disclosure layout on A/V scenario pages
+- [Redesign A/V home and overview pages for humans](/quest/m5/redesign-av-home-for-humans.md) - aligns overview methodology drawer and per-row metadata without adding an above-the-fold banner conflict
+- [Redesign A/V scenario and compare pages for scannability and progressive disclosure](/quest/m5/redesign-av-scenario-and-compare.md) - coordinates progressive disclosure layout on A/V scenario pages
 - [Add per-phase dynamic metrics for stepped A/V scenarios in Epoch 2](/quest/m4/av-epoch-2-phase-metrics-and-recovery.md) - adds per-phase resolution and latency breakdowns in Epoch 2

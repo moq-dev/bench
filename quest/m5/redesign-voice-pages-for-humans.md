@@ -41,5 +41,5 @@ pen in `site/src/lib/pen.ts`, and the completeness scale in
 
 ## Related
 
-- [Redesign A/V scenario, cell, and comparator pages to match the new overview](/quest/m6/redesign-av-scenario-and-compare.md) - the same change for Video
+- [Redesign A/V scenario, cell, and comparator pages to match the new overview](/quest/m5/redesign-av-scenario-and-compare.md) - the same change for Video
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - its `rebinds`, `seed_links`, and `downlink.added_delay_ms` fields must keep working

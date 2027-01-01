@@ -72,7 +72,7 @@ Implementation steps:
     (The `aec_segment` `"residual echo"` shadowing fix in
     `grader/voice/score.py:645` changes `voice-timeline.jsonl` output and is
     therefore gated strictly to Voice Epoch 5+ in
-    `/quest/m5/voice-epoch-5-grader-fixes.md` so published Voice Epochs 1, 3,
+    `/quest/m6/voice-epoch-5-grader-fixes.md` so published Voice Epochs 1, 3,
     and 4 remain 100% immutable per Rule 6.)
 - **Unify duplicated registries/clocks and prune dead code in `grader/`**:
   - Refactor `grader/voice/registry.py` to consume `Epoch`, `epochs`,
@@ -103,7 +103,7 @@ Implementation steps:
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - touches `profiles/LOCK.json` and `grader/voice/calibrate.py`
 - [Add missing grader randomized oracles and gate A/V Epoch 2 alignment fix](/quest/m4/add-grader-oracles-and-staged-alignment-fixes.md) - companion A/V Epoch 2+ alignment fix and randomized oracles
-- [Gate Voice Epoch 5 alignment, downlink grid, underruns, and AEC timeline fixes](/quest/m5/voice-epoch-5-grader-fixes.md) - companion Voice Epoch 5+ formula and `aec_segment` fixes
+- [Gate Voice Epoch 5 alignment, downlink grid, underruns, and AEC timeline fixes](/quest/m6/voice-epoch-5-grader-fixes.md) - companion Voice Epoch 5+ formula and `aec_segment` fixes
 
 ## Required
 

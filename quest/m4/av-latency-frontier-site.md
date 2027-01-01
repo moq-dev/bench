@@ -62,4 +62,4 @@ Implementation steps:
 ## Related
 
 - [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - end-to-end Epoch 2 site build and cutover
-- [Redesign A/V scenario, cell, and comparator pages to match the new overview](/quest/m6/redesign-av-scenario-and-compare.md) - subsequent `m6` site redesign preserves these Epoch 2 frontier polylines and stack labels
+- [Redesign A/V scenario, cell, and comparator pages to match the new overview](/quest/m5/redesign-av-scenario-and-compare.md) - subsequent `m5` site redesign preserves these Epoch 2 frontier polylines and stack labels
