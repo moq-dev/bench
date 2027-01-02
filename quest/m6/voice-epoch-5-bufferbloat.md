@@ -94,12 +94,14 @@ Implementation steps:
     counters in `impairment.report.json`.
 - **Publish & Voice site presentation** (`publish/`, `site/`):
   - Update `publish/voice.py`, `publish/synthetic_voice.py`,
-    `site/src/lib/voice/run.ts`, `site/src/components/voice/Home.astro`, and
-    `site/src/components/voice/Tradeoff.astro` so `caller-bloat` (with its
-    100 ms / 1 s / 5 s budget lanes) and `tts-bloat` render cleanly beside
-    `blackout-1500` and `tts-blackout-1500-mid` (neutral presentation, paired
-    speech-coverage/WER/entity metrics, and playable `conversation.wav`,
-    preserving retained Voice Epochs 1–4 rendering).
+    `site/src/lib/voice/run.ts`, `site/src/components/voice/Home.astro`
+    (extending its hand-drawn `glyph()` helper for `uplink-bloat` /
+    `downlink-bloat` cross-traffic groups), and `site/src/components/voice/Tradeoff.astro`
+    (if retained after `m5/redesign-voice-pages-for-humans.md`) so
+    `caller-bloat` (with its 100 ms / 1 s / 5 s budget lanes) and `tts-bloat`
+    render cleanly beside `blackout-1500` and `tts-blackout-1500-mid` (neutral
+    presentation, paired speech-coverage/WER/entity metrics, and playable
+    `conversation.wav`, preserving retained Voice Epochs 1–4 rendering).
 - **Tests & live validation**:
   - Add unit tests in `runner/test_voice.py`, `runner/test_voice_netem.py`,
     `publish/test_publish.py`, and `site/test/voice.test.ts` covering staged

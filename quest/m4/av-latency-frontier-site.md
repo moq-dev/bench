@@ -25,20 +25,23 @@ Implementation steps:
   - Update `site/src/lib/data.ts` to type optional `base_scenario`, `preset`,
     `min_latency_ms`, and `max_latency_ms` fields on A/V `Scenario` entries
     (preserving retained Epoch 1 `run.json` parsing without those fields).
-  - Add parent-scenario grouping helpers in `site/src/lib/views.ts` (mirroring
-    `tests()` / `settings()` in `site/src/lib/voice/run.ts`) so suite overview
-    cards and matrix navigation show `av-bloat` once while surfacing its swept
-    budget tiers inside the scenario page, and still generating direct routes
-    for each swept cell's detail view, timeline, raw JSON, and side-by-side MP4.
+  - Add parent-scenario grouping helpers in `site/src/lib/views.ts` and
+    `site/src/lib/video.ts` (`networks(run)`, mirroring `tests()` / `settings()`
+    in `site/src/lib/voice/run.ts`) so `/video/` (`Video.astro`'s `Choice`
+    pills, `Row` lines, and `Faces` grid) shows `av-bloat` once while surfacing
+    its swept budget tiers inside the scenario page, and still generating direct
+    routes for each swept cell's detail view, timeline, raw JSON, and
+    side-by-side MP4.
 - **Plot neutral per-stack frontier curves in `site/src/components/AvTradeoff.astro`**:
   - When a scenario has swept budget variants, render all measured budgets for
     each adapter (default + any supported `interactive`, `game-stream`,
     `live-2s` cells) on the shared `Video delay vs. frozen picture` and
     `Delivered bitrate vs. VMAF` plots.
   - Connect each adapter's medoid points across budgets with a thin
-    protocol-colored polyline ordered by latency budget, adding concise
-    collision-avoiding stack/budget labels alongside subtle individual seed
-    dots, summarizing budgets via `budgetFacts()` in tooltips, and retaining
+    protocol-colored polyline ordered by latency budget, reusing or preserving
+    the collision-avoiding stack/budget labels from `m5`'s
+    `redesign-av-scenario-and-compare.md` alongside subtle individual seed dots,
+    summarizing budgets via `budgetFacts()` in tooltips, and retaining
     lowest-coverage annotations and paired freeze/offered bitrate context
     (`AGENTS.md` Rules 6–7; zero opaque composite rankings).
   - Ensure stock single-point rows (`hls-ll`, `hls-classic`, and WebRTC on

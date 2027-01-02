@@ -22,11 +22,15 @@ shipped first. It supplies `Row.astro` (one call as a line), `Faces.astro`, the
 pen in `site/src/lib/pen.ts`, and the completeness scale in
 `site/src/lib/severity.ts`.
 
-- **Lines that play:** draw each clip on the scenario and cell pages as the
-  overview does, with the exact seed's outage shaded, a playhead while it plays,
-  and click to seek. Decode the clip in the browser when it is first needed, so
-  the build does not fetch every recording. Keep the plain play button until
-  then, and when decoding fails.
+- **Lines that play (backed by `traces.json` + unified playback controller):**
+  draw each clip on the scenario and cell pages from precomputed `traces.json`
+  (delivered by
+  [Precompute verified visual traces in publish and remove public HTTP scraping from site builds](/quest/m5/precomputed-visual-traces.md),
+  eliminating browser-side WAV decoding), with the exact seed's outage shaded.
+  Unify `site/src/scripts/preview.ts` and `site/src/scripts/channels.ts` into
+  one shared media-row playback controller so `/voice/` overview, scenario, and
+  cell waveforms (as well as `/video/` lines) all share a paused-aware `.now`
+  playhead, click-to-seek on the drawn line, and accessible controls.
 - **Echo (`/voice/aec/`):** lead with each stack's canceller, line, and
   struck-out transcript. Move ERLE, AECMOS, and the seed spread into tooltips.
 - **Scenario page:** lead with transcript, line, and two numbers (delay, and
@@ -38,6 +42,10 @@ pen in `site/src/lib/pen.ts`, and the completeness scale in
 - **Tests:** a drawn clip always matches its player's seed, a shortfall always
   shows beside its number, and every metric is still in the page.
 - Update `site/README.md`, then run `just check` and `just site`.
+
+## Required
+
+- [Precompute verified visual traces in publish and remove public HTTP scraping from site builds](/quest/m5/precomputed-visual-traces.md) - supplies precomputed per-seed Voice waveforms in `traces.json` so scenario and cell pages never decode raw WAVs in the browser
 
 ## Related
 

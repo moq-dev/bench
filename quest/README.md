@@ -21,13 +21,16 @@ can be built and verified in parallel without weakening benchmark integrity.
 - [m3](/quest/m3/README.md): Voice Epoch 4 cutover, Epoch 3 compat pruning,
   adapter/runner/publisher integrity hardening, and `#355` Clean-gate failure
   forensics.
-- [m4](/quest/m4/README.md): A/V Epoch 2 (**scope frozen**) — playback arms
-  (MoQ JS QMux WebSocket, LL-HLS, classic HLS), static consumer JS bundle-size
-  comparison, MoQ bounded auto-delay and `av-bloat` latency-budget sweeps, and
-  shared competing-TCP bufferbloat (`tcp-bloat`).
-- [m5](/quest/m5/README.md): hand-drawn site redesign — carry the look of the
-  shipped splash, Video, and Voice pages into the scenario, cell, and comparator
-  pages, while coloring only objective delivery completeness and interruption.
+- [m4](/quest/m4/README.md): A/V Epoch 2 (**scope frozen**) — *Tears of Steel*
+  source clip (schema `16`), playback arms (MoQ JS QMux WebSocket, LL-HLS,
+  classic HLS), static consumer JS bundle-size comparison, MoQ bounded
+  auto-delay and `av-bloat` latency-budget sweeps, per-phase dynamic metrics,
+  and shared competing-TCP bufferbloat (`tcp-bloat`).
+- [m5](/quest/m5/README.md): hand-drawn site redesign — precomputed verified
+  `traces.json` (retiring build-time HTTP scraping), plus carrying the look of
+  the shipped splash, Video, and Voice pages into the scenario, cell, and
+  comparator pages while coloring only objective delivery completeness and
+  interruption.
 - [m6](/quest/m6/README.md): Voice Epoch 5 — competing-TCP bufferbloat
   scenarios (`caller-bloat`, `tts-bloat`) contrasting sustained 1.5 s FIFO
   queue bloat against hard blackouts, plus Epoch 5 grader fixes.
@@ -35,15 +38,16 @@ can be built and verified in parallel without weakening benchmark integrity.
   bisection — nightly `just quick` upstream tracking against `moq-dev/moq`
   `main` and one-command deterministic `git bisect` tooling.
 - [m8](/quest/m8/README.md): upstream `moq` `0.23.x` Rule 8 adapter
-  retirements and native Rattle `moq` cutover — remove `RUST_LOG` scraping,
-  `Symbol.for("@moq/watch/rendered")`, the custom `voice-moq-js`
-  WebCodecs/libav loop, and `adapters/voice-moq-native/` (dropping Cargo from
-  `flake.nix`), then adopt upstream native Rattle/`snek` `moq` flake packages
-  without Cargo `buildFeatures` overrides.
-- [m9](/quest/m9/README.md): 1-to-many relay fan-out and scaling suite
-  (`10 → 100 → 1,000` heterogeneous viewers vs. SFUs, WHEP, LL-HLS, and HLS).
-- [m10](/quest/m10/README.md): A/V Epoch 3 — multi-content deterministic
-  corpora (60 fps gaming, sharp-text screen share), deterministic real-world
-  cellular/Wi-Fi packet-trace replays, and WHEP playback arm.
-- [m11](/quest/m11/README.md): Voice Epoch 6 — multi-speaker/accent corpus,
-  MoQ browser Wasm AEC (`moq#14139`), and track-swap barge-in (`STFU`).
+  retirements — remove `RUST_LOG` scraping, `Symbol.for("@moq/watch/rendered")`,
+  the custom `voice-moq-js` WebCodecs/libav loop, and `adapters/voice-moq-native/`
+  (dropping Cargo from `flake.nix`).
+- [m9](/quest/m9/README.md): CI, caching, and dev-cycle efficiency — decouple
+  A/V and Voice cache scopes, cache Nix devShell closures, `moq-js` builds,
+  `bundle.py`, and synthetic clips, decouple suite release refs, and tier heavy
+  live matrices onto a unified scheduled nightly job.
+
+Longer-term North-Star bets (1-to-many fan-out scaling, A/V Epoch 3
+multi-content/trace/WHEP, Voice Epoch 6 multi-speaker/Wasm AEC/STFU, and
+upstream native Rattle `moq` flake cutover) remain tracked in `VISION.md` and
+will be planned into quests once their preceding epochs and upstream
+prerequisites land.

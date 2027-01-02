@@ -21,20 +21,16 @@ Decided 2026-12-27 (maintainer, `/quest-import` for
 
 Implementation steps:
 
-- **Pin `hls.js` offline via Nix** (`flake.nix`, `quest.toml`):
-  - Add a fixed-output Nix derivation pinning `hls.js` (matching the pattern in
-    `adapters/webrtc-livekit-sfu/client.nix` with `package.json` + `bun.lock` +
-    `outputHash`) and expose it in `flake.nix` (e.g. `BENCH_HLS_JS`; reuse the
-    same Nix package if
-    Add static consumer JS bundle-size comparison
-    already added it). Add its lock/Nix files to `[repo].shell` in `quest.toml`.
+- **Reuse the pinned offline `hls.js` Nix package** (`adapters/hls-js.nix`,
+  `BENCH_HLS_JS` in `flake.nix:89,161`, already tracked in `quest.toml:14`)
+  rather than creating a duplicate derivation.
 - **Register `hls-ll` and `hls-classic` rows in the staged Epoch 2 matrix** in
   `runner/matrix.py`, `publish/catalog.json`, and `publish/synthetic.py`,
   leaving the active Epoch 1 default matrix unchanged until cutover:
   - Transports `"ll-hls-tcp"` and `"hls-tcp"`, receiver-only playback topology,
     components `("moq", "moq-relay", "hls.js", "chromium")`, browser
-    presentation, scoped to `clean`, `av-bloat`, and `cellular-step` in
-    receiver mode (`mode = "receiver"`).
+    presentation, scoped to `clean`, `av-bloat`, `cellular-step`, and
+    `tcp-bloat` in receiver mode (`mode = "receiver"`).
   - Report `applied_min_ms: null` and `applied_max_ms: null` for any latency
     bound `hls.js` does not genuinely enforce (`AGENTS.md` Rule 3).
   - If live `hls-classic` runs show that `profiles/epoch-2/`'s `warmup_s`,

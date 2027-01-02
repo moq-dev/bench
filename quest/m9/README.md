@@ -1,18 +1,31 @@
-# m9: 1-to-many relay fan-out and scaling suite
+# m9: CI, caching, and dev-cycle efficiency
 
 ## Goal
 
-Measure MoQ's primary structural advantage beyond 1:1 calls (`VISION.md`
-North-Star Bet #3): 1-to-many relay fan-out and server CPU, peak RSS, join
-time, and tail-latency/freeze/VMAF scaling across `10 → 100 → 1,000`
-heterogeneous viewers comparing `moq-relay` against WebRTC SFUs (LiveKit,
-mediasoup), WHEP, LL-HLS, and classic HLS under deterministic Linux netns
-impairments.
+Cut local pre-push gate CPU burn, host live-slot/RAM contention, and dedicated
+`public-bench` CI VM hours without weakening any benchmark integrity gate,
+cache-soundness invariant, or workflow security boundary: decouple A/V and
+Voice cache scopes, cache Nix devShell closures, `moq-js` builds, `bundle.py`,
+and synthetic FFmpeg clips, decouple per-suite release refs, and tier heavy
+multi-scenario live matrices onto a unified scheduled nightly job alongside
+`m7`'s upstream `quick` tracking.
 
 ## Plan
 
-Start with a concrete harness design spike proving deterministic Linux netns
-fan-out and heterogeneous impairment isolation on one dedicated benchmark host
-without violating `host.py` contention budgets (`AGENTS.md` Rules 2 & 5), then
-split the settled contender rows, grader/resource contracts, and site views
-into independently landable quests.
+Moved out of `m3` (2027-01-02 maintainer audit) so `m3` stays focused on Voice
+Epoch 4 cutover, Epoch 3 pruning, integrity hardening, and `#355` forensics,
+while every CI/dev-cycle optimization here stays cleanly tracked and ordered
+after Voice Epoch 4 cutover.
+
+Workflow security boundary (`site/test/workflow.test.ts`, decided 2027-01-02
+by maintainer):
+- Allow a `push`-to-`main` (path-filtered) trigger **strictly** for the
+  secret-isolated `.github/workflows/nix-cache.yml` build/push workflow,
+  enforced explicitly in `site/test/workflow.test.ts`.
+- Unify scheduled nightly execution with
+  [m7](/quest/m7/nightly-upstream-quick-tracking.md): run both scheduled
+  nightly `quest test --tier nightly --all` sweeps and Sun–Thu upstream
+  `runner.quick` tracking under one coordinated `bench.yml` Sun–Thu nightly
+  schedule and `concurrency: { group: bench, cancel-in-progress: false,
+  queue: max }` contract (zero extra `schedule` workflows and zero widening of
+  the `public-bench` runner group).

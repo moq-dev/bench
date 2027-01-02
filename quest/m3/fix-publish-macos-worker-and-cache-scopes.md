@@ -19,12 +19,14 @@ hunt):
   rather than creating 6 separate `[XS]` quests, keeping each subsystem cleanly
   covered with unit tests (`publish/test_publish.py`,
   `site/test/worker.test.ts`, `test_cache.py`).
-- ✅ Collapse the 16 hand-enumerated `grader/voice/*.py` path lists in
-  `quest.toml` to `grader/voice/**` / `grader/**` once `test_cache.py` traces
-  CLI wrappers automatically, eliminating the maintenance drift that caused 11
-  runner/live tasks to miss `grader/voice/grade`, `grader/grade`, and
-  `grader/stamp` (rejected: manually appending the three missing paths to 11
-  hand-maintained lists).
+- ✅ Keep `test_cache.py` blind-spot fixes surgical here (dotted `-m` package
+  detection and tracing extensionless `grader/` CLI wrappers + bash helper
+  scripts) and add only the missing CLI wrapper paths to affected `quest.toml`
+  entries without widening globs to `grader/**`; full cross-suite cache scope
+  decoupling and explicit non-test narrowing live in
+  [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m9/decouple-suite-cache-scopes-and-drop-all-from-ci.md)
+  (decided 2027-01-02 audit reconciliation — rejected: widening `quest.toml` to
+  `grader/**` here and undoing `m9` suite decoupling).
 
 Implementation steps:
 
@@ -83,16 +85,17 @@ Implementation steps:
     (`grader/grade`, `grader/stamp`, `grader/voice/grade`) launched by runner
     modules and direct script invocations inside bash test entrypoints (such as
     `site/test/run` calling `site/scripts/install` and `site/scripts/bundle`).
-  - Simplify the 16 hand-enumerated `grader/voice/*.py` path lists in
-    `quest.toml` to `grader/voice/**` / `grader/**` so all 11 affected
-    runner/live tasks include `grader/voice/grade`, `grader/grade`, and
-    `grader/stamp` in their cache keys.
+  - Add the missing `grader/voice/grade`, `grader/grade`, and `grader/stamp`
+    wrapper entries to the affected `quest.toml` tasks without widening globs
+    to `grader/**` or `grader/voice/**` (leaving cross-suite scope decoupling
+    to `/quest/m9/decouple-suite-cache-scopes-and-drop-all-from-ci.md`).
 - Run `just check` and `just ci`.
 
 ## Related
 
 - [Simplify @moq worklet discovery in publish/bundle.py](/quest/m3/simplify-bundle-worklet-discovery.md) - owns `@moq/net` worklet collection and regex worker-scanner removal in `publish/bundle.py`
 - [Harden capture, resume, and publish verification parity and anti-tamper evidence binding](/quest/m3/harden-runner-publish-verification-parity.md) - sibling publish/runner verification parity work
+- [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m9/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - owns cross-suite `quest.toml` scope decoupling and explicit non-test narrowing
 
 ## Required
 

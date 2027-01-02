@@ -30,9 +30,7 @@ Decided 2027-01-01 (maintainer, `/quest-plan` org-wide Rust exit audit):
   (rejected: rewrite `adapters/voice-moq-native/` in Rattle inside `bench`).
   Deleting the crate leaves `moq-dev/bench` with zero Rust code and zero
   bespoke native media harness (`VISION.md`, `AGENTS.md` Rule 8) while upstream
-  `moq-dev/moq` migrates `moq` and `moq-relay` to native Rattle/`snek`; track
-  the downstream flake/label cutover in
-  [/quest/m8/adopt-native-rattle-moq-flake-package.md](/quest/m8/adopt-native-rattle-moq-flake-package.md).
+  `moq-dev/moq` migrates `moq` and `moq-relay` to native Rattle/`snek`.
 
 Implementation steps:
 
@@ -120,6 +118,5 @@ Implementation steps:
 
 - [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m8/retire-moq-rust-log-scraping.md) - sibling upstream-gated native CLI/relay cleanup
 - [Simplify adapters/voice-moq-js/agent.ts onto headless Node/Bun @moq audio API](/quest/m8/simplify-voice-moq-js-agent-headless.md) - sibling upstream-gated Voice JS simplification
-- [Adopt native Rattle moq flake packages and drop Cargo buildFeatures override](/quest/m8/adopt-native-rattle-moq-flake-package.md) - follow-up cutover once upstream `moq` ships native Rattle binaries
 - [kixel-ai/rattle#248](https://github.com/kixel-ai/rattle/issues/248) - read-only `NETLINK_ROUTE` multicast watcher needed when upstream `moq-cli` moves automatic QUIC rebind to native Rattle
 - [kixel-ai/snek#951](https://github.com/kixel-ai/snek/issues/951) - hosted `mir2llvm` `symlink`/`readlink`, `sendto`/`recvfrom`, and `NETLINK_ROUTE` syscalls needed for hosted native Rattle `moq` CLI

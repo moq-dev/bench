@@ -62,7 +62,7 @@ Implementation steps (once the maintainer chooses the promotion policy below):
   - Include the seed override in `bench.yml`'s `run-name` (e.g., `rehearse av
     seeds 1` / `rehearse voice seeds 1`) so the default cutover promotion query
     (`displayTitle == "rehearse av"` or `"rehearse voice"` in
-    `publish/README.md:193-194`) NEVER matches a 1-seed rehearsal.
+    `publish/README.md:196-197`) NEVER matches a 1-seed rehearsal.
   - Cover the `run-name` distinction, `seeds=1` rejection on `run`, and
     `publish upload` refusal of rehearsal `index.json` in
     `site/test/workflow.test.ts` and `publish/test_publish.py`.
@@ -82,5 +82,5 @@ Implementation steps (once the maintainer chooses the promotion policy below):
 
 ## Related
 
-- [Push bench Nix devShell closure to binary cache to eliminate 16-minute cold CI rebuilds](/quest/m3/cache-bench-nix-devshell-in-binary-cache.md) - cuts 16m from every `rehearse` and `run` VM job
-- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - requires `just ci-release` before promoting release refs
+- [Push bench Nix devShell closure to binary cache to eliminate 16-minute cold CI rebuilds](/quest/m9/cache-bench-nix-devshell-in-binary-cache.md) - cuts 16m from every `rehearse` and `run` VM job
+- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m9/tier-heavy-live-matrices-and-calibration-async.md) - requires `just ci-release` before promoting release refs
