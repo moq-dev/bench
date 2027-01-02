@@ -47,11 +47,12 @@ Implementation steps:
   latency-budget sweeps (`interactive`, `game-stream`, `live-2s`), and
   `tcp-bloat`, and confirm:
   - Every Clean seed passes objective capture integrity gates on Epoch 2's
-    *Tears of Steel* source clip (`clip = "tears-of-steel"`, schema `16`,
-    native 1280×720, frame/audio coverage, silence floor, non-corrupt
-    VMAF/ViSQOL) without any row-specific gate exemptions (`AGENTS.md` Rule 4),
-    and `run.json` records `clip: "tears-of-steel"` with Blender Foundation
-    *Tears of Steel* attribution rendered by `site/src/lib/clip.ts`.
+    *Tears of Steel* source clip (`clip = "tears-of-steel"`, at the final
+    staged Epoch 2 `schema_version`, native 1280×720, frame/audio coverage,
+    silence floor, non-corrupt VMAF/ViSQOL) without any row-specific gate
+    exemptions (`AGENTS.md` Rule 4), and `run.json` records
+    `clip: "tears-of-steel"` with Blender Foundation *Tears of Steel*
+    attribution rendered by `site/src/lib/clip.ts`.
   - Every seed's `impairment.report.json` proves bidirectional veth traffic,
     kernel seed readback, in-place profile steps (or competing-TCP
     `delivered_bytes > 0` / `peak_backlog_bytes >= 0.8 * queue_bytes` on

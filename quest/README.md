@@ -42,12 +42,13 @@ can be built and verified in parallel without weakening benchmark integrity.
   the custom `voice-moq-js` WebCodecs/libav loop, and `adapters/voice-moq-native/`
   (dropping Cargo from `flake.nix`).
 - [m9](/quest/m9/README.md): CI, caching, and dev-cycle efficiency — decouple
-  A/V and Voice cache scopes, cache Nix devShell closures, `moq-js` builds,
-  `bundle.py`, and synthetic clips, decouple suite release refs, and tier heavy
-  live matrices onto a unified scheduled nightly job.
+  A/V and Voice cache scopes, push Nix devShell closures to binary cache,
+  decouple suite release refs, and evaluate remaining build/site caches and
+  nightly live-suite tiering conditional on measurements after `m3`'s
+  root-cause physics speedups land.
 
 Longer-term North-Star bets (1-to-many fan-out scaling, A/V Epoch 3
-multi-content/trace/WHEP, Voice Epoch 6 multi-speaker/Wasm AEC/STFU, and
-upstream native Rattle `moq` flake cutover) remain tracked in `VISION.md` and
-will be planned into quests once their preceding epochs and upstream
-prerequisites land.
+multi-content/trace/WHEP, and Voice Epoch 6 multi-speaker/Wasm AEC/STFU)
+remain in `VISION.md` and will be planned into quests once preceding epochs
+and upstream prerequisites land; any future native Rattle `moq` flake cutover
+will be planned once upstream `moq` ships non-Cargo packages.

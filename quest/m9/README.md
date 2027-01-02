@@ -5,10 +5,10 @@
 Cut local pre-push gate CPU burn, host live-slot/RAM contention, and dedicated
 `public-bench` CI VM hours without weakening any benchmark integrity gate,
 cache-soundness invariant, or workflow security boundary: decouple A/V and
-Voice cache scopes, cache Nix devShell closures, `moq-js` builds, `bundle.py`,
-and synthetic FFmpeg clips, decouple per-suite release refs, and tier heavy
-multi-scenario live matrices onto a unified scheduled nightly job alongside
-`m7`'s upstream `quick` tracking.
+Voice cache scopes, push Nix devShell closures to binary cache, decouple
+per-suite release refs, and—conditional on measurements after `m3`'s
+root-cause physics speedups land—evaluate remaining `moq-js`/bundle/synthetic
+caches and unified scheduled nightly live-matrix tiering.
 
 ## Plan
 

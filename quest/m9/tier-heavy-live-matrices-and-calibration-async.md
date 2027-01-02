@@ -45,10 +45,12 @@ Implementation steps (once the tiering policy below is settled):
     group): add a secret-free `nightly-tests` job (and `action=nightly`
     dispatch) running `quest test --tier nightly --all` on `main` under the
     same `concurrency: { group: bench, cancel-in-progress: false, queue: max }`
-    guard, updating `site/test/workflow.test.ts` (`lines 69-85`, `212`) so
-    only Friday (`0 8 * * 5`) and Saturday (`0 8 * * 6`) schedules publish
-    runs while Sun–Thu runs secret-free nightly checks (`quick` +
-    `nightly-tests`) and fails loud on regressions.
+    guard, explicitly excluding `measure`, `upload`, `build`, and `deploy` when
+    `inputs.action == 'nightly'` (matching `action == 'quick'`), and updating
+    `site/test/workflow.test.ts` so only Friday (`0 8 * * 5`) and Saturday
+    (`0 8 * * 6`) schedules publish runs while Sun–Thu and `action=nightly` run
+    only secret-free nightly checks (`quick` + `nightly-tests`) and fail loud
+    on regressions.
 - **Move `voice-netem` from `tier = "pr"` to `tier = "gate"`**:
   - Update `[tests.voice-netem]` in `quest.toml` to `tier = "gate"` so
     `just check` stays purely fast unit/contract/static checks.

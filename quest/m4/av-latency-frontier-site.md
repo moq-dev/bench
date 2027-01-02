@@ -38,12 +38,13 @@ Implementation steps:
     `live-2s` cells) on the shared `Video delay vs. frozen picture` and
     `Delivered bitrate vs. VMAF` plots.
   - Connect each adapter's medoid points across budgets with a thin
-    protocol-colored polyline ordered by latency budget, reusing or preserving
-    the collision-avoiding stack/budget labels from `m5`'s
-    `redesign-av-scenario-and-compare.md` alongside subtle individual seed dots,
-    summarizing budgets via `budgetFacts()` in tooltips, and retaining
-    lowest-coverage annotations and paired freeze/offered bitrate context
-    (`AGENTS.md` Rules 6–7; zero opaque composite rankings).
+    protocol-colored polyline ordered by latency budget, adding concise
+    collision-avoiding stack and budget labels (`interactive`, `game-stream`,
+    `live-2s`) alongside subtle individual seed dots (preserved by `m5`'s
+    subsequent `redesign-av-scenario-and-compare.md`), summarizing budgets via
+    `budgetFacts()` in tooltips, and retaining lowest-coverage annotations and
+    paired freeze/offered bitrate context (`AGENTS.md` Rules 6–7; zero opaque
+    composite rankings).
   - Ensure stock single-point rows (`hls-ll`, `hls-classic`, and WebRTC on
     un-swept budgets) render cleanly on the same axes without cluttering labels.
 - **Scenario detail tables & budget switcher**:

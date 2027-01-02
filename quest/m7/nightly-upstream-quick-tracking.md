@@ -99,7 +99,9 @@ Implementation steps:
     - the `quick` job holds zero secrets, never feeds `upload`/`build`/
       `deploy`, and never uploads an artifact named `run`,
     - only Friday (`0 8 * * 5`) and Saturday (`0 8 * * 6`) schedules trigger
-      `measure` + `upload` publication, while Sun–Thu triggers `quick` only.
+      `measure` + `upload` publication, while Sun–Thu (`0 8 * * 0-4`) triggers
+      only secret-free nightly jobs (`quick`, and `nightly-tests` once `m9`
+      adds it) and never `measure` or `upload`.
   - Add unit tests in `runner/test_runner.py` for `runner/quick.py`'s
     `--out-md` paired output, revision provenance, `moq-js-direct` A/V
     selection, and resilient reporting when one suite fails a Clean gate.

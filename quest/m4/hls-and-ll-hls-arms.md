@@ -22,7 +22,7 @@ Decided 2026-12-27 (maintainer, `/quest-import` for
 Implementation steps:
 
 - **Reuse the pinned offline `hls.js` Nix package** (`adapters/hls-js.nix`,
-  `BENCH_HLS_JS` in `flake.nix:89,161`, already tracked in `quest.toml:14`)
+  `BENCH_HLS_JS` in `flake.nix`, already listed in `[repo].shell` of `quest.toml`)
   rather than creating a duplicate derivation.
 - **Register `hls-ll` and `hls-classic` rows in the staged Epoch 2 matrix** in
   `runner/matrix.py`, `publish/catalog.json`, and `publish/synthetic.py`,

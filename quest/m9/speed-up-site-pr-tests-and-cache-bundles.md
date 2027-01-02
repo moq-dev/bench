@@ -18,9 +18,9 @@ Decided 2027-01-01 (agent, `/quest-plan` from 7-day ClickHouse telemetry audit):
   for `BENCH_PUBLIC` synthetic and unknown-schema refusals, and `runs()`
   returning `[]` on an empty store), and one real `BENCH_PUBLIC=1` Astro
   rejection smoke test, while moving the remaining 14 cold multi-epoch and
-  single-suite Astro build assertions (`data.test.ts:162-205, 240-241,
-  296-303`, `pages.test.ts:178, 452`) into a dedicated `site-compat`
-  `gate`-tier task (`site/test/compat.test.ts`) rather than dropping their
+  single-suite Astro build assertions in `site/test/data.test.ts` and
+  `site/test/pages.test.ts` into a dedicated `site-compat` `gate`-tier task
+  (`site/test/compat.test.ts`) rather than dropping their
   rendered-HTML, canonical-link, and `noindex` assertions.
 - ✅ Cache `publish/bundle.py` (`bundle-sizes.json`) via `runner/build_cache.py`
   keyed on Nix store paths (`BENCH_MOQ_SRC`, `BENCH_MOQ_MODULES`,
@@ -58,15 +58,15 @@ Implementation steps:
     deterministic MP4 bytes across invocations and worktrees without repeated
     `libx264` encoding.
 - **Split cold multi-build Astro matrix out of PR-tier `site` into `site-compat`**:
-  - In `site/test/data.test.ts`, test `runs()` (`site/src/lib/data.ts:313`)
+  - In `site/test/data.test.ts`, test `runs()` (`site/src/lib/data.ts`)
     directly in-process for `unknown` schema and `synthetic` under
     `BENCH_PUBLIC=1` (refusals) and `empty` under `BENCH_PUBLIC=1` (returns
     `[]`), and keep one real `BENCH_PUBLIC=1` Astro build rejection smoke test
     in `data.test.ts`.
   - Move the multi-epoch retained-site and single-suite rendered-HTML Astro
-    build tests (`data.test.ts:162-205, 237-277, 281-306` — video-only,
-    Voice-only, empty, retained-A/V, `retained(1)`, `retained(3)`, `grown`,
-    `reaches`, `beyond`, Epoch 4 placement — and `pages.test.ts:178, 452`)
+    build tests (`data.test.ts` — video-only, Voice-only, empty, retained-A/V,
+    `retained(1)`, `retained(3)`, `grown`, `reaches`, `beyond`, Epoch 4
+    placement — and the two full `build(...)` tests in `pages.test.ts`)
     verbatim into `site/test/compat.test.ts` so every canonical-link,
     `noindex`, and page assertion stays enforced.
   - Add `[tests.site-compat]` (`tier = "gate"`, `dev_shell = "publish"`) in

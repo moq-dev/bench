@@ -17,15 +17,16 @@ client-side WAV decoding.
 
 Decided 2027-01-02 (maintainer, `/quest-plan` 24h PR audit of `#359`):
 
-- ✅ Emit compact `traces.json` (~100–150 KB covering **every** seed of every
-  cell, vs ~70–80 MB of raw 48 kHz stereo WAVs) alongside `run.json` in
-  `publish`, list it in `files.json`, and have `publish pull` fetch
-  `traces.json` directly from R2 (using `Bucket`'s authenticated, retried S3
-  client). For already-published immutable R2 runs that predate `traces.json`
-  (`AGENTS.md` Rule 6: never mutate published runs), `publish pull` fetches
-  `files.json` + the required `timeline.jsonl` / `conversation.wav` objects
-  directly from R2, verifies every object's SHA-256 against `files.json`, and
-  materializes `traces.json` locally into `BENCH_DATA` (rejected: keep
+- ✅ Emit compact `traces.json` (hundreds of KB uncompressed—or smaller with
+  base64-packed `uint8` levels—covering **every** seed of every cell, vs
+  ~70–80 MB of raw 48 kHz stereo WAVs) alongside `run.json` in `publish`, list
+  it in `files.json`, and have `publish pull` fetch `traces.json` directly from
+  R2 (using `Bucket`'s authenticated, retried S3 client). For already-published
+  immutable R2 runs that predate `traces.json` (`AGENTS.md` Rule 6: never
+  mutate published runs), `publish pull` fetches `files.json` + the required
+  `timeline.jsonl`, `conversation.wav`, and `reply.wav` objects directly from
+  R2, verifies every object's SHA-256 against `files.json`, and materializes
+  `traces.json` locally into `BENCH_DATA` (rejected: keep
   `site/scripts/evidence.ts` scraping public `https://bench.moq.dev` with
   retries/hashing, which still leaves a production recovery deadlock if a bad
   Worker deploy returns 5xx and still forces browser-side WAV decoding on
@@ -45,9 +46,13 @@ Implementation steps:
     - **A/V**: `stretches` (`[{from, to, size}]` using the exact `grader/video.py`
       `playout_start` / `playout_end` / `freeze` arithmetic already proved
       equivalent to `site/src/lib/video.ts:stretches()` to `5e-10`).
-    - **Voice**: `seconds` plus quantized stereo 148-bucket RMS envelopes
-      (`said` and `heard`, e.g. rounded `0..1` floats or `0..1000` integers so
-      the full 200+ cell × 3 seed Voice matrix stays ~100 KB).
+    - **Voice**: for each seed, store separate uplink (`conversation.wav`) and
+      downlink/reply (`reply.wav`, when present) envelopes using **fixed-duration
+      time buckets** (e.g., 50 ms RMS bins with `bucket_ms`, `seconds`, and
+      compact base64 `uint8` or quantized `said`/`heard` arrays, never dropping
+      seeds or buckets to hit an arbitrary byte cap). Fixed-duration buckets
+      let overview charts resample clips of unequal duration onto a shared
+      `seconds` time axis cleanly so speech always aligns with outage shading.
   - Generate `traces.json` in `publish/__main__.py:publish()` alongside
     `report.build_report(...)`, include its SHA-256 and byte length in
     `files.json`, and upload it as an immutable object before `run.json`.
@@ -64,11 +69,22 @@ Implementation steps:
       `<prefix>/traces.json` from R2 and write it to `output/<prefix>/traces.json`.
     - If `<prefix>/traces.json` returns 404 (immutable pre-cutover published
       run), read `<prefix>/files.json` from R2, download only the needed
-      `timeline.jsonl` / `conversation.wav` files directly from R2 via
-      `Bucket.read_bytes()`, verify each downloaded payload's SHA-256 against
-      `files.json` (failing loud on any mismatch or missing entry), compute
-      `traces.json` via `publish/traces.py`, and write it to
+      `timeline.jsonl`, `conversation.wav`, and `reply.wav` files directly from
+      R2 via `Bucket.read_bytes()`, verify each downloaded payload's SHA-256
+      against `files.json` (failing loud on any mismatch or missing entry),
+      compute `traces.json` via `publish/traces.py`, and write it to
       `output/<prefix>/traces.json`.
+- **Release cutover (`publish/README.md#promoting-a-release`)**:
+  - Changing the files that `publish pull` hands to `build` (making `site/`
+    require `traces.json` and removing `evidence.ts`) is a **release cutover**
+    per `publish/README.md`: in `.github/workflows/bench.yml`, scheduled and
+    `run` jobs run `publish pull` from `release/bench` while `build` always
+    checks out `main`.
+  - After this PR merges to `main` (well clear of the weekly Friday `0 8 * * 5`
+    and Saturday `0 8 * * 6` crons), rehearse every cron-enabled suite on that
+    `main` commit and fast-forward `release/bench` (or promote before the next
+    cron) so `release/bench`'s `publish pull` always writes `traces.json`
+    before `main`'s `build` runs.
 - **Switch `site/` to `traces.json` and delete `site/scripts/evidence.ts`**:
   - Replace raw file reads in `site/src/lib/evidence.ts`, `site/src/lib/video.ts`,
     and `site/src/lib/voice/chart.ts` with typed, validated `traces.json`
@@ -83,7 +99,10 @@ Implementation steps:
   - Add unit tests in `publish/test_publish.py` proving:
     - A/V `traces.py` stretches match `grader/video.py` freeze totals across
       synthetic and edge-case timelines,
-    - Voice `traces.py` 148-bucket stereo RMS envelopes match `wav()`/`loudness()`,
+    - Voice `traces.py` fixed-duration stereo RMS envelopes (both uplink
+      `conversation.wav` and downlink `reply.wav`) match `wav()`/`loudness()`,
+      and resampling clips of unequal duration onto a shared chart time axis
+      keeps speech aligned with outage shading,
     - `publish pull` uses `traces.json` directly when present in R2,
     - `publish pull` falls back to `files.json`-verified R2 raw files when
       `traces.json` is 404, and **refuses** any SHA-256 mismatch,

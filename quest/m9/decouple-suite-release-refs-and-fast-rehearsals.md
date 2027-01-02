@@ -62,7 +62,7 @@ Implementation steps (once the maintainer chooses the promotion policy below):
   - Include the seed override in `bench.yml`'s `run-name` (e.g., `rehearse av
     seeds 1` / `rehearse voice seeds 1`) so the default cutover promotion query
     (`displayTitle == "rehearse av"` or `"rehearse voice"` in
-    `publish/README.md:196-197`) NEVER matches a 1-seed rehearsal.
+    `publish/README.md` under `Promoting a release`) NEVER matches a 1-seed rehearsal.
   - Cover the `run-name` distinction, `seeds=1` rejection on `run`, and
     `publish upload` refusal of rehearsal `index.json` in
     `site/test/workflow.test.ts` and `publish/test_publish.py`.
