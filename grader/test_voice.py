@@ -314,8 +314,9 @@ class Registry(unittest.TestCase):
 
     def test_max_latency_scenarios_keep_their_base_kind(self):
         kinds = registry._kinds(registry.ACTIVE)
-        self.assertEqual(kinds["blackout-500-mid-max-150"], "uplink-blackout")
-        self.assertEqual(kinds["clean-max-3000"], "clean")
+        limits = (100, 5000) if registry.ACTIVE >= 4 else (150, 3000)
+        self.assertEqual(kinds[f"blackout-500-mid-max-{limits[0]}"], "uplink-blackout")
+        self.assertEqual(kinds[f"clean-max-{limits[1]}"], "clean")
 
     def test_non_mapping_sections_are_rejected(self):
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
@@ -596,7 +597,7 @@ class VoiceGolden(unittest.TestCase):
             path = Path(folder) / "timestamps.json"
             receipts = dict(origin_ms=0, received=[dict(sample=0, received_ms=5)])
             path.write_text(json.dumps(receipts))
-            with self.assertRaisesRegex(ValueError, "invalid voice timestamps"):
+            with voice_epoch(3), self.assertRaisesRegex(ValueError, "invalid voice timestamps"):
                 agent_clock(path, 960, 0)  # Epoch 3 has no playout clock to fall back on.
             with voice_epoch(4):
                 for floor in (None, -1, 0.5, True):
@@ -659,7 +660,7 @@ class VoiceGolden(unittest.TestCase):
                     self.assertAlmostEqual(heard - arrived, (480 + lookahead) % 960 / 48, delta=0.1)
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (20, 3))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (23, 4))
         self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, max(epoch.schema_version for epoch in registry.EPOCHS.values()) + 1)))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
@@ -1431,7 +1432,8 @@ class VoiceCorpus(CorpusFixture):
     def test_rebind_requires_observed_time_and_word_onsets(self):
         self.conversation()
         self.meta.update(rebind_ms=250)
-        for scenario in ("nat-rebind", "nat-rebind-max-150", "nat-rebind-max-3000"):
+        limits = (100, 5000) if registry.ACTIVE >= 4 else (150, 3000)
+        for scenario in ("nat-rebind", *(f"nat-rebind-max-{limit}" for limit in limits)):
             self.meta["scenario"] = scenario
             with self.subTest(scenario=scenario), self.assertRaisesRegex(ValueError, "word_timestamps_ms"):
                 self.run_grade(self.mic)
@@ -1448,7 +1450,7 @@ class VoiceCorpus(CorpusFixture):
 
     def test_clips_keep_the_waits_and_both_turns(self):
         self.conversation()
-        self.meta["scenario"] = "tts-blackout-500"
+        self.meta["scenario"] = "tts-blackout-500-mid" if EPOCH >= 4 else "tts-blackout-500"
         # Neither end records while it waits. The last 300 ms of each turn come 2 s after the rest.
         half = 300 * 48
         self.clock("timestamps.json", 1000, [(0, 1080), (300, 3380)])

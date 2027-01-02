@@ -323,22 +323,24 @@ class VoiceRunner(Isolated):
 
     def test_epoch_profiles_and_seeds(self):
         cells = list(voice_matrix())
-        self.assertEqual(len(cells), 187)
-        self.assertEqual(len(matrix.voice_profiles()), 30)
+        expected = (207, 32) if registry.SELECTED.number >= 4 else (187, 30)
+        self.assertEqual((len(cells), len(matrix.voice_profiles())), expected)
         self.assertFalse(any(name.startswith("cellular-") for name in matrix.voice_profiles()))
         self.assertEqual(VOICE_SEEDS, (1, 2, 3))
         self.assertIn("nat-rebind", {cell.profile for cell in cells})
         for cell in cells:
             self.assertIn("seed = 3", cell.profile_text(3))
         # Every caller test runs at the same three limits, which change nothing else. The limit does not cover replies.
-        self.assertEqual(matrix.VOICE_DEFAULT_LATENCY_MS, 750)
+        default_limit = 1000 if registry.SELECTED.number >= 4 else 750
+        limits = (100, 5000) if registry.SELECTED.number >= 4 else (150, 3000)
+        self.assertEqual(matrix.VOICE_DEFAULT_LATENCY_MS, default_limit)
         tests = {name for name in matrix.POLICY["scenarios"] if name != "aec" and not name.startswith("tts-")}
         self.assertEqual(tests, {"clean", "nat-rebind", *(f"blackout-{ms}-{at}" for ms in (500, 1500) for at in ("mid", "end")),
                                  *(f"cold-connect-{rtt}" for rtt in (20, 80, 200))})
-        sweep = {f"{name}-max-{limit}": (name, limit) for name in tests for limit in (150, 3000)}
+        sweep = {f"{name}-max-{limit}": (name, limit) for name in tests for limit in limits}
         self.assertEqual(set(matrix.voice_profiles()), {*matrix.POLICY["scenarios"], *sweep})
         for name, (default, limit) in sweep.items():
-            self.assertEqual(latency_budget(scenario_policy(default)), 750)
+            self.assertEqual(latency_budget(scenario_policy(default)), default_limit)
             self.assertEqual(scenario_policy(name), {**scenario_policy(default), "max_latency_ms": limit})
             self.assertEqual(VoiceCell("moq-js-direct", name).profile_text(1), VoiceCell("moq-js-direct", default).profile_text(1).replace(default, name))
 
@@ -347,8 +349,10 @@ class VoiceRunner(Isolated):
             return tomllib.loads(VoiceCell("ws-opus", name).profile_text(2))[way].get("steps", [])
 
         dropout = lambda start, end: [dict(at=start, bits_per_second=1_000_000, loss=1.0), dict(at=end, bits_per_second=1_000_000, loss=0.0)]
-        self.assertEqual(steps("blackout-500-end"), dropout("5.5s", "6s"))
-        self.assertEqual(steps("tts-blackout-2000", "down"), dropout("0.5s", "2.5s"))
+        end, stop = ("5.65s", "6.15s") if registry.SELECTED.number >= 4 else ("5.5s", "6s")
+        self.assertEqual(steps("blackout-500-end"), dropout(end, stop))
+        long_tts = "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-2000"
+        self.assertEqual(steps(long_tts, "down"), dropout("0.5s", "2s" if registry.SELECTED.number >= 4 else "2.5s"))
         for name in matrix.voice_profiles():
             policy = scenario_policy(name)
             if "blackout_ms" in policy:
@@ -445,9 +449,11 @@ class VoiceRunner(Isolated):
         for name, profiles in rows.items():
             self.assertEqual(profiles & swept, set() if not matrix.VOICE_ROWS[name].budgeted else swept, name)
             self.assertLessEqual({"blackout-500-mid", "blackout-1500-mid", "blackout-1500-end"}, profiles)
-        with patch.object(matrix, "VOICE_SWEPT_LATENCY_MS", (150, 750)), self.assertRaisesRegex(ValueError, "repeats another: .*-max-750"):
+        duplicate = 1000 if registry.SELECTED.number >= 4 else 750
+        with patch.object(matrix, "VOICE_SWEPT_LATENCY_MS", (duplicate, 750)), self.assertRaisesRegex(ValueError, rf"repeats another: .*-max-{duplicate}"):
             matrix.validate_profiles()
-        copy = {**matrix.POLICY["scenarios"], "tts-blackout-501": scenario_policy("tts-blackout-500")}
+        short_tts = "tts-blackout-500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-500"
+        copy = {**matrix.POLICY["scenarios"], "tts-blackout-501": scenario_policy(short_tts)}
         with patch.dict(matrix.POLICY, scenarios=copy), self.assertRaisesRegex(ValueError, "repeats another: tts-blackout-501"):
             matrix.validate_profiles()
 
@@ -538,14 +544,18 @@ class VoiceRunner(Isolated):
                     for key in ("up_bytes", "down_bytes"):
                         self.assertGreaterEqual(samples[-1][key] - samples[0][key], report["media_bytes"])
                 path = folder / "adapter.json"
-                for field, bad in (("codec", "pcm16"), ("max_latency_ms", 0), ("media_interface", "veth-fake"),
-                                   ("hop", {**json.loads(path.read_text())["hop"], "local": "127.0.0.1:9"})):
-                    data = json.loads(path.read_text())
+                data = json.loads(path.read_text())
+                row = matrix.VOICE_ROWS[name]
+                options = dict(mode="sender", max_latency_ms=matrix.VOICE_DEFAULT_LATENCY_MS,
+                               expected_interface="veth-c", epoch=registry.SELECTED.number)
+                verify_adapter(path, row, **options)
+                for field, bad, error in (("codec", "pcm16", "codec"), ("max_latency_ms", 0, "caller.max_latency_ms"),
+                                          ("media_interface", "veth-fake", "media_interface"),
+                                          ("hop", {**data["hop"], "local": "127.0.0.1:9"}, "endpoint")):
                     wrong = self.root / "wrong.json"
                     wrong.write_text(json.dumps({**data, field: bad}))
-                    with self.assertRaises(ValueError):
-                        verify_adapter(wrong, matrix.VOICE_ROWS[name],
-                                       mode="sender", max_latency_ms=750, expected_interface="veth-c")
+                    with self.subTest(field=field), self.assertRaisesRegex(ValueError, f"field={error} "):
+                        verify_adapter(wrong, row, **options)
 
     def adapter(self, name, **update):
         row = matrix.VOICE_ROWS[name]
@@ -1190,7 +1200,8 @@ class VoiceRunner(Isolated):
             report.write_text(json.dumps({**good_report(), "epoch": EPOCH - 1}))
             with self.assertRaisesRegex(ValueError, "changed evidence"):
                 index(self.root, completed)
-            with self.assertRaisesRegex(ValueError, "unsupported voice report schema"):
+            expected = "missing or invalid voice provenance text_normalizer_version" if EPOCH >= 4 else "unsupported voice report schema"
+            with self.assertRaisesRegex(ValueError, expected):
                 index(self.root, {**completed, (cell, seed): bundle.fingerprint(path)})
 
     def test_index_carries_contention_rerun_provenance(self):
@@ -1202,9 +1213,10 @@ class VoiceRunner(Isolated):
 
     def test_only_live_capture_keeps_a_second_of_step_margin(self):
         from adapters.voice_live import Live
+        long_tts = "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-2000"
 
         def check(output, *, adapter):
-            (output / VoiceCell(adapter, "tts-blackout-2000").path / "1").mkdir(parents=True)
+            (output / VoiceCell(adapter, long_tts).path / "1").mkdir(parents=True)
             self.verify_rebind(scheduled_ms=0, timestamp_ms=999)
             with self.assertRaisesRegex(ValueError, "delta_ms=1000 limit_ms=1000"):
                 self.verify_rebind(scheduled_ms=0, timestamp_ms=1000)
@@ -1212,7 +1224,7 @@ class VoiceRunner(Isolated):
         with (patch.object(netns, "STEP_LATE_MS", 100), patch("runner.test_build.build"),
               patch("adapters.voice_live.live_slot", return_value=nullcontext()) as slot,
               patch.object(run, "run_voice", side_effect=check) as capture):
-            Live.capture(self.root, [VoiceCell("ws-opus", "tts-blackout-2000")])
+            Live.capture(self.root, [VoiceCell("ws-opus", long_tts)])
             slot.assert_called_once_with(pool=Live.SLOT_POOL)
             capture.assert_called_once()
             with self.assertRaisesRegex(ValueError, "delta_ms=100 limit_ms=100"):
@@ -1222,8 +1234,10 @@ class VoiceRunner(Isolated):
         path = self.root / "impairment.report.json"
         report = {"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
                   "pids": {"caller": 2, "agent": 3},
-                  "veth": {"up_bytes": 250, "down_bytes": 250}, "rebinds": 1, "verify": True, "exit_code": 0,
-                  "phase_evidence": [dict(phase=0, counter=250, scheduled_ms=scheduled_ms, timestamp_ms=timestamp_ms)],
+                  "veth": {"up_bytes": 250, "down_bytes": 250}, "rebinds": 1, "rebind_verified": True, "verify": True, "exit_code": 0,
+                  "anchor_ms": 0, "rebind_ms": 0.5, "rebind_detected_ms": None,
+                  "phase_evidence": [dict(phase=0, rebind=True, counter=250, scheduled_ms=scheduled_ms,
+                                           requested_ms=0.5, rebound_ms=0.5, timestamp_ms=timestamp_ms)],
                   "raw": {way: {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250, "options": {"seed": 2}}}
                           for way in ("up", "down")}}
         path.write_text(json.dumps({**report, **update}))
@@ -1235,7 +1249,7 @@ class VoiceRunner(Isolated):
         for pids in (None, dict(caller=2, agent=0), dict(caller=2, agent=2), dict(impaired=2, peer=3)):
             with self.subTest(pids=pids), self.assertRaisesRegex(ValueError, "field=pids"):
                 self.verify_rebind(pids=pids)
-        for bad in (dict(rebinds=0), dict(exit_code=-15)):
+        for bad in ((dict(rebinds=0),) if registry.SELECTED.number < 4 else ()) + (dict(exit_code=-15),):
             with self.assertRaises(ValueError):
                 self.verify_rebind(**bad)
         # Early, never scheduled, and as late as the limit.
@@ -1448,8 +1462,9 @@ class StagedRebind(Isolated):
             for rebinds in (0, 1):
                 with self.subTest(change=change, rebinds=rebinds), self.assertRaisesRegex(ValueError, f"field={field}"):
                     self.verify_rebind(**{**good, "rebinds": rebinds, **change})
+        # An explicit null is valid above, but the field itself is required.
         with self.assertRaisesRegex(ValueError, "field=rebind_detected_ms"):
-            self.verify_rebind(**self.MOVED)
+            verify_kernel_rebind(self.MOVED)
         with self.assertRaisesRegex(ValueError, "field=rebind_verified"):
             verify_kernel_rebind(dict(phase_evidence=[]))
 

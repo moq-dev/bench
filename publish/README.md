@@ -164,7 +164,7 @@ shares nothing with the ones that hold a token:
 
 ### Rehearsing a staged Voice epoch
 
-Before changing the active Voice epoch, dispatch a rehearsal on `main` with the staged number.
+Before changing the active Voice epoch, dispatch a rehearsal on `main` with the candidate number. This example shows the rehearsal used for Epoch 4.
 
 ```bash
 gh workflow run bench.yml -R moq-dev/bench -f action=rehearse -f suite=voice -f epoch=4
@@ -200,8 +200,8 @@ Never force the push. If GitHub refuses it, `release/bench` has left `main`, and
 **Some changes on `main` are a cutover.** These are any change to the `moq` pin in `flake.lock`, an active epoch, an active
 `SCHEMA_VERSION` or an active matrix, to a stage or input of `ci/measure` or `ci/upload`, or to the files that `pull`
 hands to the site. Publish or close out any [kept run](#when-publishing-fails) before landing one, since `main` can't
-publish it afterwards. Then rehearse every suite with a cron and promote **before the next cron**. Otherwise the cron
-seals a run that `main` can't publish.
+publish it afterwards. Then rehearse both suites and promote **before the next scheduled run** (Friday for A/V or
+Saturday for Voice, both at 08:00 UTC). Otherwise that run seals results that `main` can't publish.
 
 Any other change can wait on `main`. A staged epoch that leaves all of those alone needs no compatibility branch in an
 adapter just to keep the cron safe, once `release/bench` is at a clean commit.

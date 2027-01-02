@@ -15,15 +15,18 @@ import numpy as np
 from adapters.live_slots import live_slot, pool_size
 from adapters.voice_live import StagedRebind
 from grader.audio import RATE, STEP, locate, read_wav, write_wav
-from grader.voice.clock import _clock
+from grader.voice.clock import _clock, agent_clock, playout_floor
+from grader.voice import registry
 from runner import netns
 from runner.build_test_helpers import built
 from runner.test_voice import blame_host, fixture_inputs, grade_evidence, graded_by, idle_sample
 from runner.voice import run
-from runner.voice.matrix import POLICY, VoiceCell
+from runner.voice.matrix import POLICY, VOICE_SWEPT_LATENCY_MS, VoiceCell
 
 ROWS = ("moq-native-direct", "moq-native-relay")
-SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-mid-max-150", "blackout-1500-mid-max-3000", "tts-blackout-2000", "nat-rebind")
+TTS_LONG = "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-2000"
+SCENARIOS = ("clean", "cold-connect-200", *(f"blackout-1500-mid-max-{limit}" for limit in VOICE_SWEPT_LATENCY_MS), TTS_LONG,
+             *(("nat-rebind",) if registry.SELECTED.number < 4 else ()))
 
 
 def stamp(_, source):
@@ -38,7 +41,8 @@ def stamp(_, source):
 def coverage(source, work, key, capture, timestamps):
     """Return the share of 10 ms intervals of the asset found in the capture."""
     reference, played = read_wav(source / f"{POLICY[key]}.wav"), read_wav(work / capture)
-    clock, _ = _clock(work / timestamps, len(played))
+    manifest = json.loads((work / "adapter.json").read_text())
+    clock = agent_clock(work / timestamps, len(played), playout_floor(manifest)).heard
     matches = locate(reference, played, clock)
     intervals = range(0, len(reference), STEP)
     return 100 * sum(i in matches for i in intervals) / len(intervals)
@@ -107,10 +111,10 @@ class Live(unittest.TestCase):
             self.assertGreaterEqual(report["unsent_share"], 0.5)
             self.assertGreater(heard["down"], 0)
 
-        self.each("tts-blackout-2000", check)
+        self.each(TTS_LONG, check)
 
     def test_max_latency_reaches_the_call(self):
-        for budget in (150, 3000):
+        for budget in VOICE_SWEPT_LATENCY_MS:
             self.each(f"blackout-1500-mid-max-{budget}", lambda manifest, _, heard: (
                 self.assertEqual(manifest["max_latency_ms"], budget), self.assertGreater(heard["up"], 0)))
 
@@ -118,6 +122,7 @@ class Live(unittest.TestCase):
         self.each("cold-connect-200", lambda manifest, _, heard: (
             self.assertGreater(heard["up"], 0), self.assertEqual(manifest["connects"], 1)))
 
+    @unittest.skipIf(registry.SELECTED.number >= 4, "Epoch 4 covers nat-rebind in StagedRebind")
     def test_rebind_migrates(self):
         def check(manifest, report, heard):
             self.assertEqual(report["rebinds"], 1)

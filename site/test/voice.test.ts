@@ -26,6 +26,7 @@ import { acceptVoice, rawVoice, read, voice as run, site, texts, voices } from "
 
 const dist = join(site, "dist");
 const html = await read(dist);
+const callerLimits = [100, 1000, 5000];
 const at = (path: string) => html.get(path) ?? "";
 const cells = Object.entries(run.cells).map(([path, cell]) => {
 	const [adapter, scenario] = path.split("/");
@@ -42,8 +43,15 @@ const [LATE, ARRIVED, WRONG, HEARD] = [
 ];
 
 test("the Voice matrix drops cellular scenarios and blackouts cover both directions", () => {
-	expect(Object.keys(run.scenarios)).toHaveLength(30);
-	expect(cells).toHaveLength(187);
+	expect(run.epoch).toBe(4);
+	expect(Object.keys(run.scenarios)).toHaveLength(32);
+	expect(cells).toHaveLength(207);
+	expect(run.groups.reply.scenarios).toEqual([
+		"tts-blackout-500-start",
+		"tts-blackout-500-mid",
+		"tts-blackout-1500-start",
+		"tts-blackout-1500-mid",
+	]);
 	expect(run.groups.cellular).toBeUndefined();
 	for (const [name, scenario] of Object.entries(run.scenarios)) {
 		if (!scenario.blackout_ms) continue;
@@ -215,14 +223,11 @@ test("every caller test runs at the same max latencies, and a stack without one 
 		for (const test of own) {
 			const shown = bars(at(page(test.name)));
 			const up = run.scenarios[test.name].direction === "up";
-			expect([test.name, test.limits.map(({ ms }) => ms)]).toEqual([test.name, up ? [150, 750, 3000] : [750]]);
+			expect([test.name, test.limits.map(({ ms }) => ms)]).toEqual([test.name, up ? callerLimits : [1000]]);
 			for (const [adapter, { label, budgeted }] of Object.entries(run.adapters)) {
 				seen.add(budgeted);
 				const names = settings(run, adapter, test);
-				expect([adapter, names.map(({ ms }) => ms)]).toEqual([
-					adapter,
-					up && budgeted ? [150, 750, 3000] : [undefined],
-				]);
+				expect([adapter, names.map(({ ms }) => ms)]).toEqual([adapter, up && budgeted ? callerLimits : [undefined]]);
 				const wanted = names.map(({ name, ms }) => [name, `${label}${ms ? `, ${time(ms)} max latency` : ""}`]);
 				const found = shown.filter((bar) => bar.adapter === adapter && names.some(({ name }) => name === bar.scenario));
 				expect(found.map(({ scenario, title }) => [scenario, title])).toEqual(wanted);
@@ -291,7 +296,7 @@ test("the chart has every caller test, with one call per protocol and max latenc
 	const own = takes(run, tests(run, run.groups.dropout.scenarios)[0]).filter(
 		({ adapter }) => run.adapters[adapter].budgeted,
 	);
-	expect(own.map(({ ms }) => ms)).toEqual([150, 750, 3000]);
+	expect(own.map(({ ms }) => ms)).toEqual(callerLimits);
 });
 
 test("every stack has an answer for every test at every max latency, and a face only for what was heard", () => {
@@ -585,7 +590,7 @@ test("each seed's dropout is drawn where that seed had it", async () => {
 
 test("a test says the whole range of moments its seeds dropped at", () => {
 	const scenario = structuredClone(run.scenarios["blackout-500-mid"]);
-	expect(conditions(scenario)).toContain("100% loss from 2.5 s to 3 s");
+	expect(conditions(scenario)).toContain("100% loss from 2.5–2.85 s to 3–3.35 s");
 	const moved = (by: number) => {
 		const links = structuredClone(scenario.links);
 		for (const { steps } of [links.up, links.down]) for (const step of steps) step.at_s += by;

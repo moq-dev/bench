@@ -343,12 +343,17 @@ class Runner(Folder):
         failed.write_text(json.dumps({"video": {"vmaf": {"mean": 1}}}))
         self.assertNotIn("invalid A/V quick report path", render_summary(self.root / "quick"))
 
-    def test_quick_follows_the_selected_epoch(self):
+    def test_quick_follows_the_active_epoch(self):
         script = "import json; from runner import quick; print(json.dumps([quick.VOICE_PROFILES, [name for name, _ in quick.VOICE_METRICS]]))"
-        found = {epoch: json.loads(subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).parents[1], env={**os.environ, "BENCH_VOICE_EPOCH": epoch},
-                                                  check=True, capture_output=True, text=True).stdout) for epoch in "34"}
-        self.assertEqual([profiles[2] for profiles, _ in found.values()], ["tts-blackout-2000", "tts-blackout-1500-mid"])
-        self.assertEqual(set(found["4"][1]) - set(found["3"][1]), {"added delay (ms)", "reply audio", "reply gaps"})
+        environment = {name: value for name, value in os.environ.items() if name != "BENCH_VOICE_EPOCH"}
+        found = json.loads(subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).parents[1], env=environment,
+                                          check=True, capture_output=True, text=True).stdout)
+        self.assertEqual(found[0][2], "tts-blackout-1500-mid")
+        self.assertIn("added delay (ms)", found[1])
+        retired = subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).parents[1],
+                                 env=environment | {"BENCH_VOICE_EPOCH": "3"}, capture_output=True, text=True)
+        self.assertNotEqual(retired.returncode, 0)
+        self.assertIn("not an active or staged Voice epoch", retired.stderr)
 
     def test_quick_summary_filters_selected_plan(self):
         extra = self.root / "quick/voice/moq-js-direct/blackout-1500-mid/sender/1/report.json"
@@ -1871,8 +1876,9 @@ class Commands(unittest.TestCase):
         self.maxDiff = None
         self.assertEqual({str(Path(*cell.path.parts[1:])): self.sent(transport.LINKS, tomllib.loads(cell.profile(3)), staged)
                           for cell in matrix()}, expected["av"])
-        self.assertEqual({name: self.sent(network.LINKS, tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(3)), flat)
-                          for name in voice_profiles()}, expected["voice"])
+        actual = {name: self.sent(network.LINKS, tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(3)), flat)
+                  for name in voice_profiles()}
+        self.assertEqual(actual, expected["voice"])
 
     def test_staged_av_epoch_reaches_capture_supervisor_environment(self):
         with patch.dict(os.environ, {"BENCH_AV_EPOCH": "2"}):
