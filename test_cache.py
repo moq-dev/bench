@@ -133,7 +133,7 @@ INSTALL = ("package.json", "package-lock.json", "bun.lock", ".npmrc")
 # These files enter through scripts, CLI arguments and browser routes, outside language imports.
 def runtime_inputs(name):
     if name == "quest-check":
-        yield from map(Path, ("quest.toml", "AGENTS.md", "CLAUDE.md", "flake.nix", "flake.lock"))
+        yield from map(Path, ("quest.toml", "AGENTS.md", "flake.nix", "flake.lock"))
         for path in FILES:
             if path.parts[0] in (".agents", ".claude") and path.name == "SKILL.md":
                 yield path
