@@ -52,12 +52,20 @@ const CAME: Record<string, string> = {
 	downlink: "downlink.latency_ms.p95",
 };
 
+/** Metrics whose own null readout ("never" / "cut short") already states the outage. */
+const SELF_OUTAGE = new Set([
+	...Object.values(CAME),
+	"uplink.speech_arrived_ms",
+	"downlink.ttfa_ms",
+	"downlink.added_delay_ms",
+]);
+
 /** The calls of a cell that were lost, which its medians can hide. */
 function outage(run: Pick<AnyRun, "metrics">, cell: Measured, key: string): Aside | undefined {
 	const kind = key.split(".")[0];
 	const other = CAME[kind];
 	// The number itself already says so.
-	if (!other || other === key || cell.summary[other] !== null) return undefined;
+	if (!other || SELF_OUTAGE.has(key) || cell.summary[other] !== null) return undefined;
 	if (kind === "uplink") return { text: readout(run, cell, other).text, tone: 3 };
 	const seeds = Object.values(cell.seeds);
 	const gone = seeds.filter(({ metrics }) => metrics[other] === null).length;

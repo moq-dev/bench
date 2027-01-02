@@ -240,12 +240,14 @@ def main():
     elif args.command == "report":
         report.generate(args.data_dir, args.out_dir, SUITES.values())
     else:
-        # Each run has its own folder, so make them side by side. Only laying them out must go oldest first.
-        made_up = [(suite, source, each) for suite, source in ((run, synthetic), (voice, synthetic_voice)) for each in source.RUNS]
-        with ProcessPoolExecutor(len(made_up)) as pool:
-            jobs = [pool.submit(source.made, args.output, *each) for _, source, each in made_up]
-            for (suite, _, _), job in zip(made_up, jobs):
-                lay_out(suite, args.output, *job.result())
+        # Run A/V and Voice side by side (one process per suite so @cache on clip()/conversation() stays warm),
+        # then lay out each suite oldest first.
+        sources = ((run, synthetic), (voice, synthetic_voice))
+        with ProcessPoolExecutor(len(sources)) as pool:
+            jobs = [(suite, pool.submit(source.made_all, args.output)) for suite, source in sources]
+            for suite, job in jobs:
+                for description, paths in job.result():
+                    lay_out(suite, args.output, description, paths)
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ interface Props {
 		nick: string;
 		/** When to show the row, if not always. */
 		only?: string;
-		cells: ({ href: string; tip: string; lines: string[]; answers: Record<string, Answer | undefined> } | { href?: string; gap: string; reason: string })[];
+		cells: ({ href: string; tip: string; lines: string[]; answers: Record<string, Answer | undefined> } | { href?: string; tip?: string; gap: string; reason: string })[];
 	}[];
 }
 
@@ -66,21 +66,21 @@ const SAID = ["good", "fair", "bad", "broken"];
 						{cells.map((cell, x) => (
 							<td>
 								{"gap" in cell ? (
-									cell.href ? <a href={cell.href} class="none" data-tip={cell.reason}>{cell.gap}</a> : <span class="none" title={cell.reason}>{cell.gap}</span>
+									cell.href ? <a href={cell.href} class="none" data-tip={cell.tip ?? cell.gap} data-reason={cell.reason}>{cell.gap}</a> : <span class="none" title={cell.reason}>{cell.gap}</span>
 								) : (
 									<a href={cell.href} data-tip={cell.tip} data-lines={cell.lines.join("|")}>
 										{views.map(({ id }) => {
 											const answer = cell.answers[id];
 											return answer ? (
-												<span class={`v v-${id}`}>
+												<span class={`v v-${id}${answer.tone === undefined && !answer.mark ? " plain" : ""}`}>
 													{answer.tone !== undefined ? (
 														<svg class={`face f${answer.tone}`} role="img" aria-label={SAID[answer.tone]}><use href={`#face-${answer.tone}-${(7 * y + 3 * x) % LOOKS.length}`} /></svg>
-													) : (
+													) : answer.mark ? (
 														<svg class="mark" viewBox={`0 0 ${MARK[0]} ${MARK[1]}`} aria-hidden="true">
-															{answer.mark?.faint && <path class="faint" d={answer.mark.faint} />}
-															{answer.mark?.ink && <path class:list={{ solid: answer.mark.solid }} d={answer.mark.ink} />}
+															{answer.mark.faint && <path class="faint" d={answer.mark.faint} />}
+															{answer.mark.ink && <path class:list={{ solid: answer.mark.solid }} d={answer.mark.ink} />}
 														</svg>
-													)}
+													) : null}
 													<b>{answer.text}</b>
 													{answer.beside.map(({ text, tone }) => <small class={tone === undefined ? "aside" : `f${tone}`}>{text}</small>)}
 												</span>
@@ -213,8 +213,9 @@ const SAID = ["good", "fair", "bad", "broken"];
 	}
 
 	/* Level with the numbers, which sit under a face or a mark. */
-	td .none {
-		padding-top: 3.25rem;
+	td .none,
+	td .v.plain {
+		padding-top: 3.1rem;
 	}
 
 	.v.none {

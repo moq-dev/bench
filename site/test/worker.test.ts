@@ -137,6 +137,10 @@ test("serves the site's own pages", async () => {
 	expect((await ask("")).status).toBe(200);
 	expect((await ask("llms.txt")).headers.get("content-type")).toStartWith("text/plain");
 	expect((await ask("trends/bufferbloat/clean.json")).status).toBe(200);
+	for (const old of ["bufferbloat", "bufferbloat/", "livetok-parity", "livetok-parity/"]) {
+		const redirect = await ask(old, { redirect: "manual" });
+		expect([old, redirect.status, redirect.headers.get("location")]).toEqual([old, 302, "/video/"]);
+	}
 });
 
 test("never writes", async () => {

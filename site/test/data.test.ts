@@ -13,7 +13,13 @@ test("the site knows the epochs and schemas emitted by both graders", () => {
 
 test("the staged A/V schema is readable only when selected", () => {
 	if (AV_STAGED === undefined) return;
-	const staged = { ...raw(), epoch: AV_STAGED, schema_version: AV_EPOCHS[AV_STAGED], kind: "preview" as const };
+	const staged = {
+		...raw(),
+		epoch: AV_STAGED,
+		schema_version: AV_EPOCHS[AV_STAGED],
+		kind: "preview" as const,
+		clip: "tears-of-steel",
+	};
 	const held = process.env.BENCH_AV_EPOCH;
 	try {
 		delete process.env.BENCH_AV_EPOCH;
@@ -35,6 +41,18 @@ test("credits the film each run plays", () => {
 	expect(clip(accept(raw())).title).toBe("Sintel");
 	expect(clip({ run_id: "x", clip: "tears-of-steel" }).title).toBe("Tears of Steel");
 	expect(() => clip({ run_id: "x", clip: "home-video" })).toThrow("x: unknown clip home-video");
+	expect(() => accept({ ...raw(), clip: "home-video" })).toThrow("unknown clip home-video");
+	const held = process.env.BENCH_AV_EPOCH;
+	process.env.BENCH_AV_EPOCH = "2";
+	try {
+		expect(() => accept({ ...raw(), epoch: 2, schema_version: AV_EPOCHS[2] })).toThrow("missing clip");
+		expect(accept({ ...raw(), epoch: 2, schema_version: AV_EPOCHS[2], clip: "tears-of-steel" }).clip).toBe(
+			"tears-of-steel",
+		);
+	} finally {
+		if (held === undefined) delete process.env.BENCH_AV_EPOCH;
+		else process.env.BENCH_AV_EPOCH = held;
+	}
 });
 
 test("refuses formats, epochs, schemas and kinds it does not know", () => {

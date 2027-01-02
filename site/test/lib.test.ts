@@ -6,7 +6,7 @@ import { comparison, intervals, select } from "@/lib/compare";
 import type { Metric } from "@/lib/data";
 import { alone } from "@/lib/evidence";
 import { cards, extras } from "@/lib/method";
-import { face, laps, MARK, ribbon, tally, thickness } from "@/lib/pen";
+import { face, laps, MARK, ribbon, tally, thickness, voice } from "@/lib/pen";
 import { beside, between, format, readout, type Value } from "@/lib/readout";
 import { command, hashes } from "@/lib/reproduce";
 import { companions, judge, severity, shortfalls, type Tone } from "@/lib/severity";
@@ -27,7 +27,7 @@ import {
 	TABLES,
 	tablesFor,
 } from "@/lib/views";
-import { loudness, wav } from "@/lib/voice/chart";
+import { loudness, outage as voiceOutage, wav } from "@/lib/voice/chart";
 import { keep } from "@/scripts/load";
 import { run, runs, site, voices } from "./fixture";
 
@@ -378,6 +378,17 @@ test("one lost call is never hidden by the median of the others", () => {
 			expect([key, severity(from, cell, key)]).toEqual([key, WHOLE.includes(key) ? 3 : undefined]);
 		}
 	}
+	// Reply delay metrics whose own null readout says "never" never double-print "got nothing".
+	const reply = Object.values(voices[0].cells).find(
+		(cell) =>
+			cell.status === "ok" &&
+			cell.summary["downlink.latency_ms.p95"] &&
+			cell.summary["downlink.ttfa_ms"] &&
+			!severity(voices[0], cell, "downlink.speech_coverage_pct"),
+	);
+	if (reply?.status !== "ok") throw new Error("no reply cell");
+	const lostReply = changed(changed(reply, "downlink.latency_ms.p95", null), "downlink.ttfa_ms", null);
+	expect(shortfalls(voices[0], lostReply, "downlink.ttfa_ms")).toEqual([]);
 });
 
 test("one call of a cell reads as that call alone", () => {
@@ -415,8 +426,36 @@ test("a mark is as big as its number", () => {
 		const down = [...thickness(share, 4).ink.matchAll(/[ML][\d.-]+ ([\d.-]+)/g)].map(([, y]) => Number(y));
 		return Math.max(...down) - Math.min(...down);
 	};
-	const heights = [0.2, 0.4, 0.6, 0.8, 1].map(tall);
+	const heights = [0, 0.05, 0.1, 0.15, 0.2, 0.4, 0.6, 0.8, 1].map(tall);
 	expect(heights).toEqual([...heights].sort((a, b) => a - b));
+	// Top vertices stay strictly above paired bottom vertices even at tiny shares (low VMAF), and edges clamp cleanly.
+	for (const share of [0, 0.05, 0.1, 0.15, 0.2, 0.5, 1]) {
+		const pts = [...thickness(share, 4).ink.matchAll(/[ML]([\d.-]+) ([\d.-]+)/g)].map(([, x, y]) => [
+			Number(x),
+			Number(y),
+		]);
+		const half = pts.length / 2;
+		expect(Number.isInteger(half) && half >= 2).toBeTrue();
+		for (let i = 0; i < half; i++) expect(pts[i][1]).toBeLessThan(pts[pts.length - 1 - i][1]);
+	}
+	const unsorted = ribbon(
+		[
+			{ from: 20, to: 40, size: 0.5 },
+			{ from: -5, to: 10, size: 0.1 },
+		],
+		20,
+		7,
+	);
+	expect(unsorted.ink).not.toContain("NaN");
+	expect(voice([], 100, 40, 1)).toBe("");
+	expect(voice([0.5], 100, 40, 1)).not.toContain("NaN");
+	// An unclosed 100% loss step returns undefined instead of throwing.
+	const unclosed = {
+		scenarios: {
+			bad: { links: { up: { steps: [{ at_s: 1, loss_pct: 100 }] } } },
+		},
+	} as never;
+	expect(voiceOutage(unclosed, { scenario: "bad", seed: 1 } as never)).toBeUndefined();
 	// Every mark fits its box.
 	for (const { ink } of [laps(99, 1), tally(99, 1), thickness(1, 1)])
 		for (const [, x, y] of ink.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)) {
@@ -641,7 +680,7 @@ test("the briefest picture is drawn no wider than it lasted, and a missing one i
 	const across = [...ink.matchAll(/[ML]([\d.-]+) /g)].map(([, x]) => Number(x));
 	// The outline of the pen takes up the rest.
 	expect([Math.min(...across), Math.max(...across)]).toEqual([1.5, 98.5]);
-	expect(new Set([0, 1, 2, 3].map((tone) => face(tone, 5).strokes)).size).toBe(4);
+	expect(new Set(([0, 1, 2, 3] as const).map((tone) => face(tone, 5).strokes)).size).toBe(4);
 });
 
 test("a recording keeps what was said apart from what was heard", () => {

@@ -248,7 +248,7 @@ def clip(seconds: int) -> bytes:
     text = "drawtext=text='SYNTHETIC DATA %{pts} s':fontcolor=white:fontsize=48:x=(w-tw)/2:y=(h-th)/2"
     return subprocess.check_output([
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=c=0x333333:s=1280x360:r=5:d={seconds}", "-vf", text, "-c:v", "libx264",
-        "-g", "5", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1"])
+        "-threads", "1", "-g", "5", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1"])
 
 
 def host_log(cell, seed, topology, start, seconds):
@@ -316,3 +316,8 @@ def made(output: Path, run_id: str, commit: str) -> tuple:
             del captures[cell]
     return (run.describe(captures, gaps, run_id, commit, "synthetic", run.machine()),
             {cell: root / cell.path for cell in captures})
+
+
+def made_all(output: Path) -> list:
+    """Build every synthetic A/V run in one process so the clip() cache stays warm."""
+    return [made(output, *each) for each in RUNS]
