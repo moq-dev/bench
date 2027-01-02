@@ -266,12 +266,18 @@ def host_log(cell, seed, topology, start, seconds):
     return "\n".join(rows) + "\n"
 
 
-def bundle(root: Path, salt: str = "", marked: bool = True):
+def prewarm_clips() -> dict[int, bytes]:
+    """Encode each synthetic clip duration once before fanning out across run workers."""
+    durations = {POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario] for cell in matrix()}
+    with ThreadPoolExecutor() as pool:
+        return dict(zip(durations, pool.map(clip, durations)))
+
+
+def bundle(root: Path, salt: str = "", marked: bool = True, clips: dict[int, bytes] | None = None):
     """Write a full matrix that passes every check, except that marked data can never be published."""
     completed = {}
-    # Encoding dominates and each length is its own FFmpeg, so fill the cache for all of them at once.
-    with ThreadPoolExecutor() as pool:
-        list(pool.map(clip, {POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario] for cell in matrix()}))
+    if clips is None:
+        clips = prewarm_clips()
     for cell in matrix():
         warmup, seconds = POLICY["warmup_s"], POLICY["duration_s"][cell.scenario]
         for seed in SEEDS:
@@ -291,12 +297,12 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             (path / "profile.toml").write_text(cell.profile(seed))
             (path / "host.jsonl").write_text(host_log(cell, seed, observed["topology"], 5 + warmup, seconds))
             (path / "timeline.jsonl").write_bytes(rows)
-            (path / "comparison.mp4").write_bytes(clip(warmup + seconds))
+            (path / "comparison.mp4").write_bytes(clips[warmup + seconds])
             completed[cell, seed] = fingerprint(path)
     (root / "index.json").write_text(json.dumps(index(root, completed)))
 
 
-def made(output: Path, run_id: str, commit: str) -> tuple:
+def made(output: Path, run_id: str, commit: str, clips: dict[int, bytes] | None = None) -> tuple:
     """Make one marked run, and say where each cell's evidence is. The newest run shows every kind of gap."""
     cells = list(matrix())
     failed_cell = next(
@@ -305,7 +311,7 @@ def made(output: Path, run_id: str, commit: str) -> tuple:
         if cell.adapter == "webrtc-mediasoup-sfu" and cell.mode == "receiver" and cell.scenario == "bw-drop"
     )
     root = output / "bundles" / run_id
-    bundle(root, salt=run_id)
+    bundle(root, salt=run_id, clips=clips)
     captures = {cell: {seed: run.capture(root, cell, seed)[1] for seed in SEEDS} for cell in cells}
     gaps = {}
     if run_id == RUNS[-1][0]:
@@ -316,8 +322,3 @@ def made(output: Path, run_id: str, commit: str) -> tuple:
             del captures[cell]
     return (run.describe(captures, gaps, run_id, commit, "synthetic", run.machine()),
             {cell: root / cell.path for cell in captures})
-
-
-def made_all(output: Path) -> list:
-    """Build every synthetic A/V run in one process so the clip() cache stays warm."""
-    return [made(output, *each) for each in RUNS]

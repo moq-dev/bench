@@ -74,10 +74,14 @@ const charts = tests.map((test, i) => {
 	// Only shade the caller's own row when every drawn protocol shares the same blackout window (Epoch 4 seed_links can differ per seed).
 	const windows = mapped.map(({ bad }) => (bad ? `${bad.from.toFixed(2)}:${bad.to.toFixed(2)}` : ""));
 	const sharedBad = windows.every((w) => w === windows[0]) ? mapped[0]?.bad : undefined;
+	const badSpans = mapped.flatMap(({ bad }) => (bad ? [bad] : []));
+	const kraken = badSpans.length
+		? { from: Math.min(...badSpans.map(({ from }) => from)), to: Math.max(...badSpans.map(({ to }) => to)) }
+		: undefined;
 	return {
 		test,
 		said: levels[0] && draw(levels[0][0], i),
-		kraken: mapped[0]?.bad,
+		kraken,
 		bad: sharedBad,
 		calls: mapped,
 	};

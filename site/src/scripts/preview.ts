@@ -28,6 +28,9 @@ function halt() {
 		cancelAnimationFrame(frame);
 		frame = 0;
 	}
+	if (document.fullscreenElement && (document.fullscreenElement === video || document.fullscreenElement === player)) {
+		void document.exitFullscreen?.().catch(() => {});
+	}
 	video?.pause();
 	playing?.setAttribute("aria-pressed", "false");
 	playing = undefined;
@@ -36,7 +39,13 @@ function halt() {
 }
 
 if (player && video) {
-	video.addEventListener("ended", halt);
+	video.addEventListener("ended", () => {
+		if (frame) {
+			cancelAnimationFrame(frame);
+			frame = 0;
+		}
+		position();
+	});
 	video.addEventListener("play", () => {
 		if (!frame) follow();
 	});
@@ -69,8 +78,8 @@ if (player && video) {
 			try {
 				await video.play();
 			} catch (error) {
-				// Another click may have replaced this video while it loaded.
-				if (playing !== button) return;
+				// Another click replaced this video, or the viewer paused it before playback started.
+				if (playing !== button || (error instanceof DOMException && error.name === "AbortError")) return;
 				halt();
 				button.classList.add("failed");
 				button.title = `Did not play: ${error}`;

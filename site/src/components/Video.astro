@@ -328,14 +328,14 @@ const css = [
 			margin-left: 0.75rem;
 		}
 
-		/* Only what was received has room here. */
+		/* Only what was received has room here, while keeping native video controls inside the frame. */
 		.screen {
 			aspect-ratio: 16 / 9;
 		}
 
 		.screen video {
-			width: 200%;
-			margin-left: -100%;
+			object-fit: cover;
+			object-position: right;
 		}
 
 		.net :global(.row > .gone) {

@@ -363,8 +363,3 @@ def made(output: Path, run_id: str, commit: str) -> tuple:
             del captures[cell]
     return (voice.describe(captures, gaps, run_id, commit, "synthetic", run.machine()),
             {cell: root / cell.path for cell in captures})
-
-
-def made_all(output: Path) -> list:
-    """Build every synthetic Voice run in one process so the conversation() cache stays warm."""
-    return [made(output, *each) for each in RUNS]
