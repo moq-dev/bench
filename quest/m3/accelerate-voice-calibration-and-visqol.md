@@ -7,9 +7,9 @@ Voice ViSQOL/scoring loops intrinsically fast and core-efficient — eliminating
 ~160 serial/duplicate `ffmpeg` transcodes, 3-subprocess ViSQOL overhead,
 25× `pkg-config`/`CDLL(libopus)` reloads, pure-Python `time_stretch()` loops,
 serial verification phases, and idle cores under RAM-capped ASR workers —
-reducing `voice-corpus-live` cost at the root so full calibration stays fast
-and affordable in `gate` without weakening any calibration gate (`AGENTS.md`
-Rules 4–6).
+reducing `voice-corpus-live` and `just voice-verify` cost at the root so
+nightly, release-gate, and on-demand calibration runs stay fast and core-efficient
+without weakening any calibration gate (`AGENTS.md` Rules 4–6).
 
 ## Plan
 
@@ -17,10 +17,10 @@ Decided 2027-01-02 (maintainer & orchestrator, `/quest-plan` codebase audit):
 
 - ✅ Fix the underlying subprocess churn, serialization, and Python inner loops
   in `grader/voice/calibrate.py`, `grader/audio.py`, `grader/voice/score.py`,
-  and `grader/voice/model.py` first before evaluating any tiering in
-  `/quest/m9/tier-heavy-live-matrices-and-calibration-async.md` (rejected:
+  and `grader/voice/model.py` alongside async tiering in
+  `/quest/m3/tier-heavy-live-matrices-and-calibration-async.md` (rejected:
   leaving ~160 serial `ffmpeg` transcodes and 48 serial SVR model loads
-  unfixed).
+  unfixed in nightly/release-gate and local `just voice-verify` runs).
 - ✅ Keep `aresample=16000:resampler=soxr` intact for every ViSQOL comparison
   (never substituting `resample_16k`'s 25-tap Hamming filter) so published
   ViSQOL MOS scores remain 100% bit-exact (`AGENTS.md` Rule 6).
@@ -96,4 +96,4 @@ Implementation steps:
 ## Related
 
 - [Accelerate grader alignment, perceptual DSP, and A/V video pipeline toward hardware limits](/quest/m3/accelerate-grader-alignment-dsp-and-video-pipeline.md) - companion `align.py` and `perceptual.py` speedups shared with `calibrate.py`
-- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m9/tier-heavy-live-matrices-and-calibration-async.md) - evaluates remaining tiering only after calibration and live suites are made fast
+- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - tiers `voice-corpus-live` into async `nightly` / `release-gate` while this quest cuts its root-cause runtime

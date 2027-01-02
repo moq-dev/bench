@@ -129,7 +129,6 @@ Implementation steps:
 
 ## Related
 
-- [Eliminate redundant Astro builds, FFmpeg renders, and brotli-11 re-bundling in site PR tests](/quest/m9/speed-up-site-pr-tests-and-cache-bundles.md) - evaluates whether any disk cache or `site-compat` split is still needed after these root-cause speedups land
 - [Simplify @moq worklet discovery in publish/bundle.py](/quest/m3/simplify-bundle-worklet-discovery.md) - sibling `publish/bundle.py` worklet-discovery cleanup
 - [Fix macOS publish support, flake publish guard, Worker range/HEAD, and cache scopes](/quest/m3/fix-publish-macos-worker-and-cache-scopes.md) - sibling `publish/` and `site/worker` fixes
 - [Eliminate runner batch starvation, per-capture sync/proc overhead, and bloated Nix publish shells](/quest/m3/eliminate-runner-batch-host-and-flake-overhead.md) - companion `flake.nix` `devShells.upload` split
