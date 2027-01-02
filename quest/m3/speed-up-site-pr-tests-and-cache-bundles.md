@@ -75,9 +75,16 @@ Implementation steps:
     run all non-`compat` tests in PR tier.
 - Update `test_cache.py` and verify `just check` and `just ci`.
 
+## Waiting
+
+- Maintainer: After `/quest/m3/accelerate-publish-bundle-synthetic-and-site-tests.md` lands (which parallelizes `publish/bundle.py` to ~2.5 s, removes FFmpeg `clip(seconds)` from `publish/synthetic.py`, and replaces the 16 cold 300-page Astro builds in `site/test/` with in-process + micro-fixture tests), should this quest be dropped or re-scoped onto any remaining measured gap?
+  - Drop this quest once post-fix `site` and `bundle` PR runs are fast without disk caches or a `site-compat` gate split (Recommended) - avoids adding imperative disk-cache layers or moving compat coverage out of PR tier
+  - Re-scope this quest to add only the specific caching or tiering still justified by post-fix `quest gate` measurements - keeps the option open if a measured bottleneck remains after the root-cause fixes land
+
 ## Required
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes publisher (`publish/**`) and cache inputs until the rehearsed Epoch 4 cutover completes
+- [Accelerate publish bundle, synthetic fixtures, publisher I/O, and site PR tests toward hardware limits](/quest/m3/accelerate-publish-bundle-synthetic-and-site-tests.md) - fixes `bundle.py`, removes FFmpeg from `synthetic.py`, and shrinks `site/test/` at the root first so this quest can be dropped or re-scoped on post-fix measurements
 
 ## Related
 
