@@ -10,37 +10,35 @@ compatibility branches through the cutover commit so rollback remains atomic.
 
 ## Plan
 
-- Rehearse the full staged Voice Epoch 4 matrix with `--epoch 4` on Linux and
-  `nixos`. [moq-dev/bench#332](https://github.com/moq-dev/bench/issues/332)
-  calibrated its pilot on x86_64-linux and aarch64-linux
-  (`pilot_chip_samples = 11`, `pilot_seed = 3`, `min_visqol_mos = 4.4`), and
-  `grader/voice-calibrate --verify --epoch 4` passes. Verify objective Clean
-  capture gates, `buzz_ms == 0`, 16 kbps Opus and telephone-band rejection,
-  kernel netem and NAT-rebind evidence, blackout offsets and durations,
-  `downlink.added_delay_ms` coverage pairing, and all 32 profiles / 207 cells.
-- Finish the three-seed browser AEC sweep through the unified room. Verify
-  `echoCancellation: false` for MoQ JS, paired WER/entity/ERLE/AECMOS results,
-  and that every working canceller beats the uncancelled baseline by at least
-  10 dB ERLE, stays below 60% WER, and beats the uncancelled baseline WER in
-  every seed. Keep #250 open until this evidence is complete.
-- Verify retained Voice Epochs 1 and 3 together with staged Epoch 4 through
-  the site and report compatibility build. Check every page, chart, player,
-  timeline, `llms.txt`, and `publish report` output, including older receipts
-  without embedded table metadata or `downlink.added_delay_ms`.
-- In the cutover commit, rename active-epoch profile and chart names to the
-  `tts-blackout-{500,1500}-{start,mid}` and `-max-{100,5000}` forms in
-  `runner/quick.py`, the Voice adapter live tests, `runner/test_voice*.py`,
-  `publish/test_publish.py`, `site/test/voice.test.ts`, `runner/fixtures/tc.json`,
-  and the README, runner, voice, grader, and publish documentation. Flip
-  `active = 4` in `profiles/voice/epochs.toml` only after the pre-cutover
-  rehearsal is green. Keep the Epoch 3 compatibility branches until the
-  post-merge default rehearsal is green, then remove them in a follow-up.
-- After merge, stay clear of the weekly `0 8 * * 6` cron and dispatch the
-  default Voice `rehearse`. Revert the whole cutover commit immediately if it
-  fails. Confirm every cron-enabled suite has a green default rehearsal on the
-  exact same `main` commit before fast-forwarding `release/bench`, following
-  [Promoting a release](/publish/README.md#promoting-a-release).
-- Run `just check` and `just ci`.
+- The Epoch 4 rehearsal passed on the x86_64 `nixos` runner (`rehearse voice
+  epoch 4`, run 52909635651, commit 0a3b8df8). The three-seed browser AEC
+  sweep ran separately on `azure-arm` (aarch64). Calibration verification,
+  objective Clean gates, kernel netem and NAT-rebind evidence, blackout
+  schedules, latency pairing, and the full staged matrix were green before
+  cutover.
+- The three-seed browser AEC evidence is recorded in
+  [`profiles/voice-epoch-4/calibration.md`](../../profiles/voice-epoch-4/calibration.md).
+  It includes ERLE, `uplink.wer`, `aec.double_talk_wer`, entity accuracy,
+  AECMOS, and paired speech coverage for all 15 captures. `uplink.wer` is the
+  gate column. `aec.double_talk_wer` does not separate every row in every seed.
+- The site, report, grader, runner, quick diagnostics, tests, fixtures, and
+  documentation now agree on active Epoch 4 with no staged epoch. Published
+  Epochs 1 and 3 remain immutable, and Epoch 3 compatibility branches remain
+  until the post-merge rehearsals and promotion are complete.
+- A/V runs weekly on Friday and Voice on Saturday, both scheduled for
+  08:00 UTC. GitHub can start either run hours late. After the maintainer
+  merges, dispatch default Voice and A/V rehearsals on that same `main`
+  commit. Revert the whole cutover if either fails. Once both rehearsals
+  and `just ci` pass on that commit, fast-forward `release/bench` to it
+  before the Friday Jan 8 08:00 UTC A/V run. Remove the Epoch 3 compatibility
+  branches in a follow-up after promotion.
+
+## Waiting
+
+- Maintainer (action): Keep this PR held and unqueued until the Voice run
+  scheduled for Saturday Jan 2 at 08:00 UTC has finished publishing, even
+  if it starts hours late. Then merge and follow the rehearsal, rollback
+  and promotion steps above.
 
 ## Hosts
 
@@ -49,7 +47,7 @@ compatibility branches through the cutover commit so rollback remains atomic.
 
 ## Closes
 
-- [moq-dev/bench#250](https://github.com/moq-dev/bench/issues/250) - unified AEC room and calibration
+- [moq-dev/bench#250](https://github.com/moq-dev/bench/issues/250) - unified AEC room and calibration, to close only after the three-seed evidence passes
 
 ## Related
 

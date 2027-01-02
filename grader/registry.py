@@ -23,7 +23,7 @@ def epochs(data: dict) -> tuple[dict[int, Epoch], int, int | None]:
         raise ValueError("an epoch's schemas run backwards")
     active, staged = data["active"], data.get("staged")
     if active not in epochs or staged is not None and (staged not in epochs or staged <= active):
-        raise ValueError("the active and staged epochs must be listed, the staged one last")
+        raise ValueError("the active and any staged epoch must be listed, with the staged one last")
     return epochs, active, staged
 
 

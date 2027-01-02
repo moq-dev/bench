@@ -76,7 +76,7 @@ func TestSpeakerBurstBeforeFloor(t *testing.T) {
 	start := time.Now()
 	at := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
 	s := speaker{floor: 100 * time.Millisecond}
-	// A full second arrives at once, exceeding the epoch's default 750 ms budget.
+	// A full second arrives at once before the 100 ms playout floor.
 	for i := range 50 {
 		s.push(&rtp.Packet{Header: rtp.Header{Timestamp: uint32(i * samples)}}, at(0))
 	}

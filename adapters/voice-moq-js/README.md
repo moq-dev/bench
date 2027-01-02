@@ -49,7 +49,7 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   arrival, or once everything before it has played at 48 kHz. `received` keeps the arrivals. From Epoch 4 the agent logs only those, and the
   [harness](../../runner/voice/README.md#voice-timing) works out its playout. `agent.end_receipt_lag_ms`
   shows how much longer the last packet took than the promptest one.
-- **Echo.** Voice Epoch 3 keeps the synthetic Web Audio room for its active rows. Staged Epoch 4
+- **Echo.** Voice Epoch 3 keeps the synthetic Web Audio room for its Epoch 3 compatibility rows. Epoch 4
   uses the shared PulseAudio room from `adapters/chromium/room.py`, with the browser track requesting
   `echoCancellation: false`, `noiseSuppression: false`, and `autoGainControl: false`. The complete
   `getSettings()` object is carried in `adapter.json`, and `aec_mode: "off"` records the live

@@ -2,6 +2,7 @@ import { beforeAll, expect, test } from "bun:test";
 import { EPOCHS as AV_EPOCHS, STAGED as AV_STAGED } from "@/lib/av/registry";
 import { clip } from "@/lib/clip";
 import { KNOWN } from "@/lib/data";
+import { readout } from "@/lib/readout";
 import { EPOCHS, STAGED } from "@/lib/voice/registry";
 import { accept, acceptVoice, build, data, folder, raw, rawVoice, retained, texts, voice, whole } from "./fixture";
 
@@ -99,7 +100,7 @@ test("requires the new rate and two-way blackout only in the new schemas", () =>
 	av.metrics["video.vmaf.mean"].with = ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"];
 	expect(() => accept(av)).toThrow("needs link.offered_bitrate_bps");
 	const call = rawVoice();
-	expect(call.schema_version).toBe(20);
+	expect(call.schema_version).toBe(23);
 	call.scenarios["blackout-1500-mid"].links.down.steps = [];
 	expect(() => acceptVoice(call)).toThrow("both directions");
 });
@@ -160,8 +161,11 @@ test("a Voice run without its own tables gets those of its schema", () => {
 		expect([old.epoch, "tables" in old]).toEqual([epoch, false]);
 		const { tables, metrics } = acceptVoice(old);
 		expect(tables.map((table) => table.label)).toEqual(carried.map((table) => table.label));
-		// Only epoch 3 says when the last speech arrived.
-		const missing = epoch < 3 ? ["uplink.speech_arrived_ms"] : [];
+		// Epoch 3 added the last-speech timestamp, and Epoch 4 added reply delay.
+		const missing = [
+			...(epoch < 3 ? ["uplink.speech_arrived_ms"] : []),
+			...(epoch < 4 ? ["downlink.added_delay_ms"] : []),
+		];
 		const keys = carried.flatMap((table) => table.keys).filter((key) => !missing.includes(key));
 		expect(tables.flatMap((table) => table.keys)).toEqual(keys);
 		expect(Object.keys(metrics).sort()).toEqual(keys.sort());
@@ -229,27 +233,13 @@ test("builds a preview without reply tests, and explains a max latency drawn at 
 	expect(texts(reaches.html.get("/voice/") ?? "", ".groups").join()).not.toContain("reply");
 }, 60_000);
 
-/** The synthetic run as epoch 4 has it: an added delay, and a dropout at each place in the reply. One start lost a whole reply. */
-function placed() {
+test("a reply dropout shows its start or its added delay by place, and older epochs keep theirs", async () => {
 	const voice = rawVoice();
+	const [start, mid, longStart, longMid] = voice.groups.reply.scenarios;
+	// Give the added delay a distinctive value and lose one whole reply.
 	const key = "downlink.added_delay_ms";
-	const pairs = ["downlink.speech_coverage_pct", "downlink.audio_coverage_pct", "downlink.underruns"];
-	Object.assign(voice, { epoch: 4, schema_version: EPOCHS[4] });
-	voice.metrics[key] = {
-		label: "Reply delay added",
-		short: "added",
-		unit: "ms",
-		better: "lower",
-		about: "Made up.",
-		with: pairs,
-	};
-	voice.tables[1].keys.push(key);
-	const [start, mid] = voice.groups.reply.scenarios;
-	voice.scenarios[start].placement = "start";
-	voice.scenarios[mid].placement = "mid";
-	for (const scenario of Object.values(voice.scenarios)) if (scenario.kind !== "aec") scenario.metrics.push(key);
 	for (const [name, cell] of Object.entries(voice.cells)) {
-		if (cell.status !== "ok" || name.includes("/aec/")) continue;
+		if (cell.status !== "ok" || !voice.groups.reply.scenarios.includes(name.split("/")[1])) continue;
 		const lost = name === `ws-opus/${start}/sender`;
 		for (const seed of Object.values(cell.seeds)) {
 			seed.metrics[key] = lost ? null : 4321;
@@ -258,20 +248,25 @@ function placed() {
 		cell.summary[key] = lost ? null : { median: 4321, iqr: 0, min: 4321, max: 4321 };
 		if (lost) cell.summary["downlink.ttfa_ms"] = null;
 	}
-	return { voice, start, mid };
-}
-
-test("a reply dropout shows its start or its added delay by place, and older epochs keep theirs", async () => {
-	const { voice, start, mid } = placed();
+	const older = retained(3);
 	const [now, before] = await Promise.all([
-		build({ BENCH_DATA: folder({ voice }), BENCH_VOICE_EPOCH: "4" }),
-		build({ BENCH_DATA: folder({ voice: retained(3) }) }),
+		build({ BENCH_DATA: folder({ voice }) }),
+		build({ BENCH_DATA: folder({ voice: older }) }),
 	]);
 	for (const { code, text, broken } of [now, before]) expect([code, text, broken]).toEqual([0, "", []]);
-	expect(now.llms).toContain(`charts/${start}.svg`);
-	expect(now.llms).toContain(`charts/${mid}.svg`);
+	expect(now.llms).toContain(`charts/${longStart}.svg`);
+	expect(now.llms).toContain(`charts/${longMid}.svg`);
 	expect(before.llms).toContain("charts/tts-blackout-2000.svg");
 	expect(before.llms).not.toContain("charts/tts-blackout-500.svg");
+	// The overview uses time to first audio at the start, added delay in the middle and p95 on Epoch 3.
+	const delay = (built: typeof now, run: typeof voice, scenario: string, metric: string) => {
+		const cell = run.cells[`moq-js-direct/${scenario}/sender`];
+		if (cell.status !== "ok") throw new Error("missing reply");
+		const href = `/voice/${scenario}/moq-js-direct/`;
+		const values = texts(built.html.get("/voice/") ?? "", `.faces a[href="${href}"] .v-delay b`);
+		expect(values).toEqual(Array(3).fill(readout(run, cell, metric).text));
+	};
+	delay(before, older, "tts-blackout-2000", "downlink.latency_ms.p95");
 	const reply = (built: typeof now, scenario: string) =>
 		(built.html.get(`/voice/${scenario}/`) ?? "").split('aria-labelledby="price"')[1].split("</section>")[0];
 	const bar = (scenario: string, adapter: string) => {
@@ -281,10 +276,17 @@ test("a reply dropout shows its start or its added delay by place, and older epo
 		const [at] = texts(`<a class="run"${source}</a>`, "a");
 		return { at, tip: source.match(/data-lines="([^"]*)"/)?.[1] ?? "" };
 	};
-	expect([start, mid].flatMap((scenario) => texts(reply(now, scenario), ".heads"))).toEqual([
-		expect.stringMatching(/^Added Starts \S+\sm?s Reply starts Reply lost/),
-		expect.stringMatching(/^\S+\sm?s\sReply delay added Reply lost/),
-	]);
+	for (const pair of [
+		[start, mid],
+		[longStart, longMid],
+	]) {
+		delay(now, voice, pair[0], "downlink.ttfa_ms");
+		delay(now, voice, pair[1], key);
+		expect(pair.flatMap((scenario) => texts(reply(now, scenario), ".heads"))).toEqual([
+			expect.stringMatching(/^Added Starts \S+\sm?s Reply starts Reply lost/),
+			expect.stringMatching(/^\S+\sm?s\sReply delay added Reply lost/),
+		]);
+	}
 	// The delay after the first speech is in plain sight beside it, so a fast start can't hide a stall.
 	expect(bar(start, "moq-js-direct").at).toMatch(/Reply delay added: 4\.32\s?s\s+Reply starts: /);
 	expect(bar(start, "moq-js-direct").tip).toContain("Reply delay added: 4.32");

@@ -150,7 +150,7 @@ rir_asset_id = "rir-small-room"
 acoustic_delay_ms = 80
 # Epoch 4 pilot calibration gives Chromium AEC3 a full convergence window while keeping
 # the uncancelled MoQ JS room baseline well outside the Clean floor. Evidence is in
-# calibration.md. These are staged values and do not change active Epoch 3.
+# calibration.md. These are immutable Epoch 4 values. Epoch 3 remains listed for retained runs.
 far_lead_ms = 1500
 enr_db = -6
 up = { delay = "1ms" }

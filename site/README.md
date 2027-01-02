@@ -19,7 +19,7 @@ The installer links `site/node_modules` to a shared copy under `$BENCH_CACHE_DIR
 
 `synthetic` and `preview` write every recording. `pull` leaves them in the bucket, so run `bun run evidence` after it to fetch the few that the pages draw. A build without one stops.
 
-Use `python3 -m publish preview` instead of `synthetic` to inspect local diagnostic captures. Public builds (`BENCH_PUBLIC=1`) refuse unpublished data. To rehearse a staged Voice epoch, pass `--epoch <n>` to `publish` and set `BENCH_VOICE_EPOCH=<n>` for the site build. Neither shows a staged epoch as published.
+Use `python3 -m publish preview` instead of `synthetic` to inspect local diagnostic captures. Public builds (`BENCH_PUBLIC=1`) refuse unpublished data. Voice Epoch 4 is active and none is staged. Published Epochs 1 and 3 load without an override. To preview a future staged Voice epoch, pass `--epoch <n>` to `publish` and set `BENCH_VOICE_EPOCH=<n>` for the site build. A staged epoch cannot appear as published.
 
 ## Design invariants
 

@@ -517,39 +517,23 @@ quick = { label = "made up" }
         self.assertIn("| Reply ViSQOL | Made up ms | Evidence |", found["results"])
         self.assertEqual(found["quick"][-1], ["made up", key])
 
-    def test_the_staged_epoch_gates_every_clean_limit(self):
-        if registry.STAGED is None:
-            self.skipTest("no epoch is staged")
-        script = """if True:
-            import json, sys
-            from pathlib import Path
-            from unittest.mock import patch
-            from publish import synthetic_voice, voice
-            from runner.voice import bundle
-            cells = [cell for cell in voice.matrix() if cell.adapter == "moq-js-direct" and cell.profile in ("clean", "clean-max-100", "clean-max-5000")]
-            root = Path(sys.argv[1])
-            with patch.object(bundle, "voice_matrix", lambda: cells), patch.object(voice, "matrix", lambda: cells), patch.object(synthetic_voice, "matrix", lambda: cells):
-                synthetic_voice.bundle(root, marked=False)
-            refused = {}
-            for cell in cells:
+    def test_every_clean_limit_is_gated_on_publication(self):
+        profiles = {"clean", "clean-max-100", "clean-max-5000"}
+        cells = [cell for cell in voice.matrix() if cell.adapter == "moq-js-direct" and cell.profile in profiles]
+        self.assertEqual({cell.profile for cell in cells}, profiles)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "bundle"
+        for module, name in Voice.modules:
+            self.enterContext(patch.object(module, name, return_value=cells))
+        synthetic_voice.bundle(root, marked=False)
+        for cell in cells:
+            with self.subTest(profile=cell.profile):
                 voice.capture(root, cell, 1)
                 path = root / cell.path / "1/report.json"
                 report = json.loads(path.read_text())
                 report["uplink"]["speech_coverage_pct"] = 97
                 path.write_text(json.dumps(report))
-                try:
+                with self.assertRaisesRegex(ValueError, "insufficient Voice speech coverage"):
                     voice.capture(root, cell, 1)
-                except ValueError as error:
-                    refused[cell.profile] = str(error)
-            print(json.dumps(refused))"""
-        with tempfile.TemporaryDirectory() as temp:
-            done = subprocess.run([sys.executable, "-c", script, str(Path(temp) / "bundle")], cwd=registry.ROOT, text=True, capture_output=True,
-                                  env=os.environ | {registry.VARIABLE: str(registry.STAGED)})
-        self.assertEqual(done.returncode, 0, done.stderr)
-        refused = json.loads(done.stdout)
-        self.assertEqual(refused.keys(), {"clean", "clean-max-100", "clean-max-5000"})
-        for error in refused.values():
-            self.assertIn("insufficient Voice speech coverage", error)
 
     def test_both_suites(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -607,13 +591,13 @@ quick = { label = "made up" }
             for adapter in ROWS:
                 self.assertIn(adapter.encode(), quality)
             sweep = files["voice-latest/charts/budget-500-2500.svg"]
-            for label in [*VOICE_ROWS, "150 ms", "750 ms", "3000 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "Speech arrived ms", "WER %", "Lost at end ms", 'class="outage"']:
+            for label in [*VOICE_ROWS, "100 ms", "1000 ms", "5000 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "Speech arrived ms", "WER %", "Lost at end ms", 'class="outage"']:
                 self.assertIn(label.encode(), sweep)
             self.assertNotIn(b"blackout-1500", sweep)
             # Lateness against words. A new column belongs in the table under the plot.
             axes = [re.search(rf'<text x="{x}" y="{y}"[^>]*>([^<]*)<', sweep.decode())[1] for x, y in ((498, 433), (86, 98))]
             self.assertEqual(axes, ["End of turn ms", "WER %"])
-            self.assertIn(b"Reply heard %", files["voice-latest/charts/tts-blackout-2000.svg"])
+            self.assertIn(b"Reply heard %", files["voice-latest/charts/tts-blackout-1500-mid.svg"])
 
 
 class Cases:
@@ -1233,7 +1217,7 @@ class Voice(Cases, unittest.TestCase):
     modules = ((voice_bundle, "voice_matrix"), (voice, "matrix"), (synthetic_voice, "matrix"))
     # One of each transport on Clean, then on one of them a dropout each way, a cold connect, a new address and echo.
     cells = [cell for cell in voice.matrix() if cell.profile == "clean" and cell.adapter in ("ws-pcm16", "ws-opus", "webrtc-chrome-default", "moq-js-relay")
-             or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", "tts-blackout-500")]
+             or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", ("tts-blackout-500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-500"))]
     impaired = next(cell for cell in cells if cell.profile == "blackout-1500-mid" and cell.adapter == "moq-js-direct")
 
     def test_selected_flow_must_carry_the_call(self):
@@ -1284,10 +1268,10 @@ class Voice(Cases, unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no index.json"):
                 main.publish(run, self.root / "missing", None, RUN, COMMIT, HOST)
 
-    def test_older_epochs_say_nothing_of_the_address(self):
+    def test_active_epoch_records_kernel_address_evidence(self):
         cell = next(c for c in self.cells if c.profile == "nat-rebind")
         _, seed = voice.capture(self.good, cell, 1)
-        self.assertFalse({"rebinds", "rebind_ms", "rebind_detected_ms"} & seed.keys())
+        self.assertTrue({"rebinds", "rebind_ms", "rebind_detected_ms"} <= seed.keys())
 
     def test_voice_capture_checks_both_roles_before_publication(self):
         root = self.copy()
@@ -1357,9 +1341,15 @@ class Voice(Cases, unittest.TestCase):
     def test_only_epoch_4_says_when_each_seed_dropped(self):
         for name in voice_profiles():
             scenario = voice.scenario(name)
-            self.assertFalse({"seed_links", "seed_start_offsets_ms", "seed_after_ttfa_offsets_ms"} & scenario.keys(), name)
-            if scenario["kind"] == "downlink-blackout":
-                self.assertTrue(scenario["about"].endswith("starting half a second in."))
+            seed_fields = {"seed_links", "seed_start_offsets_ms", "seed_after_ttfa_offsets_ms"}
+            if scenario["kind"] == "uplink-blackout":
+                self.assertTrue({"seed_links", "seed_start_offsets_ms"} <= scenario.keys(), name)
+            elif scenario["kind"] == "downlink-blackout":
+                self.assertTrue({"seed_links", "seed_after_ttfa_offsets_ms"} <= scenario.keys(), name)
+            else:
+                self.assertFalse(seed_fields & scenario.keys(), name)
+            if scenario["kind"] == "downlink-blackout" and name.endswith("-start"):
+                self.assertTrue(scenario["about"].endswith("starting with its first speech."))
         with patch.object(matrix, "POLICY", registry.policy(registry.EPOCHS[4])):
             up, down, first, clean = (voice.scenario(name) for name in ("blackout-500-mid", "tts-blackout-500-mid", "tts-blackout-500-start", "clean"))
         self.assertNotIn("seed_links", clean)
@@ -1378,7 +1368,7 @@ class Voice(Cases, unittest.TestCase):
         self.assertEqual(catalog["adapters"].keys(), VOICE_ROWS.keys())
         self.assertEqual(len(voice.KINDS), len(catalog["groups"]))
         described = {name: voice.scenario(name) for name in voice_profiles()}
-        self.assertEqual(len(described), 30)
+        self.assertEqual(len(described), 32 if registry.SELECTED.number >= 4 else 30)
         self.assertNotIn("cellular", catalog["groups"])
         for scenario in described.values():
             if "blackout_ms" in scenario:
@@ -1390,7 +1380,8 @@ class Voice(Cases, unittest.TestCase):
         # Each caller test comes at every limit, shortest first. Replies and echo have only the default.
         for group, names in grouped.items():
             limits = [described[name]["budget_ms"] for name in names]
-            self.assertEqual(limits, [750] * len(names) if group in ("reply", "echo") else [150, 750, 3000] * (len(names) // 3), group)
+            expected = [1000] * len(names) if registry.SELECTED.number >= 4 and group in ("reply", "echo") else ([100, 1000, 5000] * (len(names) // 3) if registry.SELECTED.number >= 4 else ([750] * len(names) if group in ("reply", "echo") else [150, 750, 3000] * (len(names) // 3)))
+            self.assertEqual(limits, expected, group)
         self.assertLessEqual(catalog["scenarios"].keys(), described.keys())
         labels = Counter(text["label"] for text in described.values())
         self.assertEqual(set(labels.values()), {1}, labels)
@@ -1430,7 +1421,7 @@ class Voice(Cases, unittest.TestCase):
 
         rebind = next(cell for cell in self.cells if cell.profile == "nat-rebind").path / "2"
         tcp = next(cell for cell in self.cells if cell.adapter == "ws-opus").path / "2/adapter.json"
-        reply = next(cell for cell in self.cells if cell.profile == "tts-blackout-500").path / "2"
+        reply = next(cell for cell in self.cells if cell.profile == ("tts-blackout-500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-500")).path / "2"
         return {
             "voided: speech bypassed the link": ("byte floor", edit(cell / "adapter.json", lambda value: value["encoded_bytes"].update(up=3_000_000))),
             "voided: wrong protocol": ("wrong media protocol", edit(cell / "backend.json", lambda value: value["flows"][0].update(protocol="tcp"))),

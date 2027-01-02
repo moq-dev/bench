@@ -118,7 +118,7 @@ ROWS = {
 }
 
 # Epoch 2 adds a receiver-only arm. Keeping it out of the selected Epoch 1 rows
-# leaves the published matrix and its catalog unchanged until the staged epoch is cut over.
+# leaves the published matrix and its catalog unchanged until a future epoch is cut over.
 if registry.SELECTED.number == 2:
     ROWS["moq-js-ws"] = Row(
         "websocket-tcp", "playback-relay", ("moq", "chromium"),
