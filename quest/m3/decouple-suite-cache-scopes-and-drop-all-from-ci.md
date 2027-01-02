@@ -4,16 +4,33 @@
 
 Eliminate cross-suite and test-only cache invalidation across `quest.toml` (which
 currently triggers all 10 live netem gate suites on 53–59% of PRs), stop
-double-running `just check` before `just ci`, move lightweight pure-Python/Node
-PR tasks onto `dev_shell = "publish"`, and settle whether `just ci` should drop
-`--all` for feature-branch pushes while keeping release promotions and macOS
-Linux-only checks strictly fail-closed—cutting PR and gate CPU burn by ~40–55
-CPU-hours/week without weakening any benchmark check or cache-soundness
-guarantee.
+double-running `just check` before `just ci`, split `< 1 s` workflow contract
+tests out of heavy `[tests.site]`, stop unrelated `flake.lock` bumps from
+triggering `voice-moq-native` Cargo builds, move lightweight pure-Python/Node
+PR tasks onto `dev_shell = "publish"`, and drop `--all` from `just ci` for
+feature-branch pushes while keeping release promotions (`just ci-release`) and
+macOS Linux-only checks strictly fail-closed — cutting PR/gate CPU burn by
+~40–55 CPU-hours/week and eliminating untouched-suite misses that push `just ci`
+past the 10-minute merge ceiling (`kixel-ai/quest#3220`).
 
 ## Plan
 
-Decided 2027-01-01 (agent, `/quest-plan` from 7-day ClickHouse telemetry audit):
+Decided 2027-01-01 & 2027-01-02 (maintainer & orchestrator, `/quest-plan` from
+ClickHouse telemetry audit and Vision update `kixel-ai/quest#3220`):
+
+- ✅ Drop `--all` from `just ci` for feature-branch pushes (decided 2027-01-02 by
+  maintainer), guard macOS via `quest test --tier gate --os linux --json`, and
+  enforce full-tree Linux `just ci-release` (`quest test --tier release-gate
+  --all`) on `release/*` pushes and in `AGENTS.md:21` / `publish/README.md`
+  (rejected: keeping `just ci --all`, which ran `voice-moq-native` 168 times in
+  3 days with 0.17% fail rate and pushed `just ci` p95 to 17.2 m; keeping a
+  separate `just ci-diff` recipe).
+- ✅ Decouple `site/test/workflow.test.ts` (`< 1 s`) out of `[tests.site]` into
+  its own `[tests.workflow]` (`tier = "pr"`, `dev_shell = "publish"`) task so
+  `.github/workflows/**` edits stop triggering full synthetic + Astro `site`
+  builds, and drop `flake.lock` from `[tests.voice-moq-native]`'s `paths`
+  (Quest already hashes the devShell toolchain via `shell`, so unrelated `moq` /
+  Playwright flake bumps stop invalidating Cargo release tests).
 
 - ✅ Break the root-cause Python import coupling between A/V and Voice
   (`runner/common.py`, `grader/audio.py`, `grader/stamp.py`, and
@@ -85,9 +102,24 @@ Implementation steps:
     `chromium-voice-track`, `chromium-speaker`) onto `dev_shell = "publish"`.
     (Keep `install-scripts` and `chromium-driver` on the default shell because
     they require `BENCH_MEDIASOUP_SFU` and `BENCH_PLAYWRIGHT`.)
-- **Pre-push gate & release-promotion command (per Maintainer choice below)**:
+  - Extract `site/test/workflow.test.ts` into its own `[tests.workflow]`
+    (`tier = "pr"`, `dev_shell = "publish"`, scoped to `.github/workflows/**`,
+    `publish/ci/**`, `site/test/workflow.test.ts`, `site/test/fixture.ts`,
+    `site/src/lib/data.ts`, `profiles/**`), exclude `workflow.test.ts` from
+    `site/test/run`, and remove `.github/workflows/**` from `[tests.site]`'s
+    `paths`.
+  - Remove `flake.lock` from `[tests.voice-moq-native]`'s `paths` (the Rust
+    toolchain is already in the task's `shell` digest; `Cargo.lock` pins all
+    crate deps).
+- **Diff-scoped `just ci` & fail-closed `just ci-release`**:
   - Update `AGENTS.md:30` to run `just check` during iteration and `just ci`
     once before pushing.
+  - Change `justfile:68` to diff-scoped `quest test --tier gate "$@"`.
+  - Mark Linux-only netns/netem gate tasks with `os = ["linux"]` in
+    `quest.toml`, AND keep a fail-closed non-Linux guard in `just ci` that
+    queries `quest test --tier gate --os linux --json` and exits non-zero on
+    macOS whenever `include` contains any Linux-only task (preventing silent
+    0-task passes when a macOS diff touches `runner/netns.py` or adapters).
   - Add a unified full-tree release-promotion recipe `just ci-release`
     (`quest test --tier release-gate --all "$@"`, which covers `pr`, `gate`,
     `nightly`, and `release-gate`) that keeps today's unconditional Linux-only
@@ -97,26 +129,13 @@ Implementation steps:
     pushes from pre-push stdin) so release promotions ALWAYS run full-tree
     Linux `just ci-release` rather than a diff-scoped command that selects zero
     tasks on `main`.
-  - If the maintainer approves diff-scoped `just ci`:
-    - Change `justfile:68` to diff-scoped `quest test --tier gate "$@"`.
-    - Mark Linux-only netns/netem gate tasks with `os = ["linux"]` in
-      `quest.toml`, AND keep a fail-closed non-Linux guard in `just ci` that
-      queries `quest test --tier gate --os linux --json` and exits non-zero on
-      macOS whenever `include` contains any Linux-only task (preventing silent
-      0-task passes when a macOS diff touches `runner/netns.py` or adapters).
 - **Mechanical proofs in `test_cache.py`**:
   - Add assertions proving pure A/V profile/grader changes do not cover Voice
     live gate tasks, pure Voice profile/grader changes do not cover A/V live
-    gate tasks, and `runner/test_runner.py` / `grader/test_golden.py` edits do
-    not cover unrelated live gate tasks.
+    gate tasks, `.github/workflows/bench.yml` edits cover `workflow` without
+    covering `site`, and `runner/test_runner.py` / `grader/test_golden.py`
+    edits do not cover unrelated live gate tasks.
 - Run `just check` and `just ci` (and `just ci-release` on Linux).
-
-## Waiting
-
-- Maintainer: Should `just ci` drop `--all` for feature-branch pushes (with a fail-closed macOS `--os linux --json` guard and full-tree `just ci-release` for `release/*` promotions), or keep `--all`?
-  - Drop `--all` from `just ci` for feature-branch pushes, guard macOS via `quest test --tier gate --os linux --json`, and enforce full-tree `just ci-release` on `release/*` pushes and `AGENTS.md:21` / `publish/README.md` (Recommended) - avoids re-evaluating or running untouched cache-missed gate suites on unrelated diffs (such as docs-only pushes) while keeping macOS fail-closed and release promotion full-tree
-  - Keep `just ci` running `--all` and rely solely on decoupled cache scopes and `task_cache = "public"` - preserves full-tree verification on every push, trading away diff-scoping protection when remote cache misses occur on untouched tasks
-  - Keep `just ci` full-tree (`--all`) and add a separate diff-scoped `just ci-diff` recipe invoked by `.githooks/pre-push` on non-release branches - keeps manual `just ci` full-tree while speeding up pushes
 
 ## Hosts
 
@@ -130,4 +149,4 @@ Implementation steps:
 
 - [Fix macOS publish support, flake publish guard, Worker range/HEAD, and cache scopes](/quest/m3/fix-publish-macos-worker-and-cache-scopes.md) - sibling `test_cache.py` and `quest.toml` hygiene
 - [Prune Voice Epoch 3 adapter compat branches and staged test chains](/quest/m3/prune-voice-epoch-3-compat.md) - deletes duplicate `&& BENCH_VOICE_EPOCH=4 ... -kStagedRebind` chains after Epoch 4 cutover
-- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m9/tier-heavy-live-matrices-and-calibration-async.md) - builds on decoupled cache scopes and shares the `just ci-release` recipe
+- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - builds on decoupled cache scopes and shares the `just ci-release` recipe

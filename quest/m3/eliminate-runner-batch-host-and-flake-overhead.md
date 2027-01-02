@@ -135,6 +135,6 @@ Implementation steps:
 - [Harden capture, resume, and publish verification parity and anti-tamper evidence binding](/quest/m3/harden-runner-publish-verification-parity.md) - sibling `runner/host.py` `verify_log` and verification parity hardening
 - [Fix cross-traffic accounting, sink lifecycle, and FlowObserver TCP scaling](/quest/m4/fix-cross-traffic-accounting-and-flow-observer.md) - owns `runner/cross_traffic.py` and `runner/flows.py` `ss`/cBPF scaling
 - [Push bench Nix devShell closure to binary cache to eliminate 16-minute cold CI rebuilds](/quest/m9/cache-bench-nix-devshell-in-binary-cache.md) - sibling Nix binary-cache substitution fix (update pushed devShell list if `devShells.upload` is split)
-- [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m9/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - sibling `quest.toml` `dev_shell` and import decoupling
+- [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - sibling `quest.toml` `dev_shell` and import decoupling
 - [Decouple suite release refs and allow 1-seed non-cutover rehearsals](/quest/m9/decouple-suite-release-refs-and-fast-rehearsals.md) - sibling release-ref split and rehearsal workflow
 - [Accelerate publish bundle, synthetic fixtures, publisher I/O, and site PR tests toward hardware limits](/quest/m3/accelerate-publish-bundle-synthetic-and-site-tests.md) - owns dropping `ffmpeg-headless` from `devShells.publish`

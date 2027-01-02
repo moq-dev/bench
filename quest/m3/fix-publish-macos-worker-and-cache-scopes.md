@@ -24,7 +24,7 @@ hunt):
   scripts) and add only the missing CLI wrapper paths to affected `quest.toml`
   entries without widening globs to `grader/**`; full cross-suite cache scope
   decoupling and explicit non-test narrowing live in
-  [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m9/decouple-suite-cache-scopes-and-drop-all-from-ci.md)
+  [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md)
   (decided 2027-01-02 audit reconciliation — rejected: widening `quest.toml` to
   `grader/**` here and undoing `m9` suite decoupling).
 
@@ -88,14 +88,14 @@ Implementation steps:
   - Add the missing `grader/voice/grade`, `grader/grade`, and `grader/stamp`
     wrapper entries to the affected `quest.toml` tasks without widening globs
     to `grader/**` or `grader/voice/**` (leaving cross-suite scope decoupling
-    to `/quest/m9/decouple-suite-cache-scopes-and-drop-all-from-ci.md`).
+    to `/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md`).
 - Run `just check` and `just ci`.
 
 ## Related
 
 - [Simplify @moq worklet discovery in publish/bundle.py](/quest/m3/simplify-bundle-worklet-discovery.md) - owns `@moq/net` worklet collection and regex worker-scanner removal in `publish/bundle.py`
 - [Harden capture, resume, and publish verification parity and anti-tamper evidence binding](/quest/m3/harden-runner-publish-verification-parity.md) - sibling publish/runner verification parity work
-- [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m9/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - owns cross-suite `quest.toml` scope decoupling and explicit non-test narrowing
+- [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - owns cross-suite `quest.toml` scope decoupling and explicit non-test narrowing
 
 ## Required
 

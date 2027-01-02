@@ -28,12 +28,12 @@ after round-1 review):
   the `public-bench` runner without widening org runner-group permissions;
   omitting `queue: max`).
 - ✅ Coordinate scheduled nightly execution with
-  [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m9/tier-heavy-live-matrices-and-calibration-async.md)
+  [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md)
   (decided 2027-01-02 by maintainer): keep one unified Sun–Thu `0 8 * * 0-4`
   nightly schedule inside `.github/workflows/bench.yml` (inheriting
   `concurrency: { group: bench, cancel-in-progress: false, queue: max }` and
   zero runner-group widening), where this quest adds the secret-free `quick`
-  job and `m9`'s `tier-heavy-live-matrices` adds the companion secret-free
+  job and `m3`'s `tier-heavy-live-matrices` adds the companion secret-free
   `nightly-tests` (`quest test --tier nightly --all`) job on that same Sun–Thu
   schedule rather than creating a competing second scheduled workflow.
 - ✅ Update `site/test/workflow.test.ts` (`lines 69-85`, `212`) explicitly so
@@ -100,7 +100,7 @@ Implementation steps:
       `deploy`, and never uploads an artifact named `run`,
     - only Friday (`0 8 * * 5`) and Saturday (`0 8 * * 6`) schedules trigger
       `measure` + `upload` publication, while Sun–Thu (`0 8 * * 0-4`) triggers
-      only secret-free nightly jobs (`quick`, and `nightly-tests` once `m9`
+      only secret-free nightly jobs (`quick`, and `nightly-tests` once `m3`
       adds it) and never `measure` or `upload`.
   - Add unit tests in `runner/test_runner.py` for `runner/quick.py`'s
     `--out-md` paired output, revision provenance, `moq-js-direct` A/V
@@ -119,7 +119,7 @@ Implementation steps:
 
 ## Related
 
-- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m9/tier-heavy-live-matrices-and-calibration-async.md) - shares the Sun–Thu `0 8 * * 0-4` secret-free nightly schedule in `bench.yml`
+- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - shares the Sun–Thu `0 8 * * 0-4` secret-free nightly schedule in `bench.yml`
 - [Add deterministic git-bisect CLI over runner cells for upstream MoQ regressions](/quest/m7/upstream-regression-bisection-cli.md) - pairs nightly regression detection with one-command commit bisection
 - [Investigate and fix Jan 1 A/V Clean audio gate failure (#355)](/quest/m3/investigate-jan-av-clean-audio-gate.md) - catches `moq-js-direct` A/V receiver Clean-gate regressions within 24 h
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m8/retire-voice-moq-native-crate.md) - once landed, enables `moq-native-*` Voice rows in `--override-input moq` quick runs too

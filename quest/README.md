@@ -19,8 +19,10 @@ can be built and verified in parallel without weakening benchmark integrity.
   graders, self-contained Voice contender harness, and the
   `bench.moq.dev/voice` shootout view (complete).
 - [m3](/quest/m3/README.md): Voice Epoch 4 cutover, Epoch 3 compat pruning,
-  adapter/runner/publisher integrity hardening, and `#355` Clean-gate failure
-  forensics.
+  adapter/runner/publisher integrity hardening, `#355` Clean-gate failure
+  forensics, and 10-minute merge-gate tiering (diff-scoped `just ci`, decoupled
+  cache scopes, trimmed PR proofs/netns splits, and async `nightly` /
+  `release-gate` live matrices).
 - [m4](/quest/m4/README.md): A/V Epoch 2 (**scope frozen**) — *Tears of Steel*
   source clip (schema `16`), playback arms (MoQ JS QMux WebSocket, LL-HLS,
   classic HLS), static consumer JS bundle-size comparison, MoQ bounded
@@ -41,11 +43,9 @@ can be built and verified in parallel without weakening benchmark integrity.
   retirements — remove `RUST_LOG` scraping, `Symbol.for("@moq/watch/rendered")`,
   the custom `voice-moq-js` WebCodecs/libav loop, and `adapters/voice-moq-native/`
   (dropping Cargo from `flake.nix`).
-- [m9](/quest/m9/README.md): CI, caching, and dev-cycle efficiency — decouple
-  A/V and Voice cache scopes, push Nix devShell closures to binary cache,
-  decouple suite release refs, and evaluate remaining build/site caches and
-  nightly live-suite tiering conditional on measurements after `m3`'s
-  root-cause physics speedups land.
+- [m9](/quest/m9/README.md): dedicated `public-bench` CI VM and
+  release-rehearsal efficiency — push Nix devShell closures to binary cache and
+  decouple suite release refs / routine non-cutover rehearsals.
 
 Longer-term North-Star bets (1-to-many fan-out scaling, A/V Epoch 3
 multi-content/trace/WHEP, and Voice Epoch 6 multi-speaker/Wasm AEC/STFU)
