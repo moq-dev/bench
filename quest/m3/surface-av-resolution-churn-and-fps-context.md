@@ -43,12 +43,11 @@ run `2026-12-29T2219Z-588435b`):
 Implementation steps:
 
 - **Publisher (`publish/report.py`, `publish/catalog.json`)**:
-  - Update the A/V encoder note in `publish/catalog.json` (and `results.md`
-    methodology section) to state clearly that GPU-less host runs force CPU
-    software H.264 encoding (pure-Rust `kodecs-h264` when Rust `moq` encodes;
-    Chromium software `OpenH264` when Chromium WebRTC or `--disable-gpu`
-    WebCodecs encodes, with `FFmpeg` / `WebCodecs VideoDecoder` decoding)
-    rather than hardware encoders.
+  - Refine the existing A/V encoder note in `publish/catalog.json` (which
+    already mentions `kodecs-h264`, `OpenH264`, and LiveKit's 20 fps lower
+    rungs) and `results.md` methodology section so GPU-less host CPU software
+    encoding (`--disable-gpu` WebCodecs OpenH264 vs `kodecs-h264`) is
+    unmistakable.
   - In `publish/report.py`, render compact resolution share (from `run.json`
     seed `resolutions`), observed `encoder` / `decoder`, and sender rung FPS
     context (from `run.json` `layers` / catalog note) in `results.md`, and add
@@ -56,11 +55,11 @@ Implementation steps:
     directory that includes `adapter.json` (gracefully omitted on pulled
     `run.json`-only reports).
 - **Site (`site/src/`)**:
-  - Display each cell's observed `encoder` / `decoder` (clarifying that
-    `WebCodecs VideoEncoder` under `--disable-gpu` is Chromium software
-    OpenH264) and resolution distribution from `run.json` in progressive
-    disclosure details on scenario views and cell drill-downs, and on `/video/`
-    only in its drawer and tooltips.
+  - Extend the existing `Video encoder / decoder` display in `site/src/lib/method.ts`
+    (clarifying that `WebCodecs VideoEncoder` under `--disable-gpu` is Chromium
+    software OpenH264) and surface resolution distribution from `run.json` in
+    progressive disclosure details on scenario views and cell drill-downs, and
+    on `/video/` only in its drawer and tooltips.
   - Extend the browser-side `extras()` drill-down loader (`site/src/lib/method.ts`)
     to surface per-rung `frames` / `keyframes` / `skipped` / `bytes` from
     `adapter.json` (`publisher_reports[-1].renditions` / `ladder`) and declared
@@ -78,5 +77,5 @@ Implementation steps:
 
 ## Related
 
-- [Redesign A/V scenario and compare pages for scannability and progressive disclosure](/quest/m5/redesign-av-scenario-and-compare.md) - coordinates progressive disclosure layout on A/V scenario pages
+- [Redesign A/V scenario, cell, and comparator pages to match the new overview](/quest/m5/redesign-av-scenario-and-compare.md) - coordinates progressive disclosure layout on A/V scenario pages
 - [Add per-phase dynamic metrics for stepped A/V scenarios in Epoch 2](/quest/m4/av-epoch-2-phase-metrics-and-recovery.md) - adds per-phase resolution and latency breakdowns in Epoch 2

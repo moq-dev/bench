@@ -53,10 +53,10 @@ Implementation steps:
     audio_tolerance_ms=1)` — or a shared `profiles/presentation.toml` read by
     `runner/common.py`), leaving `DEVICE`, `check_speaker`, and `speaker` in
     `runner/common.py` for both A/V and Voice (`runner/voice/presentation.py`,
-    `runner/voice/network.py`). Move A/V-only `POLICY` and `SEEDS` out of
-    `runner/common.py` into `runner/matrix.py` (or `runner/av_common.py`), and
-    assert in `test_epochs.py` that every A/V `policy.toml`'s `[presentation]`
-    equals `runner.common.DEVICE`.
+    `runner/voice/network.py`). Move A/V-only `POLICY`, `CLIP` (`runner/common.py:20`),
+    and `SEEDS` out of `runner/common.py` into `runner/matrix.py` (or
+    `runner/av_common.py`), and assert in `test_epochs.py` that every A/V
+    `policy.toml`'s `[presentation]` equals `runner.common.DEVICE`.
   - Decouple Voice imports from `grader/audio.py` and `grader/stamp.py`
     (moving Voice-only helpers into `grader/voice/` or suite-neutral modules
     without importing `grader.voice.registry`, `grader.voice.align`, or
@@ -98,7 +98,7 @@ Implementation steps:
     Linux `just ci-release` rather than a diff-scoped command that selects zero
     tasks on `main`.
   - If the maintainer approves diff-scoped `just ci`:
-    - Change `justfile:62` to diff-scoped `quest test --tier gate "$@"`.
+    - Change `justfile:68` to diff-scoped `quest test --tier gate "$@"`.
     - Mark Linux-only netns/netem gate tasks with `os = ["linux"]` in
       `quest.toml`, AND keep a fail-closed non-Linux guard in `just ci` that
       queries `quest test --tier gate --os linux --json` and exits non-zero on
@@ -130,4 +130,4 @@ Implementation steps:
 
 - [Fix macOS publish support, flake publish guard, Worker range/HEAD, and cache scopes](/quest/m3/fix-publish-macos-worker-and-cache-scopes.md) - sibling `test_cache.py` and `quest.toml` hygiene
 - [Prune Voice Epoch 3 adapter compat branches and staged test chains](/quest/m3/prune-voice-epoch-3-compat.md) - deletes duplicate `&& BENCH_VOICE_EPOCH=4 ... -kStagedRebind` chains after Epoch 4 cutover
-- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - builds on decoupled cache scopes and shares the `just ci-release` recipe
+- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m9/tier-heavy-live-matrices-and-calibration-async.md) - builds on decoupled cache scopes and shares the `just ci-release` recipe

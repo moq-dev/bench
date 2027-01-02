@@ -149,8 +149,12 @@ test("each line plays the very call that it draws, and no picture shows before t
 		}
 	const videos = [...home.matchAll(/<video[^>]*>/g)].map(([tag]) => tag);
 	expect(videos).toHaveLength(1);
+	expect(videos[0]).toContain("controls");
 	expect(videos[0]).toContain('preload="none"');
 	expect(videos[0]).not.toMatch(/src=|poster=/);
+	// Distinct legends for impaired end vs network, and gap tooltips carry both title and reason.
+	expect(texts(home, "fieldset legend")).toContain("Impaired end");
+	expect(home).toMatch(/class="none" data-tip="[^"]+" data-reason="[^"]+"/);
 	// Its picture needs its credit, which the synthetic one does not have.
 	expect(texts(home, ".player")).toHaveLength(1);
 });

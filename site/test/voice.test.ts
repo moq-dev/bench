@@ -311,9 +311,11 @@ test("every stack has an answer for every test at every max latency, and a face 
 		const up = run.scenarios[scenario].direction === "up";
 		const own = `${echo ? "aec" : up ? "uplink" : "downlink"}.speech_coverage_pct`;
 		const heard = severity(run, cell, own);
-		// An echo that gets through is heard too, so hearing everything there earns no smile.
+		// An echo that gets through is heard too, so hearing everything there earns no smile, and renders no empty SVG mark.
 		const faces = [0, 1, 2, 3].filter((tone) => at(`.v-heard .face.f${tone}`).length);
 		expect([adapter, scenario, faces]).toEqual([adapter, scenario, echo && heard === 0 ? [] : [heard as number]]);
+		if (echo && heard === 0) expect(at(".v-heard svg")).toEqual([]);
+		if (echo) expect(at(".v-words .mark")).toEqual([]);
 		expect(at(".v-heard")[0]).toContain(readout(run, cell, own).text);
 
 		// Wrong words and delay are drawn, not judged, and always say what never came.

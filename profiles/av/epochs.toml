@@ -8,5 +8,5 @@ policy = "profiles/epoch-1/policy.toml"
 
 [epochs.2]
 first_schema = 15
-schema_version = 15
+schema_version = 16
 policy = "profiles/epoch-2/policy.toml"

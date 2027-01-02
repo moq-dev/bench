@@ -7,7 +7,7 @@ self-contained Voice AI contender harness (MoQ JS & Native, Chrome WebRTC
 Default & Tuned, LiveKit SFU, Go Pion WebRTC, and WebSocket `ws-opus` /
 `ws-pcm16` over Linux `netem`/netns), and independent `bench.moq.dev/voice`
 shootout view for `voice-epoch-3` (`0.22.x`). Future barge-in (`STFU`) and
-browser Wasm AEC epochs are tracked in [m11](/quest/m11/README.md).
+browser Wasm AEC directions remain tracked in `VISION.md`.
 
 ## Plan
 

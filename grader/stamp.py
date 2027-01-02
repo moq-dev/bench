@@ -17,10 +17,17 @@ import numpy as np
 from .audio import AV_PILOT, RATE, VOICE_PILOT, pilot, read_wav, write_wav
 from .y4m import FPS, Stream, Video, barcode
 
-VIDEO = (
-    "https://corpus.moq.dev/sintel-face.mkv",
-    "ed5bda4a27081a86dccf498e4f2cdddb44c2a86e012d67ddcb05cb6c2c3c24f8",
-)
+# The clip each A/V epoch plays, under the name its policy gives. Add a clip, never change one: published runs played it.
+CLIPS = {
+    "sintel": (
+        "https://corpus.moq.dev/sintel-face.mkv",
+        "ed5bda4a27081a86dccf498e4f2cdddb44c2a86e012d67ddcb05cb6c2c3c24f8",
+    ),
+    "tears-of-steel": (
+        "https://corpus.moq.dev/tears-of-steel-bridge.mkv",
+        "baddabafa00f497008fb0d03cf5077f548afc26d8d2ef9116fa983c3a38c2eb1",
+    ),
+}
 SPEECH = (
     "https://raw.githubusercontent.com/google/visqol/v3.3.3/testdata/clean_speech/CA01_01.wav",
     "9d150f092cd14a98c2ae2ff8ca8e5bc9445e245a95db5074ca75103bad61ae16",
@@ -223,6 +230,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cache", type=Path, default=default_cache())
+    parser.add_argument("--clip", choices=CLIPS, default="sintel", help="the picture to stamp (default: %(default)s)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--voice", action="store_true", help="stamp the voice-epoch-1 corpus")
     mode.add_argument("--duration", type=int, help="loop the unstamped clip to this many seconds")
@@ -245,7 +253,7 @@ def main():
         "error",
         *loop,
         "-i",
-        fetch(args.cache, VIDEO),
+        fetch(args.cache, CLIPS[args.clip]),
         *length,
         "-vf",
         "fps=30",

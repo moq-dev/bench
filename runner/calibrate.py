@@ -1,4 +1,4 @@
-"""Reproduce epoch-1 Clean calibration independently of contender adapters."""
+"""Reproduce the selected epoch's Clean calibration independently of contender adapters."""
 
 import subprocess
 import tempfile
@@ -8,14 +8,14 @@ import numpy as np
 
 from grader import audio, video
 from grader.y4m import Video
-from .matrix import ROOT
+from .common import CLIP, ROOT
 
 
 def main():
     """Measure the pinned ten-second fixture with neutral codec settings."""
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        subprocess.run([ROOT / "grader/stamp", root], check=True)
+        subprocess.run([ROOT / "grader/stamp", root, "--clip", CLIP], check=True)
         source = Video(root / "video.y4m")
         speech = audio.read_wav(root / "audio.wav")
         for codec, rates in (("libopus", (32, 48, 64)), ("libx264", (1500, 2500, 4000))):

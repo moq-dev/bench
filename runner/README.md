@@ -461,7 +461,8 @@ quest gate nix develop --command python3 -m runner.calibrate
 ```
 
 On the 10 s 720p30 stamped clip, x264 `veryfast` `zerolatency` at 1.5, 2.5, and
-4 Mbps scores ~85, 91, and 94 mean VMAF (100% coverage, 0 freezes); mono libopus
+4 Mbps scores ~85, 91, and 94 mean VMAF (100% coverage, 0 freezes). Epoch 2's
+clip (`BENCH_AV_EPOCH=2`) scores ~86, 91, and 93, so both share a floor. Mono libopus
 at 32, 48, and 64 kbps scores ~3.21, 3.59, and 3.72 ViSQOL MOS (100% coverage,
 0 silence, 0 underruns).
 

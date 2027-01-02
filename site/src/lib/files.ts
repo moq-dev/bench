@@ -17,7 +17,7 @@ const EVIDENCE = {
 	"timeline.jsonl": "One line per captured frame: delay, lip sync, freeze, size, warmup or scored",
 	"wire_series.jsonl": "Every 100 ms from source start, bytes sent, queued bytes and cumulative drops each way",
 	"comparison.mp4":
-		"Source and received video side by side. Measured runs show Sintel, \u00a9 Blender Foundation, CC BY 3.0",
+		"Source and received video side by side. Measured runs show the film in `clip`, \u00a9 Blender Foundation, CC BY 3.0",
 	"adapter.json": "Transport, codecs, route, layers and versions, as observed while running",
 	"impairment.report.json": "Kernel counters that prove the media crossed the impaired link",
 	"presentation.json": "How frames were captured on screen",
@@ -54,6 +54,7 @@ const FIELDS = {
 		"The applicable metrics (recovery only after a capacity step up), the exact link in each direction, with every capacity step and any `preset`, `min_latency_ms` or `max_latency_ms` bounds.",
 	notes:
 		"What is not equal between stacks (shipped bitrates, encoders, playout buffers, latency controls). Read these before comparing them.",
+	clip: "The film every cell plays, `sintel` or `tears-of-steel`. Epoch 1 runs leave it out and play `sintel`.",
 	"epoch, schema_version": "Compare runs only when both match.",
 	contention_reruns:
 		"Run-wide records of captures voided by host contention before rerun. `attempt` counts voids across the whole run, not per cell.",

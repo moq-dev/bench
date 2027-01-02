@@ -1,5 +1,7 @@
 // Draws everything that is data as if with a marker. A line wobbles, but the same way in every build.
 
+import type { Tone } from "./severity";
+
 export type Point = [x: number, y: number];
 
 /** Shorten a coordinate for a path. */
@@ -67,8 +69,9 @@ const EDGE = 1.5;
  * because an outline would make the briefest pictures look longer than they were, and `scribble` is a thin line.
  */
 export function ribbon(stretches: Stretch[], height: number, seed: number) {
-	const end = Math.ceil(stretches.at(-1)?.to ?? 0);
+	const end = Math.max(0, ...stretches.map(({ to }) => Math.ceil(to)));
 	const [top, bottom, drift] = [noise(seed, end + 2, 13), noise(seed + 7, end + 2, 16), noise(seed + 13, end + 2, 62)];
+	const atIndex = (x: number) => Math.max(0, Math.min(end, Math.floor(x)));
 	const middle = height / 2;
 	const drawn = { ink: "", thin: "", scribble: "" };
 	for (const { from, to, size } of stretches) {
@@ -77,7 +80,7 @@ export function ribbon(stretches: Stretch[], height: number, seed: number) {
 			const turns = Math.max(1, Math.round(width / 5));
 			const zigzag = Array.from({ length: turns }, (_, i): Point => {
 				const x = from + (width * (i + 0.5)) / turns;
-				return [x, middle + (i % 2 ? 1 : -1) * Math.min(5, height / 4) * (1 + 0.35 * top[Math.floor(x)])];
+				return [x, middle + (i % 2 ? 1 : -1) * Math.min(5, height / 4) * (1 + 0.35 * top[atIndex(x)])];
 			});
 			drawn.scribble += `M${[[from, middle + 2], ...zigzag, [to, middle - 2]].map(([x, y]) => `${at(x)} ${at(y)}`).join("L")}`;
 			continue;
@@ -90,13 +93,16 @@ export function ribbon(stretches: Stretch[], height: number, seed: number) {
 		}
 		const [left, right] = [from + EDGE, to - EDGE];
 		const count = Math.max(1, Math.round((right - left) / 10));
+		// Keep top strictly above bottom even at tiny shares (low VMAF) so the polygon never twists inside-out.
+		const span = Math.max(0.1, half - EDGE);
+		const jitter = Math.min(1, span * 0.4);
 		const edge = (wander: number[], side: number) =>
 			Array.from({ length: count + 1 }, (_, i): Point => {
 				const x = left + ((right - left) * i) / count;
 				// The tip of a marker is round.
 				const round = (i === 0 || i === count) && count > 2 ? 0.72 : 1;
-				const place = Math.floor(x);
-				return [x, middle + 1.5 * drift[place] + side * ((half - EDGE) * round + wander[place])];
+				const place = atIndex(x);
+				return [x, middle + 1.5 * drift[place] + side * (span * round + jitter * wander[place])];
 			});
 		const outline = [...edge(top, -1), ...edge(bottom, 1).reverse()];
 		drawn.ink += `M${outline.map(([x, y]) => `${at(x)} ${at(y)}`).join("L")}Z`;
@@ -106,13 +112,12 @@ export function ribbon(stretches: Stretch[], height: number, seed: number) {
 
 /** Draw loudness, from 0 to 1, in one stroke that crosses the middle once per level. */
 export function voice(levels: number[], width: number, height: number, seed: number): string {
+	if (!levels.length) return "";
 	const wander = noise(seed, levels.length, 2);
+	const span = Math.max(1, levels.length - 1);
 	const points = levels.map((level, i): Point => {
 		const swing = ((i % 2 ? -1 : 1) * level * height) / 2;
-		return [
-			(i * width) / (levels.length - 1),
-			height / 2 + (Math.abs(swing) > 1 ? swing * (0.9 + 0.1 * wander[i]) : 0.9 * wander[i]),
-		];
+		return [(i * width) / span, height / 2 + (Math.abs(swing) > 1 ? swing * (0.9 + 0.1 * wander[i]) : 0.9 * wander[i])];
 	});
 	return `M${points.map(([x, y]) => `${at(x)} ${at(y)}`).join("L")}`;
 }
@@ -193,7 +198,7 @@ export function tally(count: number, seed: number): Mark {
 }
 
 /** Draw a face in a 40 by 40 box: happy, unsure, sad or gone. */
-export function face(tone: number, seed: number): { strokes: string; eyes: Point[] } {
+export function face(tone: Tone, seed: number): { strokes: string; eyes: Point[] } {
 	const head = Array.from({ length: 18 }, (_, i): Point => {
 		const turn = (i / 16) * 2 * Math.PI - 1.3;
 		return [20 + 15 * Math.cos(turn), 20 + 15.4 * Math.sin(turn)];

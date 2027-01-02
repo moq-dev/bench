@@ -27,6 +27,20 @@ after round-1 review):
   or release rehearsal (rejected: adding a second workflow that cannot acquire
   the `public-bench` runner without widening org runner-group permissions;
   omitting `queue: max`).
+- ✅ Coordinate scheduled nightly execution with
+  [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m9/tier-heavy-live-matrices-and-calibration-async.md)
+  (decided 2027-01-02 by maintainer): keep one unified Sun–Thu `0 8 * * 0-4`
+  nightly schedule inside `.github/workflows/bench.yml` (inheriting
+  `concurrency: { group: bench, cancel-in-progress: false, queue: max }` and
+  zero runner-group widening), where this quest adds the secret-free `quick`
+  job and `m9`'s `tier-heavy-live-matrices` adds the companion secret-free
+  `nightly-tests` (`quest test --tier nightly --all`) job on that same Sun–Thu
+  schedule rather than creating a competing second scheduled workflow.
+- ✅ Update `site/test/workflow.test.ts` (`lines 69-85`, `212`) explicitly so
+  only Friday (`0 8 * * 5`) and Saturday (`0 8 * * 6`) schedules can trigger
+  `measure` + `upload` publication, while Sun–Thu (`0 8 * * 0-4`) triggers
+  secret-free nightly jobs only.
+
 - ✅ Explicitly run `--adapter moq-native-direct --adapter moq-js-direct
   --baseline` for A/V (in addition to `moq-js-direct --baseline` for Voice) so
   Chromium A/V receiver regressions like `#355` (`moq-js-direct/bufferbloat/clean/receiver`)
@@ -85,7 +99,9 @@ Implementation steps:
     - the `quick` job holds zero secrets, never feeds `upload`/`build`/
       `deploy`, and never uploads an artifact named `run`,
     - only Friday (`0 8 * * 5`) and Saturday (`0 8 * * 6`) schedules trigger
-      `measure` + `upload` publication, while Sun–Thu triggers `quick` only.
+      `measure` + `upload` publication, while Sun–Thu (`0 8 * * 0-4`) triggers
+      only secret-free nightly jobs (`quick`, and `nightly-tests` once `m9`
+      adds it) and never `measure` or `upload`.
   - Add unit tests in `runner/test_runner.py` for `runner/quick.py`'s
     `--out-md` paired output, revision provenance, `moq-js-direct` A/V
     selection, and resilient reporting when one suite fails a Clean gate.
@@ -97,8 +113,13 @@ Implementation steps:
 
 - linux - live `just quick` verification against a local/upstream `moq` override runs on Linux
 
+## Required
+
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes `.github/workflows/bench.yml`, `runner/quick.py`, and `site/test/workflow.test.ts` until the rehearsed Epoch 4 cutover completes
+
 ## Related
 
+- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m9/tier-heavy-live-matrices-and-calibration-async.md) - shares the Sun–Thu `0 8 * * 0-4` secret-free nightly schedule in `bench.yml`
 - [Add deterministic git-bisect CLI over runner cells for upstream MoQ regressions](/quest/m7/upstream-regression-bisection-cli.md) - pairs nightly regression detection with one-command commit bisection
 - [Investigate and fix Jan 1 A/V Clean audio gate failure (#355)](/quest/m3/investigate-jan-av-clean-audio-gate.md) - catches `moq-js-direct` A/V receiver Clean-gate regressions within 24 h
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m8/retire-voice-moq-native-crate.md) - once landed, enables `moq-native-*` Voice rows in `--override-input moq` quick runs too

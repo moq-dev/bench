@@ -23,9 +23,12 @@ taglines, no film stills or filmstrips, and drawings in the style of moq.dev.
 The overview shipped first. It supplies `Row.astro` (one call as a line),
 `Faces.astro`, and the completeness scale in `site/src/lib/severity.ts`.
 
-- **Scenario page:** lead with the overview's lines for this one network, which
-  play the call's video in place (`site/src/scripts/preview.ts`). Fold `Numbers.astro`,
-  `MethodCards.astro`, and the notes into labeled `<details>` drawers.
+- **Scenario page:** lead with the overview's lines for this one network
+  (via `site/src/lib/video.ts:watch()`, keeping the data source decoupled so
+  `precomputed-visual-traces.md` swaps raw files for `traces.json` transparently),
+  which play the call's video in place (`site/src/scripts/preview.ts`). Fold
+  `Numbers.astro`, `MethodCards.astro`, and the notes into labeled `<details>`
+  drawers.
 - **Scatter plots (`AvTradeoff.astro`):** put each stack's short name beside its
   point, with leader lines where they would collide. Keep the seed dots, the
   coverage labels on VMAF, and the outage lane.
@@ -40,5 +43,6 @@ The overview shipped first. It supplies `Row.astro` (one call as a line),
 
 ## Related
 
+- [Precompute verified visual traces in publish and remove public HTTP scraping from site builds](/quest/m5/precomputed-visual-traces.md) - swaps `site/src/lib/video.ts:watch()` underneath from raw `timeline.jsonl` to precomputed `traces.json`
 - [Render A/V latency-budget frontiers on bench.moq.dev](/quest/m4/av-latency-frontier-site.md) - adds Epoch 2's swept budgets to the labeled plots
 - [Redesign Voice AI scenario and cell pages to match the new overview](/quest/m5/redesign-voice-pages-for-humans.md) - the same change for Voice

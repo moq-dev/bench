@@ -1,3 +1,6 @@
+# The picture every cell plays, one of `CLIPS` in grader/stamp.py.
+clip = "tears-of-steel"
+
 # Unscored lead-in before every scenario, three times the 10 s fixture. Stock Chromium
 # P2P takes 24.25 s to ramp to 720p. Adapters never see this value.
 warmup_s = 30

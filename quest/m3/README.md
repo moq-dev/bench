@@ -15,5 +15,6 @@ Every quest in `m3` preserves published epoch-1 evidence schemas and keeps
 genuinely useful test, calibration, visual, and local-preview capabilities
 intact while deleting real duplication and closing verified integrity and
 correctness gaps. Upstream-blocked `moq` `0.23.x` Rule 8 retirements live in
-[m8](/quest/m8/README.md) so `m3` completes cleanly once local stabilization
+[m8](/quest/m8/README.md) and broader CI/dev-cycle cost optimizations live in
+[m9](/quest/m9/README.md) so `m3` completes cleanly once local stabilization
 and Voice Epoch 4 cutover finish.

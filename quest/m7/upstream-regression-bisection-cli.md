@@ -59,6 +59,10 @@ Implementation steps:
     document `just bisect` in `runner/README.md`.
 - Run `just check` and `just ci`.
 
+## Required
+
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes `quest.toml`, `justfile`, and `runner/` until the rehearsed Epoch 4 cutover completes
+
 ## Related
 
 - [Add nightly upstream quick tracking for moq-dev/moq](/quest/m7/nightly-upstream-quick-tracking.md) - detects upstream regressions nightly that `just bisect` then pinpoints
