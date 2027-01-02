@@ -65,6 +65,10 @@ Implementation steps:
     `runner/test_runner.py`.
 - Run `just check`.
 
+## Required
+
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes `runner/__main__.py` and shared adapter inputs until the rehearsed Epoch 4 cutover completes
+
 ## Related
 
 - [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m8/retire-moq-rust-log-scraping.md) - parallel structured telemetry improvement on the native MoQ adapters

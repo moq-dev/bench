@@ -16,7 +16,7 @@ binary-cache substitution on `public-bench` and pushing `bench`'s custom
 Verified from `.github/workflows/bench.yml` run `52918320734` (`rehearse av`,
 2026-12-31):
 - `Prepare the Nix environment` took `15m45s` (`09:15:09Z..09:30:54Z`), compiling
-  `moq-cli-0.22.12` (overridden in `flake.nix:60-64` with `buildFeatures ++ [
+  `moq-cli-0.22.12` (overridden in `flake.nix:71-73` with `buildFeatures ++ [
   "kodecs-h264-encode" ]`), `moq-relay-0.22.7`, `playwright-core-1.66.1` (custom
   `nixpkgs-playwright` overlay), `mediasoup-sfu`, `livekit-client`, and
   `voice-moq-js-modules` from source on the ephemeral runner.
@@ -61,9 +61,13 @@ secret-isolated signing boundary):
   substitutes `moq-cli`, `moq-relay`, `playwright-core`, `mediasoup-sfu`,
   `livekit-client`, and `voice-moq-js-modules` with zero Rust compilation and
   completes in <2 minutes.
-- Add workflow contract coverage in `site/test/workflow.test.ts` verifying the
-  new workflow only runs on `refs/heads/main`, isolates build from cache-write
-  secrets, and pins action SHAs.
+- Add workflow contract coverage in `site/test/workflow.test.ts` updating
+  the workflow-trigger check (`lines 69-73`, per 2027-01-02 maintainer
+  trust-boundary decision) to allow `push` strictly on `refs/heads/main` with
+  path filters for `nix-cache.yml` only (while keeping zero `pull_request`
+  triggers and zero `push` triggers on `bench.yml` or any other workflow),
+  verifying `build` holds zero secrets, `push` runs in a protected `main`-only
+  environment, and all actions pin full commit SHAs.
 
 ## Waiting
 
@@ -75,4 +79,4 @@ secret-isolated signing boundary):
 
 ## Related
 
-- [Decouple suite release refs and allow 1-seed non-cutover rehearsals](/quest/m3/decouple-suite-release-refs-and-fast-rehearsals.md) - cuts the total number and duration of `measure` runs alongside eliminating per-run Nix rebuilds
+- [Decouple suite release refs and allow 1-seed non-cutover rehearsals](/quest/m9/decouple-suite-release-refs-and-fast-rehearsals.md) - cuts the total number and duration of `measure` runs alongside eliminating per-run Nix rebuilds

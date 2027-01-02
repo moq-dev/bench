@@ -131,7 +131,7 @@ Implementation steps:
 
 ## Related
 
-- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - evaluates any remaining tiering only after root-cause sleeps and RAM bloat are fixed
-- [Share moq-js-build artifacts across worktrees via runner/build_cache.py](/quest/m3/share-moq-js-build-cache-across-worktrees.md) - evaluates cross-worktree caching only after `moq-js-build` stops deep-copying `node_modules`
+- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m9/tier-heavy-live-matrices-and-calibration-async.md) - evaluates any remaining tiering only after root-cause sleeps and RAM bloat are fixed
+- [Share moq-js-build artifacts across worktrees via runner/build_cache.py](/quest/m9/share-moq-js-build-cache-across-worktrees.md) - evaluates cross-worktree caching only after `moq-js-build` stops deep-copying `node_modules`
 - [Harden A/V adapters, shared Chromium/WAV framing, and Rule 3/8 integrity lints](/quest/m3/harden-av-adapters-and-integrity-lints.md) - sibling `adapters/chromium/browser.py` and `adapters/control.py` changes
 - [Fix Voice adapter Epoch 4 rebind/outage, AEC overlap, and room.py IPC bugs](/quest/m3/fix-voice-adapter-epoch4-and-room-ipc.md) - sibling Voice adapter fixes

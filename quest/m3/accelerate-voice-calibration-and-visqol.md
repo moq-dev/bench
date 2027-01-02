@@ -18,7 +18,7 @@ Decided 2027-01-02 (maintainer & orchestrator, `/quest-plan` codebase audit):
 - ✅ Fix the underlying subprocess churn, serialization, and Python inner loops
   in `grader/voice/calibrate.py`, `grader/audio.py`, `grader/voice/score.py`,
   and `grader/voice/model.py` first before evaluating any tiering in
-  `/quest/m3/tier-heavy-live-matrices-and-calibration-async.md` (rejected:
+  `/quest/m9/tier-heavy-live-matrices-and-calibration-async.md` (rejected:
   leaving ~160 serial `ffmpeg` transcodes and 48 serial SVR model loads
   unfixed).
 - ✅ Keep `aresample=16000:resampler=soxr` intact for every ViSQOL comparison
@@ -96,4 +96,4 @@ Implementation steps:
 ## Related
 
 - [Accelerate grader alignment, perceptual DSP, and A/V video pipeline toward hardware limits](/quest/m3/accelerate-grader-alignment-dsp-and-video-pipeline.md) - companion `align.py` and `perceptual.py` speedups shared with `calibrate.py`
-- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - evaluates remaining tiering only after calibration and live suites are made fast
+- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m9/tier-heavy-live-matrices-and-calibration-async.md) - evaluates remaining tiering only after calibration and live suites are made fast

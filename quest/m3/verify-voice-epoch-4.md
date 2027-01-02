@@ -35,7 +35,7 @@ compatibility branches through the cutover commit so rollback remains atomic.
   `active = 4` in `profiles/voice/epochs.toml` only after the pre-cutover
   rehearsal is green. Keep the Epoch 3 compatibility branches until the
   post-merge default rehearsal is green, then remove them in a follow-up.
-- After merge, stay clear of the monthly `0 8 2 * *` cron and dispatch the
+- After merge, stay clear of the weekly `0 8 * * 6` cron and dispatch the
   default Voice `rehearse`. Revert the whole cutover commit immediately if it
   fails. Confirm every cron-enabled suite has a green default rehearsal on the
   exact same `main` commit before fast-forwarding `release/bench`, following

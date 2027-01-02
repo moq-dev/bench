@@ -132,4 +132,4 @@ Implementation steps:
 - [Lock published schemas, fix grader dispatch and validation bugs, and unify registries](/quest/m3/lock-published-schemas-and-unify-grader-registries.md) - sibling `grader/grade.py` and registry cleanup
 - [Add missing grader randomized oracles and gate A/V Epoch 2 alignment fix](/quest/m4/add-grader-oracles-and-staged-alignment-fixes.md) - adds randomized `local_peaks` vs `full_peaks` and `_spliced()` oracles over `grader/voice/align.py`
 - [Accelerate Voice calibration, ViSQOL batching, and ONNX core utilization](/quest/m3/accelerate-voice-calibration-and-visqol.md) - companion Voice calibration & ViSQOL hot-path optimizations
-- [Decouple suite release refs and allow 1-seed non-cutover rehearsals](/quest/m3/decouple-suite-release-refs-and-fast-rehearsals.md) - full-matrix rehearsal wall time benefits directly from faster A/V and Voice grading
+- [Decouple suite release refs and allow 1-seed non-cutover rehearsals](/quest/m9/decouple-suite-release-refs-and-fast-rehearsals.md) - full-matrix rehearsal wall time benefits directly from faster A/V and Voice grading

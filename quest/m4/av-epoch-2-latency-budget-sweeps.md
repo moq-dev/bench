@@ -59,10 +59,11 @@ Implementation steps:
     `av-bloat` cells remain on the same frontier).
 - **Add declarative Epoch 2 latency-budget sweeps** (`profiles/epoch-2/`):
   - In `profiles/epoch-2/policy.toml` (leaving `profiles/epoch-1/` untouched),
-    define the 3 Epoch 2 presets:
-    - `[presets.interactive]`: `max_latency_ms = 250` (omitting `min_latency_ms`
-      so `applied_budget(None, 250) == (None, None)` for WebRTC, avoiding
-      redundant default captures while MoQ enforces the 250 ms skip ceiling).
+    update the 3 Epoch 2 presets:
+    - `[presets.interactive]`: remove `min_latency_ms = 0` and keep
+      `max_latency_ms = 250` so `applied_budget(None, 250) == (None, None)` for
+      WebRTC, avoiding redundant default captures while MoQ enforces the
+      250 ms skip ceiling.
     - `[presets.game-stream]`: `min_latency_ms = 200`, `max_latency_ms = 1000`.
     - `[presets.live-2s]`: `min_latency_ms = 500`, `max_latency_ms = 2000`.
   - Declare `[sweeps]` (`av-bloat = ["interactive", "game-stream", "live-2s"]`)

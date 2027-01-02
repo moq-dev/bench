@@ -36,13 +36,21 @@ enforcing `just ci-release` before release promotion.
 
 Implementation steps (once the tiering policy below is settled):
 
-- **Land scheduled nightly execution before or alongside moving any suite out of `gate`**:
-  - Wire a concrete scheduled nightly job (a GitHub Actions workflow on a named
-    Linux runner or scheduled runner job documented in `HOSTS.md` and covered
-    by `site/test/workflow.test.ts` if in `.github/workflows/`) running
-    `quest test --tier nightly --all` on `main` every night and failing loud
-    (issue/alert) on regressions, so full scenario coverage never depends on
-    manual runs.
+- **Land scheduled nightly execution unified with `m7` before or alongside moving any suite out of `gate`** (decided 2027-01-02 by maintainer):
+  - Share the single Sun–Thu `0 8 * * 0-4` secret-free nightly schedule inside
+    `.github/workflows/bench.yml` with
+    [Add nightly upstream quick tracking for moq-dev/moq](/quest/m7/nightly-upstream-quick-tracking.md)
+    (rather than creating a competing second scheduled workflow that violates
+    `site/test/workflow.test.ts:69-73` or widens the `public-bench` runner
+    group): add a secret-free `nightly-tests` job (and `action=nightly`
+    dispatch) running `quest test --tier nightly --all` on `main` under the
+    same `concurrency: { group: bench, cancel-in-progress: false, queue: max }`
+    guard, explicitly excluding `measure`, `upload`, `build`, and `deploy` when
+    `inputs.action == 'nightly'` (matching `action == 'quick'`), and updating
+    `site/test/workflow.test.ts` so only Friday (`0 8 * * 5`) and Saturday
+    (`0 8 * * 6`) schedules publish runs while Sun–Thu and `action=nightly` run
+    only secret-free nightly checks (`quick` + `nightly-tests`) and fail loud
+    on regressions.
 - **Move `voice-netem` from `tier = "pr"` to `tier = "gate"`**:
   - Update `[tests.voice-netem]` in `quest.toml` to `tier = "gate"` so
     `just check` stays purely fast unit/contract/static checks.
@@ -94,10 +102,11 @@ Implementation steps (once the tiering policy below is settled):
 ## Required
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes live Voice suite structure until Epoch 4 cutover completes
-- [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - decouples task triggers and introduces `just ci-release` before splitting `gate` vs `nightly` tasks
+- [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m9/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - decouples task triggers and introduces `just ci-release` before splitting `gate` vs `nightly` tasks
 - [Accelerate Voice calibration, ViSQOL batching, and ONNX core utilization](/quest/m3/accelerate-voice-calibration-and-visqol.md) - make `voice-corpus-live` fast at the root before tiering it out of `gate`
 - [Eliminate blind adapter sleeps, uncompressed live-test durations, and 41.6 GiB Chromium RAM bloat](/quest/m3/eliminate-live-adapter-sleeps-and-ram-bloat.md) - eliminate live-suite sleeps, uncompressed test timers, and Chromium RAM bloat before tiering live coverage to `nightly`
 
 ## Related
 
+- [Add nightly upstream quick tracking for moq-dev/moq](/quest/m7/nightly-upstream-quick-tracking.md) - shares the Sun–Thu `0 8 * * 0-4` secret-free nightly schedule in `.github/workflows/bench.yml`
 - [Prune Voice Epoch 3 adapter compat branches and staged test chains](/quest/m3/prune-voice-epoch-3-compat.md) - removes duplicate Epoch 3/4 live invocations after cutover

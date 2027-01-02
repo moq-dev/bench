@@ -18,9 +18,9 @@ Decided 2027-01-01 (agent, `/quest-plan` from 7-day ClickHouse telemetry audit):
   for `BENCH_PUBLIC` synthetic and unknown-schema refusals, and `runs()`
   returning `[]` on an empty store), and one real `BENCH_PUBLIC=1` Astro
   rejection smoke test, while moving the remaining 14 cold multi-epoch and
-  single-suite Astro build assertions (`data.test.ts:170, 196, 241-242,
-  294-297`, `pages.test.ts:105, 388`) into a dedicated `site-compat`
-  `gate`-tier task (`site/test/compat.test.ts`) rather than dropping their
+  single-suite Astro build assertions in `site/test/data.test.ts` and
+  `site/test/pages.test.ts` into a dedicated `site-compat` `gate`-tier task
+  (`site/test/compat.test.ts`) rather than dropping their
   rendered-HTML, canonical-link, and `noindex` assertions.
 - ✅ Cache `publish/bundle.py` (`bundle-sizes.json`) via `runner/build_cache.py`
   keyed on Nix store paths (`BENCH_MOQ_SRC`, `BENCH_MOQ_MODULES`,
@@ -58,17 +58,17 @@ Implementation steps:
     deterministic MP4 bytes across invocations and worktrees without repeated
     `libx264` encoding.
 - **Split cold multi-build Astro matrix out of PR-tier `site` into `site-compat`**:
-  - In `site/test/data.test.ts`, test `runs()` (`site/src/lib/data.ts:308`)
+  - In `site/test/data.test.ts`, test `runs()` (`site/src/lib/data.ts`)
     directly in-process for `unknown` schema and `synthetic` under
     `BENCH_PUBLIC=1` (refusals) and `empty` under `BENCH_PUBLIC=1` (returns
     `[]`), and keep one real `BENCH_PUBLIC=1` Astro build rejection smoke test
     in `data.test.ts`.
   - Move the multi-epoch retained-site and single-suite rendered-HTML Astro
-    build tests (`data.test.ts:169-250, 294-297` — video-only, Voice-only,
-    empty, retained-A/V, `retained(1)`, `retained(3)`, `grown`, `reaches`,
-    `beyond`, Epoch 4 placement — and `pages.test.ts:105, 388`) verbatim into
-    `site/test/compat.test.ts` so every canonical-link, `noindex`, and page
-    assertion stays enforced.
+    build tests (`data.test.ts` — video-only, Voice-only, empty, retained-A/V,
+    `retained(1)`, `retained(3)`, `grown`, `reaches`, `beyond`, Epoch 4
+    placement — and the two full `build(...)` tests in `pages.test.ts`)
+    verbatim into `site/test/compat.test.ts` so every canonical-link,
+    `noindex`, and page assertion stays enforced.
   - Add `[tests.site-compat]` (`tier = "gate"`, `dev_shell = "publish"`) in
     `quest.toml` running `site/test/compat.test.ts` (sharing a warmed Vite
     cache directory across builds where safe), and update `site/test/run` to
@@ -88,6 +88,6 @@ Implementation steps:
 
 ## Related
 
-- [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - narrows `site` and `publish` `quest.toml` triggers so unrelated `runner/test_*.py` edits stop triggering `site`
+- [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m9/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - narrows `site` and `publish` `quest.toml` triggers so unrelated `runner/test_*.py` edits stop triggering `site`
 - [Fix macOS publish support, flake publish guard, Worker range/HEAD, and cache scopes](/quest/m3/fix-publish-macos-worker-and-cache-scopes.md) - sibling `site/test/run` and `publish/` improvements
 - [Simplify @moq worklet discovery in publish/bundle.py](/quest/m3/simplify-bundle-worklet-discovery.md) - sibling edits to `publish/bundle.py`

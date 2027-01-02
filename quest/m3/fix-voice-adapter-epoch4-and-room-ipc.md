@@ -15,7 +15,7 @@ hunt):
 - ✅ Hold these Voice adapter and `room.py` fixes behind
   `/quest/m3/verify-voice-epoch-4.md` (`## Required`) so they respect the
   active Voice Epoch 4 cutover freeze and do not invalidate PR `#339`'s
-  completed rehearsal or delay the Jan 2 cutover (`AGENTS.md` Engineering
+  completed rehearsal or delay the cutover (`AGENTS.md` Engineering
   Discipline: unblock launches fast), while still landing ahead of Voice
   Epoch 5 and upstream migration testing (rejected: blocking Epoch 4 cutover
   for a fresh rehearsal; deferring until `voice-moq-native` retirement).
