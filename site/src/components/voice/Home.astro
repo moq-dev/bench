@@ -70,20 +70,30 @@ const charts = tests.map((test, i) => {
 	const draw = (side: number[], seed: number) =>
 		voice(side.map((level) => Math.min(1, level / top) ** 0.75).map((level) => (level < 0.05 ? 0 : level)), WIDTH, HEIGHT, seed);
 	const share = (at: number) => (100 * at) / seconds;
+	const mapped = calls.map(({ take, bad }, at) => ({ take, heard: draw(levels[at][1], 13 * at + i), bad: bad && { from: share(bad.from), to: share(bad.to) } }));
+	// Only shade the caller's own row when every drawn protocol shares the same blackout window (Epoch 4 seed_links can differ per seed).
+	const windows = mapped.map(({ bad }) => (bad ? `${bad.from.toFixed(2)}:${bad.to.toFixed(2)}` : ""));
+	const sharedBad = windows.every((w) => w === windows[0]) ? mapped[0]?.bad : undefined;
+	const badSpans = mapped.flatMap(({ bad }) => (bad ? [bad] : []));
+	const kraken = badSpans.length
+		? { from: Math.min(...badSpans.map(({ from }) => from)), to: Math.max(...badSpans.map(({ to }) => to)) }
+		: undefined;
 	return {
 		test,
 		said: levels[0] && draw(levels[0][0], i),
-		bad: calls[0]?.bad && { from: share(calls[0].bad.from), to: share(calls[0].bad.to) },
-		calls: calls.map(({ take, bad }, at) => ({ take, heard: draw(levels[at][1], 13 * at + i), bad: bad && { from: share(bad.from), to: share(bad.to) } })),
+		kraken,
+		bad: sharedBad,
+		calls: mapped,
 	};
 });
 const limits = [...new Set(tests.flatMap(({ limits }) => limits.map(({ ms }) => ms)))].sort((a, b) => a - b);
 /** The limit that a test without one to choose was run with. */
-const usual = run.scenarios[tests[0].name].budget_ms;
+const rawUsual = tests[0] ? run.scenarios[tests[0].name].budget_ms : limits[0];
+const usual = rawUsual !== undefined && limits.includes(rawUsual) ? rawUsual : limits[0];
 const budget = (ms: number) => `max-${ms}`;
 
 const table = rows(run).flatMap((group) => group.adapters.flatMap((adapter, y) => {
-	const choices = adapter.budgeted ? limits : [undefined];
+	const choices = adapter.budgeted && limits.length ? limits : [undefined];
 	return choices.map((ms) => ({
 		protocol: group.protocol,
 		nick: nick(adapter),
@@ -93,8 +103,11 @@ const table = rows(run).flatMap((group) => group.adapters.flatMap((adapter, y) =
 			const name = (own.find((each) => each.ms === ms) ?? own[0]).name;
 			const [found, href] = [run.cells[cell(adapter.id, name)], page(name, adapter.id)];
 			if (!found) return { gap: "n/a", reason: "This stack does not run this test" };
-			if (found.status !== "ok") return { href, gap: GAPS[found.status], reason: found.reason };
 			const scenario = run.scenarios[name];
+			/** The limit that it ran with, which is not the chosen one where a test has no others. A reply has none. */
+			const max = ms && scenario.direction === "up" ? scenario.budget_ms : undefined;
+			const tip = `${adapter.label}${max ? `, ${time(max)} max latency` : ""}, ${scenario.label.replace(/, [^,]* max latency$/, "")}`;
+			if (found.status !== "ok") return { href, tip, gap: GAPS[found.status], reason: found.reason };
 			const echo = scenario.metrics.includes(DOUBLE);
 			const { late, lost: gone } = price(run, scenario);
 			const coverage = echo ? "aec.speech_coverage_pct" : scenario.direction === "up" ? "uplink.speech_coverage_pct" : gone;
@@ -106,12 +119,10 @@ const table = rows(run).flatMap((group) => group.adapters.flatMap((adapter, y) =
 			/** A dropout takes sound and speech out of a reply at once, so the worse of the two says it. */
 			const short = shortfalls(run, found, late);
 			const seed = 11 * y + x;
-			/** The limit that it ran with, which is not the chosen one where a test has no others. A reply has none. */
-			const max = ms && scenario.direction === "up" ? scenario.budget_ms : undefined;
 			const fixed = max && max !== ms ? [{ text: `at ${time(max)}` }] : [];
 			return {
 				href,
-				tip: `${adapter.label}${max ? `, ${time(max)} max latency` : ""}, ${scenario.label.replace(/, [^,]* max latency$/, "")}`,
+				tip,
 				lines: told(name, found),
 				answers: {
 					heard: {
@@ -138,12 +149,12 @@ const unequal = run.notes.filter((note) => Object.keys(run.groups).some((group) 
 <Page run={run} title="Voice AI" description="Voice AI calls over bad networks: which words the agent got over MoQ, WebRTC and WebSocket, and how late.">
 	<div class="calls">
 		<h1><span class="scribble">Voice AI</span></h1>
-		<Choice name="test" legend="Test" start={start.id} options={tests.map((test, i) => ({ value: test.id, label: test.label, group: about(test.group), glyph: glyph(test, i + 3) }))} />
+		{start && <Choice name="test" legend="Test" start={start.id} options={tests.map((test, i) => ({ value: test.id, label: test.label, group: about(test.group), glyph: glyph(test, i + 3) }))} />}
 
-		{charts.map(({ test, said, bad, calls }) => (
+		{charts.map(({ test, said, kraken, bad, calls }) => (
 			<div class={`test test-${test.id}`} role="group" aria-label={run.scenarios[test.name].label}>
 				<div class="row heads">
-					<div class="line">{bad && <div class="at" style={`left:${(bad.from + bad.to) / 2}%`}><Kraken /></div>}</div>
+					<div class="line">{kraken && <div class="at" style={`left:${(kraken.from + kraken.to) / 2}%`}><Kraken /></div>}</div>
 					<span>one call each</span>
 				</div>
 				{said && (
@@ -167,7 +178,7 @@ const unequal = run.notes.filter((note) => Object.keys(run.groups).some((group) 
 							<Play slot="play" run={run} adapter={take.adapter} scenario={take.scenario} seed={take.seed} />
 							<path d={heard} />
 							<p slot="numbers">
-								<span class={`t${severity(run, one, gone) ?? 0}`}>{words.text === "all right" ? "every word" : <>{words.text.split(" ")[0]} <span class="roomy">{words.text === "1 wrong" ? "word" : "words"}</span> wrong</>}</span>
+								<span class={`t${severity(run, one, gone) ?? 0}`}>{words.text === "all right" ? "every word" : words.text.endsWith(" wrong") ? <>{words.text.split(" ")[0]} <span class="roomy">{words.text === "1 wrong" ? "word" : "words"}</span> wrong</> : words.text}</span>
 								<span class={`t${severity(run, one, late) ?? 0}`}>{delay.spread ? `${delay.text} late` : delay.text}</span>
 								{shortfalls(run, one, gone).filter(({ text }) => text !== delay.text).map(({ text, tone }) => <small class={`t${tone}`}>{text}</small>)}
 							</p>

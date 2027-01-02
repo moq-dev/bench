@@ -35,7 +35,7 @@ const nets = networks(run);
 const stacks = rows(run).flatMap(({ protocol, adapters }) => adapters.map((adapter) => ({ ...adapter, protocol, nick: nick(adapter) })));
 /** The first network that gets worse partway has the most to show. */
 const start = nets.find(({ scenario }) => squeeze(scenario)) ?? nets[0];
-const safe = (id: string) => id.replace("/", "-");
+const safe = (id: string) => id.replaceAll("/", "-");
 
 /** Everything that the page knows of one cell, for its tooltip. */
 const KEYS = [...new Set(VIEWS.flatMap(({ key }) => [key, ...(run.metrics[key].with ?? [])])), "audio.silence_pct"];
@@ -58,12 +58,12 @@ function glyph({ scenario }: typeof nets[number], seed: number) {
 	const link = media(scenario);
 	const [wide, high] = [74, 26];
 	const bad = link.cross_traffic && squeeze(scenario);
-	const height = (bits: number | null) => (bits ? high - 3 - (high - 7) * Math.sqrt(Math.min(1, bits / 8e6)) : 3);
+	const height = (bits: number | null) => (bits !== null ? high - 3 - (high - 7) * Math.sqrt(Math.min(1, bits / 8e6)) : 3);
 	const levels = [
 		{ at: 0, bits: link.bits_per_second },
 		...link.steps.map(({ at_s: at, bits_per_second: bits }) => ({ at, bits })),
-		...(bad && link.bits_per_second ? [{ at: bad.from, bits: link.bits_per_second / 2 }, { at: bad.to, bits: link.bits_per_second }] : []),
-	];
+		...(bad && link.bits_per_second !== null ? [{ at: bad.from, bits: link.bits_per_second / 2 }, { at: bad.to, bits: link.bits_per_second }] : []),
+	].sort((a, b) => a.at - b.at);
 	const points = levels.flatMap(({ at, bits }, i): Point[] => {
 		const x = 2 + (at / scenario.duration_s) * (wide - 4);
 		return i ? [[x, height(levels[i - 1].bits)], [x, height(bits)]] : [[x, height(bits)]];
@@ -102,10 +102,11 @@ const table = stacks.flatMap((stack, y) => {
 		cells: cells.map((at, i) => {
 			if (!at) return { gap: "n/a", reason: plays(stack.id, nets[i].id) ? "This stack only plays" : "This stack does not run on this network" };
 			const cell = run.cells[at.path];
-			if (cell.status !== "ok") return { href: at.href, gap: GAPS[cell.status], reason: cell.reason };
+			const tip = `${stack.label}, ${nets[i].scenario.label}${same ? "" : `, ${label.toLowerCase()}`}`;
+			if (cell.status !== "ok") return { href: at.href, tip, gap: GAPS[cell.status], reason: cell.reason };
 			return {
 				href: at.href,
-				tip: `${stack.label}, ${nets[i].scenario.label}${same ? "" : `, ${label.toLowerCase()}`}`,
+				tip,
 				lines: told(at.path, at.mode),
 				answers: Object.fromEntries(VIEWS.map(({ id, key }) => {
 					const { text, spread } = readout(run, cell, key);
@@ -125,7 +126,7 @@ const css = [
 	<div class="calls">
 		<div class="bar">
 			<h1><span class="scribble">Video</span></h1>
-			<Choice name="way" legend="Network" options={[...WAYS]} start={WAYS[0].value} />
+			<Choice name="way" legend="Impaired end" options={[...WAYS]} start={WAYS[0].value} />
 		</div>
 
 		<Choice name="net" legend="Network" start={start.id} options={nets.map((net, i) => ({ value: net.id, label: net.scenario.label, glyph: glyph(net, i + 5), dotted: media(net.scenario).loss_pct >= 1 }))} />
@@ -170,7 +171,7 @@ const css = [
 		))}
 
 		<div class="player" data-player hidden>
-			<div class="screen"><video playsinline preload="none" width="1280" height="360" /></div>
+			<div class="screen"><video controls playsinline preload="none" width="1280" height="360" /></div>
 			{run.kind !== "synthetic" && <Credit run={run} />}
 		</div>
 
@@ -327,14 +328,14 @@ const css = [
 			margin-left: 0.75rem;
 		}
 
-		/* Only what was received has room here. */
+		/* Only what was received has room here, while keeping native video controls inside the frame. */
 		.screen {
 			aspect-ratio: 16 / 9;
 		}
 
 		.screen video {
-			width: 200%;
-			margin-left: -100%;
+			object-fit: cover;
+			object-position: right;
 		}
 
 		.net :global(.row > .gone) {

@@ -6,17 +6,31 @@ const video = player?.querySelector("video");
 const mark = document.createElement("i");
 mark.className = "now";
 let playing: HTMLButtonElement | undefined;
+let frame = 0;
 
-/** Follow the video for as long as it plays. The line starts after the warmup. */
-function follow() {
+function position() {
 	if (!playing || !video) return;
 	const { from, span } = playing.dataset;
 	const share = (video.currentTime - Number(from)) / Number(span);
 	mark.style.left = `${100 * Math.min(1, Math.max(0, share))}%`;
-	requestAnimationFrame(follow);
+}
+
+/** Follow the video only while it is actively playing. The line starts after the warmup. */
+function follow() {
+	frame = 0;
+	if (!playing || !video || video.paused || video.ended) return;
+	position();
+	frame = requestAnimationFrame(follow);
 }
 
 function halt() {
+	if (frame) {
+		cancelAnimationFrame(frame);
+		frame = 0;
+	}
+	if (document.fullscreenElement && (document.fullscreenElement === video || document.fullscreenElement === player)) {
+		void document.exitFullscreen?.().catch(() => {});
+	}
 	video?.pause();
 	playing?.setAttribute("aria-pressed", "false");
 	playing = undefined;
@@ -25,8 +39,25 @@ function halt() {
 }
 
 if (player && video) {
-	video.addEventListener("ended", halt);
-	video.addEventListener("click", () => (video.paused ? video.play() : video.pause()));
+	video.addEventListener("ended", () => {
+		if (frame) {
+			cancelAnimationFrame(frame);
+			frame = 0;
+		}
+		position();
+	});
+	video.addEventListener("play", () => {
+		if (!frame) follow();
+	});
+	video.addEventListener("pause", () => {
+		if (frame) {
+			cancelAnimationFrame(frame);
+			frame = 0;
+		}
+		position();
+	});
+	video.addEventListener("seeked", position);
+	video.addEventListener("timeupdate", position);
 	for (const button of document.querySelectorAll<HTMLButtonElement>("button[data-video]")) {
 		const { title } = button;
 		button.addEventListener("click", async () => {
@@ -43,12 +74,12 @@ if (player && video) {
 			player.hidden = false;
 			video.setAttribute("aria-label", button.dataset.about ?? "");
 			video.src = `${button.dataset.video}#t=${button.dataset.from}`;
-			follow();
+			position();
 			try {
 				await video.play();
 			} catch (error) {
-				// Another click may have replaced this video while it loaded.
-				if (playing !== button) return;
+				// Another click replaced this video, or the viewer paused it before playback started.
+				if (playing !== button || (error instanceof DOMException && error.name === "AbortError")) return;
 				halt();
 				button.classList.add("failed");
 				button.title = `Did not play: ${error}`;
