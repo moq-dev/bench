@@ -101,7 +101,7 @@ After each suite's first publication, these URLs track its newest complete run:
 | Suite | Summary | Tables and recordings | Example chart |
 | --- | --- | --- | --- |
 | Video calls | [JSON](https://bench.moq.dev/latest/summary.json) | [Markdown](https://bench.moq.dev/latest/results.md) | [Cellular step timeline](https://bench.moq.dev/latest/charts/cellular-step-sender-timeline.svg) |
-| Voice AI | [JSON](https://bench.moq.dev/voice-latest/summary.json) | [Markdown](https://bench.moq.dev/voice-latest/results.md) | [Reply coverage and added delay](https://bench.moq.dev/voice-latest/charts/tts-blackout-1500-mid.svg) |
+| Voice AI | [JSON](https://bench.moq.dev/voice-latest/summary.json) | [Markdown](https://bench.moq.dev/voice-latest/results.md) | [Word errors and end-of-turn delay](https://bench.moq.dev/voice-latest/charts/budget-500-2500.svg) |
 
 ## Documentation Map
 
