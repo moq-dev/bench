@@ -46,6 +46,12 @@ Implementation steps:
   input of `adapters/moq-js-build`, and verify `test_cache.py`, `just check`,
   and `just ci`.
 
+## Waiting
+
+- Maintainer: After `/quest/m3/eliminate-live-adapter-sleeps-and-ram-bloat.md` lands (replacing `adapters/moq-js-build`'s `node_modules` deep copy with symlinks), should cross-worktree caching via `runner/build_cache.py` still be added or dropped?
+  - Drop this quest if symlinked `moq-js-build` is already fast enough without cross-worktree cache machinery (Recommended) - avoids imperative read-only cache symlinks and lock complexity
+  - Keep this quest and add `$BENCH_CACHE_DIR/moq-js` cross-worktree caching on top of symlinked `moq-js-build` - eliminates remaining per-worktree Bun bundle compiles across parallel agent worktrees
+
 ## Hosts
 
 - linux - exercises `build-live` and `voice-moq-js` against the symlinked cache entry

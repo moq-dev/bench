@@ -7,8 +7,8 @@ and Voice sweeps (closing in on the ~4.11 h A/V and ~2.5 h Voice real-time
 media capture floors) and remove the single-worker Parakeet reload cliff on
 `just quick` — fixing `runner/batch.py` tail-batch core starvation and
 diagnostic batching, replacing 276–561× filesystem-wide `sync -f stage` calls,
-decoupling pre-capture prep from `exclusive()`, cutting 100–400 Hz `/proc`
-scanning and per-capture subprocess churn, and splitting minimal
+parallelizing in-lock prep and `index()` tamper-check hashing, cutting per-scan
+100 Hz `/proc` overhead and per-capture subprocess churn, and splitting minimal
 `devShells.upload` in `flake.nix` — while strictly preserving `AGENTS.md`
 Rules 2 and 5 (uncontended live capture, kernel netem, fail-closed receipts).
 
@@ -21,10 +21,14 @@ Decided 2027-01-02 (maintainer & orchestrator, `/quest-plan` codebase audit):
   pipeline (800 GB raw A/V wire transfer + new cross-host receipt trust
   boundary; `VISION.md` scales beyond one host by sharding suites across
   identical dedicated hosts).
-- ✅ Keep `exclusive()` held throughout all live captures AND CPU-heavy
-  grading (`AGENTS.md` Rule 5) — move ONLY idempotent pre-capture preparation
-  (`prefetch`, `model_dir`, parallel `build()`, parallel `stamped` generation
-  with per-key `flock`, and `--resume` re-verification) outside `exclusive()`.
+- ✅ Keep `exclusive()` held from the start of all CPU-heavy preparation
+  (`build()`, stamping, `--resume` verification) through every live capture and
+  grading batch (`AGENTS.md` Rule 5) — leaving only lightweight network
+  `prefetch()` and read-only cache-hit existence checks outside the lock — so a
+  second concurrent `runner` or `just quick` fails fast on the nonblocking lock
+  instead of saturating host CPUs or deleting/hard-linking `.assembled-*` files
+  under a live capture (`stamped.py:96-100`). Accelerate prep *inside* the lock
+  via parallelism instead.
 - ✅ Keep `runner/cross_traffic.py` and `runner/flows.py` cleanly owned by
   [Fix cross-traffic accounting, sink lifecycle, and FlowObserver TCP scaling](/quest/m4/fix-cross-traffic-accounting-and-flow-observer.md)
   to avoid file-level conflicts across quests.
@@ -49,21 +53,23 @@ Implementation steps:
     Parakeet twice (Clean + Impaired) instead of 10 times.
   - Parallelize `accept()` (`verify_seed` + hashing) across worker cores,
     eliminate duplicate `transport.verify()`/`verify_call()` runs between
-    `capture()` and `accept()`, and drop the redundant second full-matrix
-    `fingerprint()` re-hash in `index()` (`runner/common.py:211-221`) for
-    seeds just hashed inside the same locked staging directory.
-- **Eliminate per-capture `sync -f stage` and lock-held prep (`runner/batch.py`,
-  `runner/stamped.py`, `runner/__main__.py`, `runner/voice/run.py`,
-  `runner/quick.py`)**:
-  - Add per-key `flock` to `runner/stamped.py` (matching `runner/build_cache.py`),
-    hash/stamp A/V durations in parallel across cores, remove the double
-    `exclusive()` acquire/release cycles in `runner/voice/run.py:231-234` and
-    `runner/quick.py:259-262`, and run `prefetch()`, `model_dir()`, parallel
-    `build()`, `stamped` prep, and `--resume` verification before acquiring
-    `exclusive()`. Also drop the redundant `identify()` double-hash inside
-    `runner/build_cache.py:35,64,69` where inputs are immutable `/nix/store`
-    paths, and delete the dead `inspect.signature(measure)` shim at
-    `runner/__main__.py:173`.
+    `capture()` and `accept()`, and **keep** the `fingerprint()` tamper-check
+    comparison in `common.reports()` / `index()` (`runner/common.py:211-221`,
+    which guards earlier accepted seeds against tampering by later same-user
+    adapter processes and is relied on by `synthetic_voice.py:298`),
+    parallelizing it across worker cores instead of removing it.
+- **Eliminate per-capture `sync -f stage` and speed up in-lock prep
+  (`runner/batch.py`, `runner/stamped.py`, `runner/__main__.py`,
+  `runner/voice/run.py`, `runner/quick.py`)**:
+  - Remove the redundant double `exclusive()` acquire/release cycles in
+    `runner/voice/run.py:231-234` and `runner/quick.py:259-262`, acquire the
+    nonblocking `exclusive()` lock before any CPU-heavy work (leaving only
+    network `prefetch()` outside the lock), and run `build()`, `stamped.py`
+    duration hashing/stamping, and `--resume` `verify_seed()` verification in
+    parallel across worker cores inside the lock. Also drop the redundant
+    `identify()` double-hash inside `runner/build_cache.py:35,64,69` where
+    inputs are immutable `/nix/store` paths, and delete the dead
+    `inspect.signature(measure)` shim at `runner/__main__.py:173`.
   - Replace `runner/batch.py:72`'s 276–561× filesystem-wide `sync -f stage`:
     stage Voice capture batches in memory (`tmpfs`/RAM scratch when available,
     ~2.5 GB for 256 calls, zero disk writeback), and for disk-backed 2.9 GB
@@ -71,17 +77,19 @@ Implementation steps:
     grading batch via targeted `os.fsync` / post-grade sync rather than
     flushing the entire mount before every single capture (verifying zero
     increase in `ContendedHost` writeback voids).
-- **Cut per-capture subprocess & 100–400 Hz `/proc` monitor overhead
+- **Cut per-capture subprocess & 100 Hz `/proc` monitor overhead
   (`runner/host.py`, `runner/wire.py`, `runner/netns.py`, `runner/supervisor.py`,
   `runner/voice/inputs.py`)**:
-  - In `runner/host.py:345-346`, stop running `Outside.read()` full-host
-    `/proc` walks and `Waits.walk()` `/proc/<pid>/task` scans at 100–400 Hz
-    unconditionally when zero capture threads waited (`host.py:119-121` still
-    forbids replacing per-process clocks with `/proc/stat` jiffies, so sample
-    `Outside` at the `WINDOW_S = 100 ms` cadence / on-demand when `self.waited`
-    is non-empty and refresh thread discovery at 10 Hz while keeping cheap
-    `pread` on open FDs), and bound `wait_for_quiet()` (`host.py:38-43`) with
-    a fail-fast ceiling instead of an infinite loop.
+  - In `runner/host.py:345-346`, **preserve** the 10 ms (`SCAN_S`) thread
+    discovery and `Outside.read()` cadence (required to keep Linux 6.12+
+    sleep-booked waits below the 20 ms `ContendedHost` void threshold and to
+    detect short-lived threads per `AGENTS.md` Rule 5; note the 400 Hz close
+    path already reads only watched threads), and reduce CPU cost *per scan*
+    instead (e.g., avoid redundant string parsing, `stat` calls, and
+    allocations across unchanged `/proc/<pid>/stat` entries, verified with a
+    `host.py` monitor CPU microbenchmark and all existing `host.py` contention
+    tests). Also bound `wait_for_quiet()` (`host.py:38-43`) with a fail-fast
+    ceiling instead of an infinite loop.
   - Remove redundant `check_support()` from `PhaseSupervisor.__init__()`
     (`runner/wire.py:265`), fix `Link.batch()` (`runner/netns.py:78`) not to
     append a duplicate `qdisc show` when the command already ends in `show`,

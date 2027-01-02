@@ -81,9 +81,9 @@ Implementation steps:
     provably cannot beat `sample_peak` before evaluating the 3× 96-tap
     polyphase convolutions (bit-identical `true_peak_dbtp`).
   - Replace `resample_16k()` (`perceptual.py:124-128`) with 3-phase polyphase
-    decimation (3× fewer MACs, bit-identical) and keep `_mel()`
-    (`perceptual.py:179`) in `float32`/`complex64` by casting the Hann window
-    to `float32` before `rfft`.
+    decimation (3× fewer MACs, bit-identical). Keep `_mel()`
+    (`perceptual.py:179`) in `float64` -> `complex64` so published Voice Epoch
+    3 AECMOS scores remain bit-identical (`AGENTS.md` Rule 6).
 - **A/V pipeline overlap & raw video pipe reduction (`grader/grade.py`,
   `grader/video.py`, `grader/evidence.py`, `grader/audio.py`, `grader/y4m.py`)**:
   - In `grader/grade.py:115-120`, overlap `audio.align()` concurrently with

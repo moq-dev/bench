@@ -6,9 +6,10 @@ Make `just voice-verify` (`grader/voice-calibrate --verify --all-epochs`) and
 Voice ViSQOL/scoring loops intrinsically fast and core-efficient — eliminating
 ~160 serial/duplicate `ffmpeg` transcodes, 3-subprocess ViSQOL overhead,
 25× `pkg-config`/`CDLL(libopus)` reloads, pure-Python `time_stretch()` loops,
-serial verification phases, and idle cores under RAM-capped ASR workers — so
-`voice-corpus-live` stays fast in `gate` without tiering it away or weakening
-any calibration gate (`AGENTS.md` Rules 4–6).
+serial verification phases, and idle cores under RAM-capped ASR workers —
+reducing `voice-corpus-live` cost at the root so full calibration stays fast
+and affordable in `gate` without weakening any calibration gate (`AGENTS.md`
+Rules 4–6).
 
 ## Plan
 
@@ -16,9 +17,10 @@ Decided 2027-01-02 (maintainer & orchestrator, `/quest-plan` codebase audit):
 
 - ✅ Fix the underlying subprocess churn, serialization, and Python inner loops
   in `grader/voice/calibrate.py`, `grader/audio.py`, `grader/voice/score.py`,
-  and `grader/voice/model.py` rather than kicking `voice-corpus-live` out of
-  `gate` into `nightly` (rejected: leaving ~160 serial `ffmpeg` transcodes and
-  48 serial SVR model loads in place behind a nightly schedule).
+  and `grader/voice/model.py` first before evaluating any tiering in
+  `/quest/m3/tier-heavy-live-matrices-and-calibration-async.md` (rejected:
+  leaving ~160 serial `ffmpeg` transcodes and 48 serial SVR model loads
+  unfixed).
 - ✅ Keep `aresample=16000:resampler=soxr` intact for every ViSQOL comparison
   (never substituting `resample_16k`'s 25-tap Hamming filter) so published
   ViSQOL MOS scores remain 100% bit-exact (`AGENTS.md` Rule 6).

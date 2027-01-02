@@ -82,10 +82,10 @@ Implementation steps (once the tiering policy below is settled):
 
 ## Waiting
 
-- Maintainer: How should heavy multi-scenario live netem suites and `voice-corpus-live` be tiered between blocking `gate` and scheduled `nightly` / `release-gate`?
-  - Slim 1–2 cell live smoke per adapter in `gate`, full scenario matrices + `voice-staged-live` in scheduled `nightly` / `release-gate`, and keep narrowly-scoped `voice-corpus-live` in `gate` (Recommended) - cuts live-suite CPU and browser/native slot pressure by ~75% per push while keeping per-PR transport smoke and active/staged calibration blocking and catching full-matrix regressions nightly and before release promotion
-  - Move all live adapter suites and `voice-corpus-live` to scheduled `nightly` / `release-gate`, keeping `gate` limited to `netem-oracle`, `cross-traffic`, and `voice-netem` - maximum PR CPU savings (~90%), trading off per-PR live adapter transport and calibration checks for 24h nightly + pre-release detection
-  - Keep full multi-scenario live matrices and `voice-corpus-live` in `gate`, and only move `voice-netem` from `pr` to `gate` - smallest policy change, but leaves heavy browser and native matrices burning ~30+ CPU-h/week whenever shared Voice/runner files change
+- Maintainer: Once `/quest/m3/accelerate-voice-calibration-and-visqol.md` and `/quest/m3/eliminate-live-adapter-sleeps-and-ram-bloat.md` land, should heavy multi-scenario live netem suites and `voice-corpus-live` still be tiered between blocking `gate` and scheduled `nightly` / `release-gate`, or should this quest be dropped?
+  - Drop this quest (keeping only the `voice-netem` `pr` -> `gate` move if desired) if post-fix live suites and `voice-corpus-live` are already fast and lean in `gate` (Recommended) - preserves full blocking per-PR coverage without nightly regression lag
+  - Slim 1–2 cell live smoke per adapter in `gate`, full scenario matrices + `voice-staged-live` in scheduled `nightly` / `release-gate`, and keep narrowly-scoped `voice-corpus-live` in `gate` - cuts remaining live-suite CPU and browser/native slot pressure while keeping per-PR transport smoke and calibration blocking
+  - Move all live adapter suites and `voice-corpus-live` to scheduled `nightly` / `release-gate`, keeping `gate` limited to `netem-oracle`, `cross-traffic`, and `voice-netem` - maximum PR CPU savings, trading off per-PR live adapter transport and calibration checks for 24h nightly + pre-release detection
 
 ## Hosts
 

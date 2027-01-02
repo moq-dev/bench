@@ -8,8 +8,8 @@ suites — replacing uncompressed real-time test schedules, class-wide 11.5–16
 synthetic replies, sequential multi-class capture barriers, miscounted
 `live_slots.py` Chromium concurrency, deep-copied `node_modules` in
 `moq-js-build`, and busy-poll loops with lean, completion-driven, accurately
-budgeted execution — keeping full live adapter verification fast and blocking
-in `gate` without weakening any `AGENTS.md` Rule 1–8 invariant.
+budgeted execution — cutting live-suite wall time, CPU burn, and host RAM at
+the root without weakening any `AGENTS.md` Rule 1–8 invariant.
 
 ## Plan
 
@@ -31,9 +31,11 @@ Decided 2027-01-02 (maintainer & orchestrator, `/quest-plan` codebase audit):
 - ✅ Never replace A/V `TAIL_MS` (`10000`) or Voice `QUEUE_TAIL_MS` (`2000`)
   with a short idle/silence heuristic that could amputate delayed tail frames
   during real 5.2 s `cellular-deep` queues or 2 s blackouts (`AGENTS.md` Rules
-  1, 4, 6); exit drain early ONLY on a genuine transport/stream end-of-stream
-  signal (sender finished AND track/stream closed with playout drained) or skip
-  `SETTLE_MS` when `min_latency_ms == 0`.
+  1, 4, 6), and keep `adapters/voice-webrtc-chrome/peer.js:182`'s `SETTLE_MS`
+  poll intact on production WebRTC Voice rows (`min_latency_ms == 0` is the
+  epoch default, and `settled()` waits for 1 s of converged jitter-buffer
+  playout); exit drain early ONLY on a genuine transport/stream end-of-stream
+  signal (sender finished AND track/stream closed with playout drained).
 - ✅ Keep all `Early`-compressed impairment schedules strictly test-only in
   `adapters/voice_live.py` (never altering `profiles/` or production
   `runner/voice/matrix.py`).
@@ -45,11 +47,17 @@ Implementation steps:
   `adapters/moq-js-ws/test_live.py`, `adapters/moq-native/test_adapter.py`,
   `runner/test_voice_netem.py`)**:
   - Share `runner/test_voice_netem.py:29-40`'s test-only `Early`-compressed
-    schedule pattern inside `adapters/voice_live.py`: move test-fixture
-    `rebind_ms` from `5000 ms` → `1000 ms` (`UTTERANCE_S` `6.5 s` → `2.0–2.5 s`,
-    `StagedRebind.SPEAK_S` `6.46 s` → `2.0 s`) and test outage
-    `recovery_timeout_ms` from `8000 ms` → `2000 ms` (preserving real kernel
-    `tc netem` loss windows, real `ip addr` rotation, and anti-bypass checks).
+    schedule pattern inside `adapters/voice_live.py`: compress ONLY the
+    pre-rebind lead-in (`rebind_ms` from `5000 ms` → `1000 ms`, saving 4 s per
+    rebind call) while keeping `recovery_timeout_ms` above the measured
+    Chromium/Pion ICE restart latency (`>= 8000 ms`, per
+    `profiles/voice-epoch-4/policy.toml:24-27`) and sufficient speech duration
+    for every cell that asserts rebind recovery (`ice_restarts >= 1`). Reserve
+    short `recovery_timeout_ms` (`~2000 ms`) and short `SPEAK_S` (`~2.0 s`)
+    strictly for dedicated offline/give-up outage tests (`*GivesUp` /
+    `*Offline` with 100% post-rebind loss where recovery cannot occur),
+    preserving real kernel `tc netem` loss windows, real `ip addr` rotation,
+    and anti-bypass checks.
   - Make `REPLY_S` **per-profile** in `adapters/voice_live.py:57,97` and every
     Voice adapter live test (`voice-moq-js`, `voice-websocket-tcp`,
     `voice-moq-native`): use short `2.0–3.0 s` replies for `clean`,
@@ -70,10 +78,10 @@ Implementation steps:
     end the post-`sent` drain as soon as the MoQ receiver observes genuine
     track/broadcast close and playout drain (keeping `TAIL_MS = 10000` strictly
     as the upper cap when packets remain in flight).
-  - In `adapters/voice-webrtc-chrome/peer.js:5-6,182`, skip the 1.1–8 s
-    `SETTLE_MS` poll when `min_latency_ms == 0` (stock default row has no
-    pre-fill target), and in `adapters/voice-webrtc-livekit/session.mjs:11,81`,
-    stop adding unsupported `config.max_latency_ms` (`750–1000 ms`) to `/drain`.
+  - In `adapters/voice-webrtc-livekit/session.mjs:11,81`, stop adding
+    unsupported `config.max_latency_ms` (`750–1000 ms`) to `/drain` (leaving
+    `adapters/voice-webrtc-chrome/peer.js:182`'s `SETTLE_MS` convergence wait
+    unchanged so production WebRTC Voice measurements remain identical).
   - Replace 5–50 ms `time.sleep` file-polling loops in
     `adapters/control.py:25`, `adapters/chromium/browser.py:104-105`,
     `adapters/voice-moq-js/agent.ts:37,64`, and
