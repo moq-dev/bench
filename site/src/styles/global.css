@@ -359,15 +359,11 @@ th {
 	margin-top: 0.3rem;
 }
 
-.numbers th:first-child,
-.matrix th:first-child {
+.numbers th:first-child {
 	position: sticky;
 	left: 0;
 	z-index: 2;
 	background: var(--surface);
-}
-
-.numbers th:first-child {
 	min-width: 10.5rem;
 }
 
@@ -375,8 +371,7 @@ th {
 	border-bottom: 0;
 }
 
-.numbers .group th,
-.matrix .group th {
+.numbers .group th {
 	color: var(--soft);
 	font-size: 0.82rem;
 	font-weight: 450;

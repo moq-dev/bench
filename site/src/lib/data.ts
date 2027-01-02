@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { EPOCHS as AV_EPOCHS, tables as avTables, readableEpoch as readableAvEpoch } from "@/lib/av/registry";
+import { clip } from "@/lib/clip";
 import { EPOCHS, readableEpoch, tables } from "@/lib/voice/registry";
 import type { VoiceRun } from "@/lib/voice/run";
 
@@ -228,6 +229,9 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 		);
 	}
 	if (run.suite === "av") {
+		const av = run as Run;
+		if (av.schema_version >= 16 && !av.clip) throw new Error(`${path}: missing clip`);
+		if (av.clip !== undefined) clip(av);
 		for (const key of ["video.vmaf.mean", "video.vmaf.p05"]) {
 			for (const rate of ["link.bitrate_bps", "link.offered_bitrate_bps"]) {
 				if (!run.metrics[key]?.with?.includes(rate)) throw new Error(`${path}: ${key} needs ${rate}`);

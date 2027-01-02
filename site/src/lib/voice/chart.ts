@@ -58,7 +58,8 @@ export function outage(run: VoiceRun, { scenario, seed }: Take): { from: number;
 	const at = steps.findIndex((step) => step.loss_pct === 100 || step.new_address);
 	if (at < 0) return;
 	const { at_s: from, new_address: moved } = steps[at];
-	return { from, to: moved ? from + 0.12 : steps[at + 1].at_s };
+	const to = moved ? from + 0.12 : steps[at + 1]?.at_s;
+	return to === undefined ? undefined : { from, to };
 }
 
 export interface Clip {

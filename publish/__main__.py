@@ -240,10 +240,15 @@ def main():
     elif args.command == "report":
         report.generate(args.data_dir, args.out_dir, SUITES.values())
     else:
-        # Each run has its own folder, so make them side by side. Only laying them out must go oldest first.
+        # Encode each synthetic A/V clip duration once before fanning out all runs in parallel so FFmpeg
+        # never duplicates work across workers while every run still builds concurrently.
+        clips = synthetic.prewarm_clips()
         made_up = [(suite, source, each) for suite, source in ((run, synthetic), (voice, synthetic_voice)) for each in source.RUNS]
         with ProcessPoolExecutor(len(made_up)) as pool:
-            jobs = [pool.submit(source.made, args.output, *each) for _, source, each in made_up]
+            jobs = [
+                pool.submit(source.made, args.output, *each, clips) if source is synthetic else pool.submit(source.made, args.output, *each)
+                for _, source, each in made_up
+            ]
             for (suite, _, _), job in zip(made_up, jobs):
                 lay_out(suite, args.output, *job.result())
 

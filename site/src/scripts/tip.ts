@@ -19,18 +19,8 @@ function show(link: HTMLElement | SVGElement) {
 		lines.push(line("strong", first), ...rest.map((text) => line("span", text)));
 		return place(link, lines);
 	}
-	const value = [...link.querySelectorAll<HTMLElement>(".v")].find((found) => found.offsetParent !== null);
-	if (value) {
-		const { label = "", seeds = "", iqr } = value.dataset;
-		lines.push(line("strong", `${label}: ${value.querySelector("b")?.textContent}`));
-		seeds.split("|").forEach((seed, i) => {
-			lines.push(line("span", `Seed ${i + 1}: ${seed}`));
-		});
-		if (iqr) lines.push(line("span", `Interquartile range: ${iqr}`));
-		for (const also of value.querySelectorAll(".also")) lines.push(line("span", also.textContent ?? ""));
-	} else {
-		lines.push(line("strong", link.textContent?.trim() ?? ""), line("span", link.dataset.reason ?? ""));
-	}
+	lines.push(line("strong", link.textContent?.trim() ?? ""));
+	if (link.dataset.reason) lines.push(line("span", link.dataset.reason));
 	place(link, lines);
 }
 
