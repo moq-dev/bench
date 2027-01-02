@@ -83,4 +83,4 @@ Implementation steps (once the maintainer chooses the promotion policy below):
 ## Related
 
 - [Push bench Nix devShell closure to binary cache to eliminate 16-minute cold CI rebuilds](/quest/m9/cache-bench-nix-devshell-in-binary-cache.md) - cuts 16m from every `rehearse` and `run` VM job
-- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - requires `just ci-release` before promoting release refs
+- [Add the nightly and release test lanes](/quest/m3/add-nightly-and-release-test-lanes.md) - its pre-push hook and promotion steps cover every `release/*` ref

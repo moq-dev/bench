@@ -1,4 +1,4 @@
-# [S] Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers
+# [M] Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers
 
 ## Goal
 
@@ -12,8 +12,8 @@ unit vs live captures, split full multi-scenario live adapter matrices into
 fast adapter-scoped 1-cell `gate` smoke vs scheduled `nightly` / `release-gate`
 sweeps, and move `voice-corpus-live` (204–327 s serial critical path, 12.4 GiB
 RAM, 0/24 failures) and `voice-staged-live` to `tier = "nightly"` /
-`release-gate` — backed by a scheduled Sun–Thu `bench.yml` `nightly-tests` job
-and mandatory `just ci-release` before release promotion.
+`release-gate`. The nightly job and mandatory `just ci-release` that run them come
+from [Add the nightly and release test lanes](/quest/m3/add-nightly-and-release-test-lanes.md).
 
 ## Plan
 
@@ -61,21 +61,6 @@ Telemetry grounding (`moq-dev/bench`, 7-day & 3-day ClickHouse audit):
 
 Implementation steps:
 
-- **Land scheduled nightly execution unified with `m7` before or alongside moving any suite out of `gate`** (decided 2027-01-02 by maintainer):
-  - Share the single Sun–Thu `0 8 * * 0-4` secret-free nightly schedule inside
-    `.github/workflows/bench.yml` with
-    [Add nightly upstream quick tracking for moq-dev/moq](/quest/m7/nightly-upstream-quick-tracking.md)
-    (rather than creating a competing second scheduled workflow that violates
-    `site/test/workflow.test.ts:69-73` or widens the `public-bench` runner
-    group): add a secret-free `nightly-tests` job (and `action=nightly`
-    dispatch) running `quest test --tier nightly --all` on `main` under the
-    same `concurrency: { group: bench, cancel-in-progress: false, queue: max }`
-    guard, explicitly excluding `measure`, `upload`, `build`, and `deploy` when
-    `inputs.action == 'nightly'` (matching `action == 'quick'`), and updating
-    `site/test/workflow.test.ts` so only Friday (`0 8 * * 5`) and Saturday
-    (`0 8 * * 6`) schedules publish runs while Sun–Thu and `action=nightly` run
-    only secret-free nightly checks (`quick` + `nightly-tests`) and fail loud
-    on regressions.
 - **Move `voice-netem` from `tier = "pr"` to `tier = "gate"`**:
   - Update `[tests.voice-netem]` in `quest.toml` to `tier = "gate"` so
     `just check` stays purely fast unit/contract/static checks.
@@ -105,12 +90,6 @@ Implementation steps:
     unnecessary `after` dependencies once nightly runs standalone), and narrow
     its `paths` strictly to Voice calibration/scoring/profile files (removing
     unrelated `runner/` and A/V paths).
-- **Require unified `just ci-release` before release promotion**:
-  - Align with `decouple-suite-cache-scopes-and-drop-all-from-ci.md` on the
-    single Linux-only `just ci-release` recipe (keeping today's unconditional
-    `uname -s != Linux` refusal before running `quest test --tier release-gate
-    --all "$@"`) in `justfile`, `AGENTS.md:21`, `publish/README.md`, and
-    `.githooks/pre-push` on `release/*` pushes.
 - Update `test_cache.py` to cover all split `quest.toml` tasks and verify
   `quest check`, `just check`, `just ci`, and `just ci-release` on Linux.
 
@@ -121,7 +100,8 @@ Implementation steps:
 ## Required
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes live Voice suite structure until Epoch 4 cutover completes
-- [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - decouples task triggers and introduces `just ci-release` before splitting `gate` vs `nightly` tasks
+- [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - rewrites the same tasks' scopes, which the split tasks then copy
+- [Add the nightly and release test lanes](/quest/m3/add-nightly-and-release-test-lanes.md) - something else must run a suite before it leaves `gate`
 
 ## Related
 
@@ -129,5 +109,5 @@ Implementation steps:
 - [Eliminate blind adapter sleeps, uncompressed live-test durations, and 41.6 GiB Chromium RAM bloat](/quest/m3/eliminate-live-adapter-sleeps-and-ram-bloat.md) - eliminates sleeps, uncompressed test timers, and Chromium RAM bloat across both smoke and nightly matrices
 - [Move slow PR grader proofs async and cut wasted perceptual subprocesses](/quest/m3/trim-pr-grader-proofs-and-wasted-perceptual-subprocesses.md) - tiers `LongAlignment` into the same `nightly` runner and trims wasted PR grader subprocesses
 - [Split Linux netns tests out of PR runner suites and tier 20 s Cubic trough proofs async](/quest/m3/split-runner-netns-out-of-pr-and-tier-cubic-proofs.md) - moves remaining PR netns tests to `gate` and 20 s Cubic trough proofs to `nightly`
-- [Add nightly upstream quick tracking for moq-dev/moq](/quest/m7/nightly-upstream-quick-tracking.md) - shares the Sun–Thu `0 8 * * 0-4` secret-free nightly schedule in `.github/workflows/bench.yml`
+- [Add nightly upstream quick tracking for moq-dev/moq](/quest/m7/nightly-upstream-quick-tracking.md) - sibling job on the same Sun–Thu schedule
 - [Prune Voice Epoch 3 adapter compat branches and staged test chains](/quest/m3/prune-voice-epoch-3-compat.md) - removes duplicate Epoch 3/4 live invocations after cutover

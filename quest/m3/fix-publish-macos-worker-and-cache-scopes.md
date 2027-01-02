@@ -26,7 +26,7 @@ hunt):
   decoupling and explicit non-test narrowing live in
   [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md)
   (decided 2027-01-02 audit reconciliation — rejected: widening `quest.toml` to
-  `grader/**` here and undoing `m9` suite decoupling).
+  `grader/**` here and undoing that suite decoupling).
 
 Implementation steps:
 

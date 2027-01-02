@@ -90,10 +90,11 @@ Implementation steps:
 ## Required
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes `grader/`, `publish/`, and `quest.toml` until the rehearsed Epoch 4 cutover completes
-- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - lands the scheduled Sun–Thu `nightly-tests` workflow and `just ci-release` before moving `LongAlignment` into `tier = "nightly"`
+- [Add the nightly and release test lanes](/quest/m3/add-nightly-and-release-test-lanes.md) - runs `LongAlignment` nightly and before every release once it leaves `pr`
 
 ## Related
 
+- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - tiers the live adapter suites the same way
 - [Accelerate grader alignment, perceptual DSP, and A/V video pipeline toward hardware limits](/quest/m3/accelerate-grader-alignment-dsp-and-video-pipeline.md) - accelerates `align.locate()` and `video.vmaf()` at the root (shrinking `grader-long-alignment` nightly runtime too)
 - [Accelerate publish bundle, synthetic fixtures, publisher I/O, and site PR tests toward hardware limits](/quest/m3/accelerate-publish-bundle-synthetic-and-site-tests.md) - accelerates `publish synthetic` and `publish.test_publish` at the root
 - [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - decouples `quest.toml` task scopes

@@ -20,8 +20,7 @@ ClickHouse telemetry audit and Vision update `kixel-ai/quest#3220`):
 
 - ✅ Drop `--all` from `just ci` for feature-branch pushes (decided 2027-01-02 by
   maintainer), guard macOS via `quest test --tier gate --os linux --json`, and
-  enforce full-tree Linux `just ci-release` (`quest test --tier release-gate
-  --all`) on `release/*` pushes and in `AGENTS.md:21` / `publish/README.md`
+  rely on full-tree Linux `just ci-release` for `release/*` pushes
   (rejected: keeping `just ci --all`, which ran `voice-moq-native` 168 times in
   3 days with 0.17% fail rate and pushed `just ci` p95 to 17.2 m; keeping a
   separate `just ci-diff` recipe).
@@ -53,7 +52,7 @@ ClickHouse telemetry audit and Vision update `kixel-ai/quest#3220`):
   --release` so `voice-moq-native-netem` reuses the warmed release build in the
   shared Cargo target directory instead of double-compiling dependencies in
   both debug and release on `just ci`.
-- ✅ Update `AGENTS.md:30` to direct agents to run `just check` while iterating
+- ✅ Update the `AGENTS.md` Development section to direct agents to run `just check` while iterating
   and `just ci` once before pushing (since `tier = "gate"` already includes
   `tier = "pr"`), avoiding redundant back-to-back runs.
 
@@ -111,8 +110,8 @@ Implementation steps:
   - Remove `flake.lock` from `[tests.voice-moq-native]`'s `paths` (the Rust
     toolchain is already in the task's `shell` digest; `Cargo.lock` pins all
     crate deps).
-- **Diff-scoped `just ci` & fail-closed `just ci-release`**:
-  - Update `AGENTS.md:30` to run `just check` during iteration and `just ci`
+- **Diff-scoped `just ci`**:
+  - Update the `AGENTS.md` Development section to run `just check` during iteration and `just ci`
     once before pushing.
   - Change `justfile:68` to diff-scoped `quest test --tier gate "$@"`.
   - Mark Linux-only netns/netem gate tasks with `os = ["linux"]` in
@@ -120,15 +119,9 @@ Implementation steps:
     queries `quest test --tier gate --os linux --json` and exits non-zero on
     macOS whenever `include` contains any Linux-only task (preventing silent
     0-task passes when a macOS diff touches `runner/netns.py` or adapters).
-  - Add a unified full-tree release-promotion recipe `just ci-release`
-    (`quest test --tier release-gate --all "$@"`, which covers `pr`, `gate`,
-    `nightly`, and `release-gate`) that keeps today's unconditional Linux-only
-    `uname -s` check (exiting non-zero off Linux so a macOS release push can
-    never skip `os = ["linux"]` suites), and update `AGENTS.md:21`,
-    `publish/README.md`, and `.githooks/pre-push` (detecting `refs/heads/release/*`
-    pushes from pre-push stdin) so release promotions ALWAYS run full-tree
-    Linux `just ci-release` rather than a diff-scoped command that selects zero
-    tasks on `main`.
+  - Leave full-tree runs to `just ci-release` and the nightly job, which
+    [Add the nightly and release test lanes](/quest/m3/add-nightly-and-release-test-lanes.md)
+    adds first, so dropping `--all` never leaves a suite unrun before a release.
 - **Mechanical proofs in `test_cache.py`**:
   - Add assertions proving pure A/V profile/grader changes do not cover Voice
     live gate tasks, pure Voice profile/grader changes do not cover A/V live
@@ -144,9 +137,10 @@ Implementation steps:
 ## Required
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes runner, grader, and cache inputs until the rehearsed Epoch 4 cutover completes
+- [Add the nightly and release test lanes](/quest/m3/add-nightly-and-release-test-lanes.md) - `just ci-release` and the nightly job must cover the full tree before `just ci` drops `--all`
 
 ## Related
 
 - [Fix macOS publish support, flake publish guard, Worker range/HEAD, and cache scopes](/quest/m3/fix-publish-macos-worker-and-cache-scopes.md) - sibling `test_cache.py` and `quest.toml` hygiene
 - [Prune Voice Epoch 3 adapter compat branches and staged test chains](/quest/m3/prune-voice-epoch-3-compat.md) - deletes duplicate `&& BENCH_VOICE_EPOCH=4 ... -kStagedRebind` chains after Epoch 4 cutover
-- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - builds on decoupled cache scopes and shares the `just ci-release` recipe
+- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - splits the same live tasks once their scopes are decoupled

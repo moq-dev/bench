@@ -95,10 +95,11 @@ Implementation steps:
 ## Required
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes `runner/` and `quest.toml` until the rehearsed Epoch 4 cutover completes
-- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - lands the scheduled Sun–Thu `nightly-tests` workflow and `just ci-release` before moving 20 s Cubic trough proofs into `tier = "nightly"`
+- [Add the nightly and release test lanes](/quest/m3/add-nightly-and-release-test-lanes.md) - runs the Cubic trough proofs nightly and before every release once they leave `gate`
 
 ## Related
 
+- [Move heavy multi-scenario live netem matrices to async nightly and release-gate tiers](/quest/m3/tier-heavy-live-matrices-and-calibration-async.md) - tiers the live adapter suites the same way
 - [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - owns `runner/voice_test_helpers.py` extraction and cross-suite cache decoupling
 - [Prune Voice Epoch 3 adapter compat branches and staged test chains](/quest/m3/prune-voice-epoch-3-compat.md) - retires Epoch 3/4 staged test duplication in `runner/test_voice*.py`
 - [Fix cross-traffic accounting, sink lifecycle, and FlowObserver TCP scaling](/quest/m4/fix-cross-traffic-accounting-and-flow-observer.md) - sibling `runner/cross_traffic.py` work
