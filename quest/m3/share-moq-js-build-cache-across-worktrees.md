@@ -53,6 +53,7 @@ Implementation steps:
 ## Required
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes MoQ JS capture build inputs and `quest.toml` until the rehearsed Epoch 4 cutover completes
+- [Eliminate blind adapter sleeps, uncompressed live-test durations, and 41.6 GiB Chromium RAM bloat](/quest/m3/eliminate-live-adapter-sleeps-and-ram-bloat.md) - fix `adapters/moq-js-build` `node_modules` deep-copying first before evaluating cross-worktree caching
 
 ## Related
 

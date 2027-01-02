@@ -95,6 +95,8 @@ Implementation steps (once the tiering policy below is settled):
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes live Voice suite structure until Epoch 4 cutover completes
 - [Decouple A/V and Voice cache scopes and eliminate redundant pre-push runs](/quest/m3/decouple-suite-cache-scopes-and-drop-all-from-ci.md) - decouples task triggers and introduces `just ci-release` before splitting `gate` vs `nightly` tasks
+- [Accelerate Voice calibration, ViSQOL batching, and ONNX core utilization](/quest/m3/accelerate-voice-calibration-and-visqol.md) - make `voice-corpus-live` fast at the root before tiering it out of `gate`
+- [Eliminate blind adapter sleeps, uncompressed live-test durations, and 41.6 GiB Chromium RAM bloat](/quest/m3/eliminate-live-adapter-sleeps-and-ram-bloat.md) - eliminate live-suite sleeps, uncompressed test timers, and Chromium RAM bloat before tiering live coverage to `nightly`
 
 ## Related
 

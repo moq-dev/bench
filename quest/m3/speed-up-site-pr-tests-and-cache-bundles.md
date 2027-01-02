@@ -78,6 +78,7 @@ Implementation steps:
 ## Required
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - freezes publisher (`publish/**`) and cache inputs until the rehearsed Epoch 4 cutover completes
+- [Accelerate publish bundle, synthetic fixtures, publisher I/O, and site PR tests toward hardware limits](/quest/m3/accelerate-publish-bundle-synthetic-and-site-tests.md) - make `bundle.py`, `synthetic.py`, and `site/test/run` intrinsically fast first before adding any disk cache or `site-compat` gate split
 
 ## Related
 
